@@ -1,0 +1,7 @@
+app t.app
+theme => axiom.theme#bdb702cbe140a3c8
+state
+  n 0..9 = 0
+screen
+  column theme.screen
+    Text theme.body(tone: muted) "LOW"

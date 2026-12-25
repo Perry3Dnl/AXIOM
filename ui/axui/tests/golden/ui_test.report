@@ -1,0 +1,56 @@
+checks for perry.ui_test with theme axiom.theme#bdb702cbe140a3c8
+  Proven       state ranges: every assignment stays inside its declared range
+  Proven       labels: every control has a label
+  Proven       contrast: 543 ink/background pairs over every mode, variant and state
+  Proven       layout: every whole width 320u..1440u at font scale 1.0, 1.5, 2.0: 92 intervals, 485 layout passes instead of 3363
+  Conditional  system values: fps, draw_us, hz and shown are capped to their shown digits at run time
+  unused in theme: link, space.none, space.xs, space.xl, size.knob, radius.none, font.ui, width.regular, width.wide
+
+invalidation (what each state change costs)
+  mode:
+    ui/apps/perry/ui_test.axu:24 with: mode -> paint: colors only, every element below
+    ui/apps/perry/ui_test.axu:87 Button "LIGHT": axis tone -> paint: style row changes, size fixed
+    ui/apps/perry/ui_test.axu:88 Button "DARK": axis tone -> paint: style row changes, size fixed
+    ui/apps/perry/ui_test.axu:89 Button "CONTRAST": axis tone -> paint: style row changes, size fixed
+  page:
+    ui/apps/perry/ui_test.axu:28 Button "TEXT": axis tone -> paint: style row changes, size fixed
+    ui/apps/perry/ui_test.axu:29 Button "BUTTONS": axis tone -> paint: style row changes, size fixed
+    ui/apps/perry/ui_test.axu:30 Button "TOGGLES": axis tone -> paint: style row changes, size fixed
+    ui/apps/perry/ui_test.axu:31 Button "LAYOUT": axis tone -> paint: style row changes, size fixed
+    ui/apps/perry/ui_test.axu:32 Button "COLOR": axis tone -> paint: style row changes, size fixed
+    ui/apps/perry/ui_test.axu:33 Button "LIST": axis tone -> paint: style row changes, size fixed
+    ui/apps/perry/ui_test.axu:34 switch: shown case -> structure: draw the other case (its space is reserved)
+  count:
+    ui/apps/perry/ui_test.axu:41 Text "COUNT {count}  FPS {fps}  DRAW {draw_us} US": text value -> paint: digits in reserved room
+    ui/apps/perry/ui_test.axu:44 Text "COUNT {count}": text value -> paint: digits in reserved room
+    ui/apps/perry/ui_test.axu:46 Button "ADD": event handler -> nothing visible
+    ui/apps/perry/ui_test.axu:48 Button "MINUS": event handler -> nothing visible
+    ui/apps/perry/ui_test.axu:49 Button "BIG": event handler -> nothing visible
+  busy:
+    ui/apps/perry/ui_test.axu:50 Button "LOADING": state loading -> paint: style row changes
+    ui/apps/perry/ui_test.axu:50 Button "LOADING": event handler -> nothing visible
+    ui/apps/perry/ui_test.axu:51 Button "IDLE ONLY": state enabled -> paint: style row changes
+  agree:
+    ui/apps/perry/ui_test.axu:54 Checkbox "I AGREE": axis value -> paint: style row changes, size fixed
+  wifi:
+    ui/apps/perry/ui_test.axu:55 Switch "WIFI": axis value -> paint: style row changes, size fixed
+  sound:
+    ui/apps/perry/ui_test.axu:56 Switch "SOUND": axis value -> paint: style row changes, size fixed
+  reduce:
+    ui/apps/perry/ui_test.axu:57 Checkbox "LESS MOTION": axis value -> paint: style row changes, size fixed
+    ui/apps/perry/ui_test.axu:24 with: reduced motion -> animation timing only
+  temp:
+    ui/apps/perry/ui_test.axu:58 Text "TEMPERATURE {temp}": text value -> paint: digits in reserved room
+    ui/apps/perry/ui_test.axu:59 Slider: slider value -> paint: bar length
+    ui/apps/perry/ui_test.axu:90 Text "HEAT SCALE {temp}": text value -> paint: digits in reserved room
+    ui/apps/perry/ui_test.axu:91 Box: scale fill -> paint: one color
+    ui/apps/perry/ui_test.axu:93 Button "COLDER": event handler -> nothing visible
+    ui/apps/perry/ui_test.axu:94 Button "WARMER": event handler -> nothing visible
+  dialog:
+    ui/apps/perry/ui_test.axu:128 Overlay: overlay open -> structure: overlay drawn on top, touches go to it
+
+ui report for perry.ui_test (native target 180x320 px = 360u x 640u)
+  nodes 101   elements drawn 94   beyond the first screen 6
+  style uses 46 (style x variant x state)   distinct rows 31   modes 3
+  style table 1488 bytes of colors   glyph runs 304
+  state values 10 of 16 slots   allocations per idle frame 0   idle frames redraw nothing

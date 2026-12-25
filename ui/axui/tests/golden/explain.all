@@ -1,0 +1,879 @@
+no styled element on line 1
+no styled element on line 2
+no styled element on line 3
+no styled element on line 4
+no styled element on line 5
+no styled element on line 6
+no styled element on line 7
+no styled element on line 8
+no styled element on line 9
+no styled element on line 10
+no styled element on line 11
+no styled element on line 12
+no styled element on line 13
+no styled element on line 14
+no styled element on line 15
+no styled element on line 16
+no styled element on line 17
+no styled element on line 18
+no styled element on line 19
+no styled element on line 20
+no styled element on line 21
+no styled element on line 22
+no styled element on line 23
+no styled element on line 24
+ui/apps/perry/ui_test.axu:25: column uses screen (its own style)
+  screen() rest     light     fill=#f3f5f8  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  screen() rest     dark      fill=#10171f  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  screen() rest     contrast  fill=#000000  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+ui/apps/perry/ui_test.axu:26: Text "AXIOM UI" uses title (its own style)
+  title() rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=28  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  title() rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=28  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  title() rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=28  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+no styled element on line 27
+ui/apps/perry/ui_test.axu:28: Button "TEXT" uses button (its own style)
+  button(tone: primary, size: m) rest     light     fill=#0961bb  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) rest     dark      fill=#6bb9f8  ink=#08121f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) rest     contrast  fill=#ffff00  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  light     fill=#003d94  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  dark      fill=#4593d0  ink=#08121f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  contrast  fill=#d8d600  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  light     fill=#0961bb  ink=#ffffff  ring=#141b24  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  dark      fill=#6bb9f8  ink=#08121f  ring=#eceff2  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  contrast  fill=#ffff00  ink=#000000  ring=#ffffff  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled light     fill=#719dd6  ink=#fafbfc  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled dark      fill=#447299  ink=#0b141f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled contrast  fill=#808000  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) loading  light     fill=#719dd6  ink=#fafbfc  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: primary, size: m) loading  dark      fill=#447299  ink=#0b141f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: primary, size: m) loading  contrast  fill=#808000  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: ghost, size: m) rest     light     fill=none  ink=#0961bb  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) rest     dark      fill=none  ink=#6bb9f8  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) rest     contrast  fill=none  ink=#ffff00  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) pressed  light     fill=none  ink=#0961bb  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) pressed  dark      fill=none  ink=#6bb9f8  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) pressed  contrast  fill=none  ink=#ffff00  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) focused  light     fill=none  ink=#0961bb  ring=#141b24  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) focused  dark      fill=none  ink=#6bb9f8  ring=#eceff2  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) focused  contrast  fill=none  ink=#ffff00  ring=#ffffff  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) disabled light     fill=none  ink=#719dd6  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) disabled dark      fill=none  ink=#447299  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) disabled contrast  fill=none  ink=#808000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) loading  light     fill=none  ink=#719dd6  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: ghost, size: m) loading  dark      fill=none  ink=#447299  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: ghost, size: m) loading  contrast  fill=none  ink=#808000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+ui/apps/perry/ui_test.axu:29: Button "BUTTONS" uses button (its own style)
+  button(tone: primary, size: m) rest     light     fill=#0961bb  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) rest     dark      fill=#6bb9f8  ink=#08121f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) rest     contrast  fill=#ffff00  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  light     fill=#003d94  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  dark      fill=#4593d0  ink=#08121f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  contrast  fill=#d8d600  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  light     fill=#0961bb  ink=#ffffff  ring=#141b24  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  dark      fill=#6bb9f8  ink=#08121f  ring=#eceff2  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  contrast  fill=#ffff00  ink=#000000  ring=#ffffff  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled light     fill=#719dd6  ink=#fafbfc  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled dark      fill=#447299  ink=#0b141f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled contrast  fill=#808000  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) loading  light     fill=#719dd6  ink=#fafbfc  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: primary, size: m) loading  dark      fill=#447299  ink=#0b141f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: primary, size: m) loading  contrast  fill=#808000  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: ghost, size: m) rest     light     fill=none  ink=#0961bb  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) rest     dark      fill=none  ink=#6bb9f8  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) rest     contrast  fill=none  ink=#ffff00  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) pressed  light     fill=none  ink=#0961bb  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) pressed  dark      fill=none  ink=#6bb9f8  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) pressed  contrast  fill=none  ink=#ffff00  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) focused  light     fill=none  ink=#0961bb  ring=#141b24  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) focused  dark      fill=none  ink=#6bb9f8  ring=#eceff2  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) focused  contrast  fill=none  ink=#ffff00  ring=#ffffff  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) disabled light     fill=none  ink=#719dd6  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) disabled dark      fill=none  ink=#447299  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) disabled contrast  fill=none  ink=#808000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) loading  light     fill=none  ink=#719dd6  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: ghost, size: m) loading  dark      fill=none  ink=#447299  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: ghost, size: m) loading  contrast  fill=none  ink=#808000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+ui/apps/perry/ui_test.axu:30: Button "TOGGLES" uses button (its own style)
+  button(tone: primary, size: m) rest     light     fill=#0961bb  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) rest     dark      fill=#6bb9f8  ink=#08121f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) rest     contrast  fill=#ffff00  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  light     fill=#003d94  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  dark      fill=#4593d0  ink=#08121f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  contrast  fill=#d8d600  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  light     fill=#0961bb  ink=#ffffff  ring=#141b24  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  dark      fill=#6bb9f8  ink=#08121f  ring=#eceff2  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  contrast  fill=#ffff00  ink=#000000  ring=#ffffff  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled light     fill=#719dd6  ink=#fafbfc  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled dark      fill=#447299  ink=#0b141f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled contrast  fill=#808000  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) loading  light     fill=#719dd6  ink=#fafbfc  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: primary, size: m) loading  dark      fill=#447299  ink=#0b141f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: primary, size: m) loading  contrast  fill=#808000  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: ghost, size: m) rest     light     fill=none  ink=#0961bb  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) rest     dark      fill=none  ink=#6bb9f8  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) rest     contrast  fill=none  ink=#ffff00  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) pressed  light     fill=none  ink=#0961bb  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) pressed  dark      fill=none  ink=#6bb9f8  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) pressed  contrast  fill=none  ink=#ffff00  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) focused  light     fill=none  ink=#0961bb  ring=#141b24  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) focused  dark      fill=none  ink=#6bb9f8  ring=#eceff2  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) focused  contrast  fill=none  ink=#ffff00  ring=#ffffff  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) disabled light     fill=none  ink=#719dd6  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) disabled dark      fill=none  ink=#447299  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) disabled contrast  fill=none  ink=#808000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) loading  light     fill=none  ink=#719dd6  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: ghost, size: m) loading  dark      fill=none  ink=#447299  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: ghost, size: m) loading  contrast  fill=none  ink=#808000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+ui/apps/perry/ui_test.axu:31: Button "LAYOUT" uses button (its own style)
+  button(tone: primary, size: m) rest     light     fill=#0961bb  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) rest     dark      fill=#6bb9f8  ink=#08121f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) rest     contrast  fill=#ffff00  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  light     fill=#003d94  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  dark      fill=#4593d0  ink=#08121f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  contrast  fill=#d8d600  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  light     fill=#0961bb  ink=#ffffff  ring=#141b24  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  dark      fill=#6bb9f8  ink=#08121f  ring=#eceff2  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  contrast  fill=#ffff00  ink=#000000  ring=#ffffff  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled light     fill=#719dd6  ink=#fafbfc  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled dark      fill=#447299  ink=#0b141f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled contrast  fill=#808000  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) loading  light     fill=#719dd6  ink=#fafbfc  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: primary, size: m) loading  dark      fill=#447299  ink=#0b141f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: primary, size: m) loading  contrast  fill=#808000  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: ghost, size: m) rest     light     fill=none  ink=#0961bb  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) rest     dark      fill=none  ink=#6bb9f8  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) rest     contrast  fill=none  ink=#ffff00  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) pressed  light     fill=none  ink=#0961bb  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) pressed  dark      fill=none  ink=#6bb9f8  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) pressed  contrast  fill=none  ink=#ffff00  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) focused  light     fill=none  ink=#0961bb  ring=#141b24  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) focused  dark      fill=none  ink=#6bb9f8  ring=#eceff2  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) focused  contrast  fill=none  ink=#ffff00  ring=#ffffff  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) disabled light     fill=none  ink=#719dd6  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) disabled dark      fill=none  ink=#447299  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) disabled contrast  fill=none  ink=#808000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) loading  light     fill=none  ink=#719dd6  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: ghost, size: m) loading  dark      fill=none  ink=#447299  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: ghost, size: m) loading  contrast  fill=none  ink=#808000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+ui/apps/perry/ui_test.axu:32: Button "COLOR" uses button (its own style)
+  button(tone: primary, size: m) rest     light     fill=#0961bb  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) rest     dark      fill=#6bb9f8  ink=#08121f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) rest     contrast  fill=#ffff00  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  light     fill=#003d94  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  dark      fill=#4593d0  ink=#08121f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  contrast  fill=#d8d600  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  light     fill=#0961bb  ink=#ffffff  ring=#141b24  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  dark      fill=#6bb9f8  ink=#08121f  ring=#eceff2  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  contrast  fill=#ffff00  ink=#000000  ring=#ffffff  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled light     fill=#719dd6  ink=#fafbfc  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled dark      fill=#447299  ink=#0b141f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled contrast  fill=#808000  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) loading  light     fill=#719dd6  ink=#fafbfc  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: primary, size: m) loading  dark      fill=#447299  ink=#0b141f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: primary, size: m) loading  contrast  fill=#808000  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: ghost, size: m) rest     light     fill=none  ink=#0961bb  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) rest     dark      fill=none  ink=#6bb9f8  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) rest     contrast  fill=none  ink=#ffff00  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) pressed  light     fill=none  ink=#0961bb  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) pressed  dark      fill=none  ink=#6bb9f8  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) pressed  contrast  fill=none  ink=#ffff00  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) focused  light     fill=none  ink=#0961bb  ring=#141b24  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) focused  dark      fill=none  ink=#6bb9f8  ring=#eceff2  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) focused  contrast  fill=none  ink=#ffff00  ring=#ffffff  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) disabled light     fill=none  ink=#719dd6  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) disabled dark      fill=none  ink=#447299  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) disabled contrast  fill=none  ink=#808000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) loading  light     fill=none  ink=#719dd6  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: ghost, size: m) loading  dark      fill=none  ink=#447299  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: ghost, size: m) loading  contrast  fill=none  ink=#808000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+ui/apps/perry/ui_test.axu:33: Button "LIST" uses button (its own style)
+  button(tone: primary, size: m) rest     light     fill=#0961bb  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) rest     dark      fill=#6bb9f8  ink=#08121f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) rest     contrast  fill=#ffff00  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  light     fill=#003d94  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  dark      fill=#4593d0  ink=#08121f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  contrast  fill=#d8d600  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  light     fill=#0961bb  ink=#ffffff  ring=#141b24  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  dark      fill=#6bb9f8  ink=#08121f  ring=#eceff2  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  contrast  fill=#ffff00  ink=#000000  ring=#ffffff  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled light     fill=#719dd6  ink=#fafbfc  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled dark      fill=#447299  ink=#0b141f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled contrast  fill=#808000  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) loading  light     fill=#719dd6  ink=#fafbfc  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: primary, size: m) loading  dark      fill=#447299  ink=#0b141f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: primary, size: m) loading  contrast  fill=#808000  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: ghost, size: m) rest     light     fill=none  ink=#0961bb  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) rest     dark      fill=none  ink=#6bb9f8  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) rest     contrast  fill=none  ink=#ffff00  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) pressed  light     fill=none  ink=#0961bb  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) pressed  dark      fill=none  ink=#6bb9f8  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) pressed  contrast  fill=none  ink=#ffff00  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) focused  light     fill=none  ink=#0961bb  ring=#141b24  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) focused  dark      fill=none  ink=#6bb9f8  ring=#eceff2  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) focused  contrast  fill=none  ink=#ffff00  ring=#ffffff  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) disabled light     fill=none  ink=#719dd6  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) disabled dark      fill=none  ink=#447299  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) disabled contrast  fill=none  ink=#808000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) loading  light     fill=none  ink=#719dd6  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: ghost, size: m) loading  dark      fill=none  ink=#447299  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: ghost, size: m) loading  contrast  fill=none  ink=#808000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+no styled element on line 34
+no styled element on line 35
+ui/apps/perry/ui_test.axu:36: column uses card (its own style)
+  card() rest     light     fill=#e0e5eb  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=8  corner=4  show=none  min_size=0
+  card() rest     dark      fill=#1c2735  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=8  corner=4  show=none  min_size=0
+  card() rest     contrast  fill=#000000  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=8  corner=4  show=none  min_size=0
+ui/apps/perry/ui_test.axu:37: Text "TITLE 28T" uses title (its own style)
+  title() rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=28  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  title() rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=28  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  title() rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=28  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+ui/apps/perry/ui_test.axu:38: Text "BODY TEXT 14T. LONG LINES WRAP AT WORD BREAKS WHEN THE SCREEN IS NARROW." uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+ui/apps/perry/ui_test.axu:39: Text "MUTED TEXT, ALSO CHECKED FOR CONTRAST" uses body (its own style)
+  body(tone: muted) rest     light     fill=none  ink=#4e5661  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: muted) rest     dark      fill=none  ink=#aeb9c4  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: muted) rest     contrast  fill=none  ink=#ffff00  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+ui/apps/perry/ui_test.axu:40: Text "CUT WITH ELLIPSIS WHEN IT DOES NOT FIT ON ONE LINE AT ALL" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+ui/apps/perry/ui_test.axu:41: Text "COUNT {count}  FPS {fps}  DRAW {draw_us} US" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+no styled element on line 42
+ui/apps/perry/ui_test.axu:43: column uses card (its own style)
+  card() rest     light     fill=#e0e5eb  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=8  corner=4  show=none  min_size=0
+  card() rest     dark      fill=#1c2735  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=8  corner=4  show=none  min_size=0
+  card() rest     contrast  fill=#000000  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=8  corner=4  show=none  min_size=0
+ui/apps/perry/ui_test.axu:44: Text "COUNT {count}" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+no styled element on line 45
+ui/apps/perry/ui_test.axu:46: Button "ADD" uses button (the theme default for Button)
+  button(tone: primary, size: m) rest     light     fill=#0961bb  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) rest     dark      fill=#6bb9f8  ink=#08121f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) rest     contrast  fill=#ffff00  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  light     fill=#003d94  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  dark      fill=#4593d0  ink=#08121f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  contrast  fill=#d8d600  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  light     fill=#0961bb  ink=#ffffff  ring=#141b24  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  dark      fill=#6bb9f8  ink=#08121f  ring=#eceff2  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  contrast  fill=#ffff00  ink=#000000  ring=#ffffff  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled light     fill=#719dd6  ink=#fafbfc  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled dark      fill=#447299  ink=#0b141f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled contrast  fill=#808000  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) loading  light     fill=#719dd6  ink=#fafbfc  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: primary, size: m) loading  dark      fill=#447299  ink=#0b141f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: primary, size: m) loading  contrast  fill=#808000  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+ui/apps/perry/ui_test.axu:47: Button "RESET" uses button (its own style)
+  button(tone: ghost, size: m) rest     light     fill=none  ink=#0961bb  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) rest     dark      fill=none  ink=#6bb9f8  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) rest     contrast  fill=none  ink=#ffff00  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) pressed  light     fill=none  ink=#0961bb  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) pressed  dark      fill=none  ink=#6bb9f8  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) pressed  contrast  fill=none  ink=#ffff00  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) focused  light     fill=none  ink=#0961bb  ring=#141b24  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) focused  dark      fill=none  ink=#6bb9f8  ring=#eceff2  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) focused  contrast  fill=none  ink=#ffff00  ring=#ffffff  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) disabled light     fill=none  ink=#719dd6  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) disabled dark      fill=none  ink=#447299  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) disabled contrast  fill=none  ink=#808000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) loading  light     fill=none  ink=#719dd6  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: ghost, size: m) loading  dark      fill=none  ink=#447299  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: ghost, size: m) loading  contrast  fill=none  ink=#808000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+ui/apps/perry/ui_test.axu:48: Button "MINUS" uses button (its own style)
+  button(tone: danger, size: m) rest     light     fill=#be2323  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: danger, size: m) rest     dark      fill=#f6857a  ink=#1d0c0a  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: danger, size: m) rest     contrast  fill=#ff8000  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: danger, size: m) pressed  light     fill=#940000  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: danger, size: m) pressed  dark      fill=#cc6057  ink=#1d0c0a  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: danger, size: m) pressed  contrast  fill=#d55900  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: danger, size: m) focused  light     fill=#be2323  ink=#ffffff  ring=#141b24  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: danger, size: m) focused  dark      fill=#f6857a  ink=#1d0c0a  ring=#eceff2  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: danger, size: m) focused  contrast  fill=#ff8000  ink=#000000  ring=#ffffff  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: danger, size: m) disabled light     fill=#dc8279  ink=#fafbfc  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: danger, size: m) disabled dark      fill=#925755  ink=#191113  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: danger, size: m) disabled contrast  fill=#803d00  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: danger, size: m) loading  light     fill=#dc8279  ink=#fafbfc  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: danger, size: m) loading  dark      fill=#925755  ink=#191113  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: danger, size: m) loading  contrast  fill=#803d00  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+ui/apps/perry/ui_test.axu:49: Button "BIG" uses button (its own style)
+  button(tone: primary, size: l) rest     light     fill=#0961bb  ink=#ffffff  ring=none  mark=none  text=28  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: l) rest     dark      fill=#6bb9f8  ink=#08121f  ring=none  mark=none  text=28  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: l) rest     contrast  fill=#ffff00  ink=#000000  ring=none  mark=none  text=28  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: l) pressed  light     fill=#003d94  ink=#ffffff  ring=none  mark=none  text=28  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: l) pressed  dark      fill=#4593d0  ink=#08121f  ring=none  mark=none  text=28  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: l) pressed  contrast  fill=#d8d600  ink=#000000  ring=none  mark=none  text=28  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: l) focused  light     fill=#0961bb  ink=#ffffff  ring=#141b24  mark=none  text=28  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: l) focused  dark      fill=#6bb9f8  ink=#08121f  ring=#eceff2  mark=none  text=28  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: l) focused  contrast  fill=#ffff00  ink=#000000  ring=#ffffff  mark=none  text=28  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: l) disabled light     fill=#719dd6  ink=#fafbfc  ring=none  mark=none  text=28  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: l) disabled dark      fill=#447299  ink=#0b141f  ring=none  mark=none  text=28  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: l) disabled contrast  fill=#808000  ink=#000000  ring=none  mark=none  text=28  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: l) loading  light     fill=#719dd6  ink=#fafbfc  ring=none  mark=none  text=28  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: primary, size: l) loading  dark      fill=#447299  ink=#0b141f  ring=none  mark=none  text=28  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: primary, size: l) loading  contrast  fill=#808000  ink=#000000  ring=none  mark=none  text=28  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+ui/apps/perry/ui_test.axu:50: Button "LOADING" uses button (the theme default for Button)
+  button(tone: primary, size: m) rest     light     fill=#0961bb  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) rest     dark      fill=#6bb9f8  ink=#08121f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) rest     contrast  fill=#ffff00  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  light     fill=#003d94  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  dark      fill=#4593d0  ink=#08121f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  contrast  fill=#d8d600  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  light     fill=#0961bb  ink=#ffffff  ring=#141b24  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  dark      fill=#6bb9f8  ink=#08121f  ring=#eceff2  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  contrast  fill=#ffff00  ink=#000000  ring=#ffffff  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled light     fill=#719dd6  ink=#fafbfc  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled dark      fill=#447299  ink=#0b141f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled contrast  fill=#808000  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) loading  light     fill=#719dd6  ink=#fafbfc  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: primary, size: m) loading  dark      fill=#447299  ink=#0b141f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: primary, size: m) loading  contrast  fill=#808000  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+ui/apps/perry/ui_test.axu:51: Button "IDLE ONLY" uses button (the theme default for Button)
+  button(tone: primary, size: m) rest     light     fill=#0961bb  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) rest     dark      fill=#6bb9f8  ink=#08121f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) rest     contrast  fill=#ffff00  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  light     fill=#003d94  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  dark      fill=#4593d0  ink=#08121f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  contrast  fill=#d8d600  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  light     fill=#0961bb  ink=#ffffff  ring=#141b24  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  dark      fill=#6bb9f8  ink=#08121f  ring=#eceff2  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  contrast  fill=#ffff00  ink=#000000  ring=#ffffff  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled light     fill=#719dd6  ink=#fafbfc  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled dark      fill=#447299  ink=#0b141f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled contrast  fill=#808000  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) loading  light     fill=#719dd6  ink=#fafbfc  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: primary, size: m) loading  dark      fill=#447299  ink=#0b141f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: primary, size: m) loading  contrast  fill=#808000  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+no styled element on line 52
+ui/apps/perry/ui_test.axu:53: column uses card (its own style)
+  card() rest     light     fill=#e0e5eb  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=8  corner=4  show=none  min_size=0
+  card() rest     dark      fill=#1c2735  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=8  corner=4  show=none  min_size=0
+  card() rest     contrast  fill=#000000  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=8  corner=4  show=none  min_size=0
+ui/apps/perry/ui_test.axu:54: Checkbox "I AGREE" uses checkbox (the theme default for Checkbox)
+  checkbox(value: off) rest     light     fill=#b9bec4  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: off) rest     dark      fill=#414853  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: off) rest     contrast  fill=#808080  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: off) pressed  light     fill=#94999e  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: off) pressed  dark      fill=#232933  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: off) pressed  contrast  fill=#5d5d5d  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: off) focused  light     fill=#b9bec4  ink=#141b24  ring=#141b24  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: off) focused  dark      fill=#414853  ink=#eceff2  ring=#eceff2  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: off) focused  contrast  fill=#808080  ink=#ffffff  ring=#ffffff  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: off) disabled light     fill=#d0d4d9  ink=#636971  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: off) disabled dark      fill=#2c333d  ink=#8b9096  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: off) disabled contrast  fill=#3d3d3d  ink=#808080  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: on) rest     light     fill=#0961bb  ink=#141b24  ring=none  mark=#ffffff  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: on) rest     dark      fill=#6bb9f8  ink=#eceff2  ring=none  mark=#08121f  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: on) rest     contrast  fill=#ffff00  ink=#ffffff  ring=none  mark=#000000  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: on) pressed  light     fill=#003d94  ink=#141b24  ring=none  mark=#ffffff  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: on) pressed  dark      fill=#4593d0  ink=#eceff2  ring=none  mark=#08121f  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: on) pressed  contrast  fill=#d8d600  ink=#ffffff  ring=none  mark=#000000  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: on) focused  light     fill=#0961bb  ink=#141b24  ring=#141b24  mark=#ffffff  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: on) focused  dark      fill=#6bb9f8  ink=#eceff2  ring=#eceff2  mark=#08121f  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: on) focused  contrast  fill=#ffff00  ink=#ffffff  ring=#ffffff  mark=#000000  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: on) disabled light     fill=#719dd6  ink=#636971  ring=none  mark=#ffffff  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: on) disabled dark      fill=#447299  ink=#8b9096  ring=none  mark=#08121f  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: on) disabled contrast  fill=#808000  ink=#808080  ring=none  mark=#000000  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+ui/apps/perry/ui_test.axu:55: Switch "WIFI" uses switch (the theme default for Switch)
+  switch(value: off) rest     light     fill=#b9bec4  ink=#141b24  ring=none  mark=#141b24  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: off) rest     dark      fill=#414853  ink=#eceff2  ring=none  mark=#eceff2  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: off) rest     contrast  fill=#808080  ink=#ffffff  ring=none  mark=#ffffff  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: off) pressed  light     fill=#94999e  ink=#141b24  ring=none  mark=#141b24  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: off) pressed  dark      fill=#232933  ink=#eceff2  ring=none  mark=#eceff2  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: off) pressed  contrast  fill=#5d5d5d  ink=#ffffff  ring=none  mark=#ffffff  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: off) focused  light     fill=#b9bec4  ink=#141b24  ring=#141b24  mark=#141b24  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: off) focused  dark      fill=#414853  ink=#eceff2  ring=#eceff2  mark=#eceff2  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: off) focused  contrast  fill=#808080  ink=#ffffff  ring=#ffffff  mark=#ffffff  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: off) disabled light     fill=#d0d4d9  ink=#636971  ring=none  mark=#141b24  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: off) disabled dark      fill=#2c333d  ink=#8b9096  ring=none  mark=#eceff2  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: off) disabled contrast  fill=#3d3d3d  ink=#808080  ring=none  mark=#ffffff  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: on) rest     light     fill=#0961bb  ink=#141b24  ring=none  mark=#ffffff  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: on) rest     dark      fill=#6bb9f8  ink=#eceff2  ring=none  mark=#08121f  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: on) rest     contrast  fill=#ffff00  ink=#ffffff  ring=none  mark=#000000  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: on) pressed  light     fill=#003d94  ink=#141b24  ring=none  mark=#ffffff  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: on) pressed  dark      fill=#4593d0  ink=#eceff2  ring=none  mark=#08121f  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: on) pressed  contrast  fill=#d8d600  ink=#ffffff  ring=none  mark=#000000  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: on) focused  light     fill=#0961bb  ink=#141b24  ring=#141b24  mark=#ffffff  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: on) focused  dark      fill=#6bb9f8  ink=#eceff2  ring=#eceff2  mark=#08121f  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: on) focused  contrast  fill=#ffff00  ink=#ffffff  ring=#ffffff  mark=#000000  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: on) disabled light     fill=#719dd6  ink=#636971  ring=none  mark=#ffffff  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: on) disabled dark      fill=#447299  ink=#8b9096  ring=none  mark=#08121f  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: on) disabled contrast  fill=#808000  ink=#808080  ring=none  mark=#000000  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+ui/apps/perry/ui_test.axu:56: Switch "SOUND" uses switch (the theme default for Switch)
+  switch(value: off) rest     light     fill=#b9bec4  ink=#141b24  ring=none  mark=#141b24  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: off) rest     dark      fill=#414853  ink=#eceff2  ring=none  mark=#eceff2  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: off) rest     contrast  fill=#808080  ink=#ffffff  ring=none  mark=#ffffff  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: off) pressed  light     fill=#94999e  ink=#141b24  ring=none  mark=#141b24  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: off) pressed  dark      fill=#232933  ink=#eceff2  ring=none  mark=#eceff2  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: off) pressed  contrast  fill=#5d5d5d  ink=#ffffff  ring=none  mark=#ffffff  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: off) focused  light     fill=#b9bec4  ink=#141b24  ring=#141b24  mark=#141b24  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: off) focused  dark      fill=#414853  ink=#eceff2  ring=#eceff2  mark=#eceff2  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: off) focused  contrast  fill=#808080  ink=#ffffff  ring=#ffffff  mark=#ffffff  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: off) disabled light     fill=#d0d4d9  ink=#636971  ring=none  mark=#141b24  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: off) disabled dark      fill=#2c333d  ink=#8b9096  ring=none  mark=#eceff2  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: off) disabled contrast  fill=#3d3d3d  ink=#808080  ring=none  mark=#ffffff  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: on) rest     light     fill=#0961bb  ink=#141b24  ring=none  mark=#ffffff  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: on) rest     dark      fill=#6bb9f8  ink=#eceff2  ring=none  mark=#08121f  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: on) rest     contrast  fill=#ffff00  ink=#ffffff  ring=none  mark=#000000  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: on) pressed  light     fill=#003d94  ink=#141b24  ring=none  mark=#ffffff  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: on) pressed  dark      fill=#4593d0  ink=#eceff2  ring=none  mark=#08121f  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: on) pressed  contrast  fill=#d8d600  ink=#ffffff  ring=none  mark=#000000  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: on) focused  light     fill=#0961bb  ink=#141b24  ring=#141b24  mark=#ffffff  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: on) focused  dark      fill=#6bb9f8  ink=#eceff2  ring=#eceff2  mark=#08121f  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: on) focused  contrast  fill=#ffff00  ink=#ffffff  ring=#ffffff  mark=#000000  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: on) disabled light     fill=#719dd6  ink=#636971  ring=none  mark=#ffffff  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: on) disabled dark      fill=#447299  ink=#8b9096  ring=none  mark=#08121f  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+  switch(value: on) disabled contrast  fill=#808000  ink=#808080  ring=none  mark=#000000  text=14  font=builtin.sans  inset=0  corner=round  show=none  min_size=48
+ui/apps/perry/ui_test.axu:57: Checkbox "LESS MOTION" uses checkbox (the theme default for Checkbox)
+  checkbox(value: off) rest     light     fill=#b9bec4  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: off) rest     dark      fill=#414853  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: off) rest     contrast  fill=#808080  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: off) pressed  light     fill=#94999e  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: off) pressed  dark      fill=#232933  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: off) pressed  contrast  fill=#5d5d5d  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: off) focused  light     fill=#b9bec4  ink=#141b24  ring=#141b24  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: off) focused  dark      fill=#414853  ink=#eceff2  ring=#eceff2  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: off) focused  contrast  fill=#808080  ink=#ffffff  ring=#ffffff  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: off) disabled light     fill=#d0d4d9  ink=#636971  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: off) disabled dark      fill=#2c333d  ink=#8b9096  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: off) disabled contrast  fill=#3d3d3d  ink=#808080  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: on) rest     light     fill=#0961bb  ink=#141b24  ring=none  mark=#ffffff  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: on) rest     dark      fill=#6bb9f8  ink=#eceff2  ring=none  mark=#08121f  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: on) rest     contrast  fill=#ffff00  ink=#ffffff  ring=none  mark=#000000  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: on) pressed  light     fill=#003d94  ink=#141b24  ring=none  mark=#ffffff  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: on) pressed  dark      fill=#4593d0  ink=#eceff2  ring=none  mark=#08121f  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: on) pressed  contrast  fill=#d8d600  ink=#ffffff  ring=none  mark=#000000  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: on) focused  light     fill=#0961bb  ink=#141b24  ring=#141b24  mark=#ffffff  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: on) focused  dark      fill=#6bb9f8  ink=#eceff2  ring=#eceff2  mark=#08121f  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: on) focused  contrast  fill=#ffff00  ink=#ffffff  ring=#ffffff  mark=#000000  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: on) disabled light     fill=#719dd6  ink=#636971  ring=none  mark=#ffffff  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: on) disabled dark      fill=#447299  ink=#8b9096  ring=none  mark=#08121f  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  checkbox(value: on) disabled contrast  fill=#808000  ink=#808080  ring=none  mark=#000000  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+ui/apps/perry/ui_test.axu:58: Text "TEMPERATURE {temp}" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+ui/apps/perry/ui_test.axu:59: Slider uses slider (the theme default for Slider)
+  slider() rest     light     fill=#b9bec4  ink=#141b24  ring=none  mark=#0961bb  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  slider() rest     dark      fill=#414853  ink=#eceff2  ring=none  mark=#6bb9f8  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  slider() rest     contrast  fill=#808080  ink=#ffffff  ring=none  mark=#ffff00  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  slider() pressed  light     fill=#b9bec4  ink=#141b24  ring=#0961bb  mark=#0961bb  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  slider() pressed  dark      fill=#414853  ink=#eceff2  ring=#6bb9f8  mark=#6bb9f8  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  slider() pressed  contrast  fill=#808080  ink=#ffffff  ring=#ffff00  mark=#ffff00  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  slider() focused  light     fill=#b9bec4  ink=#141b24  ring=#141b24  mark=#0961bb  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  slider() focused  dark      fill=#414853  ink=#eceff2  ring=#eceff2  mark=#6bb9f8  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  slider() focused  contrast  fill=#808080  ink=#ffffff  ring=#ffffff  mark=#ffff00  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  slider() disabled light     fill=#b9bec4  ink=#636971  ring=none  mark=#719dd6  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  slider() disabled dark      fill=#414853  ink=#8b9096  ring=none  mark=#447299  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+  slider() disabled contrast  fill=#808080  ink=#808080  ring=none  mark=#808000  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=48
+no styled element on line 60
+ui/apps/perry/ui_test.axu:61: column uses card (its own style)
+  card() rest     light     fill=#e0e5eb  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=8  corner=4  show=none  min_size=0
+  card() rest     dark      fill=#1c2735  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=8  corner=4  show=none  min_size=0
+  card() rest     contrast  fill=#000000  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=8  corner=4  show=none  min_size=0
+ui/apps/perry/ui_test.axu:62: Text "ROW WITH GROW" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+no styled element on line 63
+ui/apps/perry/ui_test.axu:64: Box uses swatch (the theme default for Box)
+  swatch() rest     light     fill=#b9bec4  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=40
+  swatch() rest     dark      fill=#414853  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=40
+  swatch() rest     contrast  fill=#808080  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=40
+ui/apps/perry/ui_test.axu:65: Box uses swatch (the theme default for Box)
+  swatch() rest     light     fill=#b9bec4  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=40
+  swatch() rest     dark      fill=#414853  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=40
+  swatch() rest     contrast  fill=#808080  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=40
+ui/apps/perry/ui_test.axu:66: Box uses swatch (the theme default for Box)
+  swatch() rest     light     fill=#b9bec4  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=40
+  swatch() rest     dark      fill=#414853  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=40
+  swatch() rest     contrast  fill=#808080  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=40
+ui/apps/perry/ui_test.axu:67: Text "GRID 3 COLUMNS" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+no styled element on line 68
+ui/apps/perry/ui_test.axu:69: Box uses swatch (the theme default for Box)
+  swatch() rest     light     fill=#b9bec4  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=40
+  swatch() rest     dark      fill=#414853  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=40
+  swatch() rest     contrast  fill=#808080  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=40
+ui/apps/perry/ui_test.axu:70: Box uses swatch (the theme default for Box)
+  swatch() rest     light     fill=#b9bec4  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=40
+  swatch() rest     dark      fill=#414853  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=40
+  swatch() rest     contrast  fill=#808080  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=40
+ui/apps/perry/ui_test.axu:71: Box uses swatch (the theme default for Box)
+  swatch() rest     light     fill=#b9bec4  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=40
+  swatch() rest     dark      fill=#414853  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=40
+  swatch() rest     contrast  fill=#808080  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=40
+ui/apps/perry/ui_test.axu:72: Box uses swatch (the theme default for Box)
+  swatch() rest     light     fill=#b9bec4  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=40
+  swatch() rest     dark      fill=#414853  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=40
+  swatch() rest     contrast  fill=#808080  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=40
+ui/apps/perry/ui_test.axu:73: Box uses swatch (the theme default for Box)
+  swatch() rest     light     fill=#b9bec4  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=40
+  swatch() rest     dark      fill=#414853  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=40
+  swatch() rest     contrast  fill=#808080  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=40
+no styled element on line 74
+no styled element on line 75
+no styled element on line 76
+ui/apps/perry/ui_test.axu:77: Text "FIT: COMPACT = COLUMN" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+ui/apps/perry/ui_test.axu:78: Button "OPEN DIALOG" uses button (the theme default for Button)
+  button(tone: primary, size: m) rest     light     fill=#0961bb  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) rest     dark      fill=#6bb9f8  ink=#08121f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) rest     contrast  fill=#ffff00  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  light     fill=#003d94  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  dark      fill=#4593d0  ink=#08121f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  contrast  fill=#d8d600  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  light     fill=#0961bb  ink=#ffffff  ring=#141b24  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  dark      fill=#6bb9f8  ink=#08121f  ring=#eceff2  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  contrast  fill=#ffff00  ink=#000000  ring=#ffffff  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled light     fill=#719dd6  ink=#fafbfc  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled dark      fill=#447299  ink=#0b141f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled contrast  fill=#808000  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) loading  light     fill=#719dd6  ink=#fafbfc  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: primary, size: m) loading  dark      fill=#447299  ink=#0b141f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: primary, size: m) loading  contrast  fill=#808000  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+no styled element on line 79
+no styled element on line 80
+ui/apps/perry/ui_test.axu:81: Text "FIT: WIDE = ROW" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+ui/apps/perry/ui_test.axu:82: Button "OPEN DIALOG" uses button (the theme default for Button)
+  button(tone: primary, size: m) rest     light     fill=#0961bb  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) rest     dark      fill=#6bb9f8  ink=#08121f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) rest     contrast  fill=#ffff00  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  light     fill=#003d94  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  dark      fill=#4593d0  ink=#08121f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  contrast  fill=#d8d600  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  light     fill=#0961bb  ink=#ffffff  ring=#141b24  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  dark      fill=#6bb9f8  ink=#08121f  ring=#eceff2  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  contrast  fill=#ffff00  ink=#000000  ring=#ffffff  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled light     fill=#719dd6  ink=#fafbfc  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled dark      fill=#447299  ink=#0b141f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled contrast  fill=#808000  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) loading  light     fill=#719dd6  ink=#fafbfc  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: primary, size: m) loading  dark      fill=#447299  ink=#0b141f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: primary, size: m) loading  contrast  fill=#808000  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+no styled element on line 83
+ui/apps/perry/ui_test.axu:84: column uses card (its own style)
+  card() rest     light     fill=#e0e5eb  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=8  corner=4  show=none  min_size=0
+  card() rest     dark      fill=#1c2735  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=8  corner=4  show=none  min_size=0
+  card() rest     contrast  fill=#000000  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=8  corner=4  show=none  min_size=0
+ui/apps/perry/ui_test.axu:85: Text "MODE" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+no styled element on line 86
+ui/apps/perry/ui_test.axu:87: Button "LIGHT" uses button (its own style)
+  button(tone: primary, size: m) rest     light     fill=#0961bb  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) rest     dark      fill=#6bb9f8  ink=#08121f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) rest     contrast  fill=#ffff00  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  light     fill=#003d94  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  dark      fill=#4593d0  ink=#08121f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  contrast  fill=#d8d600  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  light     fill=#0961bb  ink=#ffffff  ring=#141b24  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  dark      fill=#6bb9f8  ink=#08121f  ring=#eceff2  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  contrast  fill=#ffff00  ink=#000000  ring=#ffffff  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled light     fill=#719dd6  ink=#fafbfc  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled dark      fill=#447299  ink=#0b141f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled contrast  fill=#808000  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) loading  light     fill=#719dd6  ink=#fafbfc  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: primary, size: m) loading  dark      fill=#447299  ink=#0b141f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: primary, size: m) loading  contrast  fill=#808000  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: ghost, size: m) rest     light     fill=none  ink=#0961bb  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) rest     dark      fill=none  ink=#6bb9f8  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) rest     contrast  fill=none  ink=#ffff00  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) pressed  light     fill=none  ink=#0961bb  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) pressed  dark      fill=none  ink=#6bb9f8  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) pressed  contrast  fill=none  ink=#ffff00  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) focused  light     fill=none  ink=#0961bb  ring=#141b24  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) focused  dark      fill=none  ink=#6bb9f8  ring=#eceff2  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) focused  contrast  fill=none  ink=#ffff00  ring=#ffffff  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) disabled light     fill=none  ink=#719dd6  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) disabled dark      fill=none  ink=#447299  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) disabled contrast  fill=none  ink=#808000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) loading  light     fill=none  ink=#719dd6  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: ghost, size: m) loading  dark      fill=none  ink=#447299  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: ghost, size: m) loading  contrast  fill=none  ink=#808000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+ui/apps/perry/ui_test.axu:88: Button "DARK" uses button (its own style)
+  button(tone: primary, size: m) rest     light     fill=#0961bb  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) rest     dark      fill=#6bb9f8  ink=#08121f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) rest     contrast  fill=#ffff00  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  light     fill=#003d94  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  dark      fill=#4593d0  ink=#08121f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  contrast  fill=#d8d600  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  light     fill=#0961bb  ink=#ffffff  ring=#141b24  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  dark      fill=#6bb9f8  ink=#08121f  ring=#eceff2  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  contrast  fill=#ffff00  ink=#000000  ring=#ffffff  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled light     fill=#719dd6  ink=#fafbfc  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled dark      fill=#447299  ink=#0b141f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled contrast  fill=#808000  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) loading  light     fill=#719dd6  ink=#fafbfc  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: primary, size: m) loading  dark      fill=#447299  ink=#0b141f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: primary, size: m) loading  contrast  fill=#808000  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: ghost, size: m) rest     light     fill=none  ink=#0961bb  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) rest     dark      fill=none  ink=#6bb9f8  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) rest     contrast  fill=none  ink=#ffff00  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) pressed  light     fill=none  ink=#0961bb  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) pressed  dark      fill=none  ink=#6bb9f8  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) pressed  contrast  fill=none  ink=#ffff00  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) focused  light     fill=none  ink=#0961bb  ring=#141b24  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) focused  dark      fill=none  ink=#6bb9f8  ring=#eceff2  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) focused  contrast  fill=none  ink=#ffff00  ring=#ffffff  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) disabled light     fill=none  ink=#719dd6  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) disabled dark      fill=none  ink=#447299  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) disabled contrast  fill=none  ink=#808000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) loading  light     fill=none  ink=#719dd6  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: ghost, size: m) loading  dark      fill=none  ink=#447299  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: ghost, size: m) loading  contrast  fill=none  ink=#808000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+ui/apps/perry/ui_test.axu:89: Button "CONTRAST" uses button (its own style)
+  button(tone: primary, size: m) rest     light     fill=#0961bb  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) rest     dark      fill=#6bb9f8  ink=#08121f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) rest     contrast  fill=#ffff00  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  light     fill=#003d94  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  dark      fill=#4593d0  ink=#08121f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  contrast  fill=#d8d600  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  light     fill=#0961bb  ink=#ffffff  ring=#141b24  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  dark      fill=#6bb9f8  ink=#08121f  ring=#eceff2  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  contrast  fill=#ffff00  ink=#000000  ring=#ffffff  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled light     fill=#719dd6  ink=#fafbfc  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled dark      fill=#447299  ink=#0b141f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled contrast  fill=#808000  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) loading  light     fill=#719dd6  ink=#fafbfc  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: primary, size: m) loading  dark      fill=#447299  ink=#0b141f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: primary, size: m) loading  contrast  fill=#808000  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: ghost, size: m) rest     light     fill=none  ink=#0961bb  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) rest     dark      fill=none  ink=#6bb9f8  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) rest     contrast  fill=none  ink=#ffff00  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) pressed  light     fill=none  ink=#0961bb  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) pressed  dark      fill=none  ink=#6bb9f8  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) pressed  contrast  fill=none  ink=#ffff00  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) focused  light     fill=none  ink=#0961bb  ring=#141b24  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) focused  dark      fill=none  ink=#6bb9f8  ring=#eceff2  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) focused  contrast  fill=none  ink=#ffff00  ring=#ffffff  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) disabled light     fill=none  ink=#719dd6  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) disabled dark      fill=none  ink=#447299  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) disabled contrast  fill=none  ink=#808000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) loading  light     fill=none  ink=#719dd6  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: ghost, size: m) loading  dark      fill=none  ink=#447299  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: ghost, size: m) loading  contrast  fill=none  ink=#808000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+ui/apps/perry/ui_test.axu:90: Text "HEAT SCALE {temp}" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+ui/apps/perry/ui_test.axu:91: Box uses swatch (the theme default for Box)
+  swatch() rest     light     fill=#b9bec4  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=40
+  swatch() rest     dark      fill=#414853  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=40
+  swatch() rest     contrast  fill=#808080  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=2  show=none  min_size=40
+no styled element on line 92
+ui/apps/perry/ui_test.axu:93: Button "COLDER" uses button (its own style)
+  button(tone: ghost, size: m) rest     light     fill=none  ink=#0961bb  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) rest     dark      fill=none  ink=#6bb9f8  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) rest     contrast  fill=none  ink=#ffff00  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) pressed  light     fill=none  ink=#0961bb  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) pressed  dark      fill=none  ink=#6bb9f8  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) pressed  contrast  fill=none  ink=#ffff00  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) focused  light     fill=none  ink=#0961bb  ring=#141b24  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) focused  dark      fill=none  ink=#6bb9f8  ring=#eceff2  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) focused  contrast  fill=none  ink=#ffff00  ring=#ffffff  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) disabled light     fill=none  ink=#719dd6  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) disabled dark      fill=none  ink=#447299  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) disabled contrast  fill=none  ink=#808000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) loading  light     fill=none  ink=#719dd6  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: ghost, size: m) loading  dark      fill=none  ink=#447299  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: ghost, size: m) loading  contrast  fill=none  ink=#808000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+ui/apps/perry/ui_test.axu:94: Button "WARMER" uses button (its own style)
+  button(tone: ghost, size: m) rest     light     fill=none  ink=#0961bb  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) rest     dark      fill=none  ink=#6bb9f8  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) rest     contrast  fill=none  ink=#ffff00  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) pressed  light     fill=none  ink=#0961bb  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) pressed  dark      fill=none  ink=#6bb9f8  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) pressed  contrast  fill=none  ink=#ffff00  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) focused  light     fill=none  ink=#0961bb  ring=#141b24  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) focused  dark      fill=none  ink=#6bb9f8  ring=#eceff2  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) focused  contrast  fill=none  ink=#ffff00  ring=#ffffff  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) disabled light     fill=none  ink=#719dd6  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) disabled dark      fill=none  ink=#447299  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) disabled contrast  fill=none  ink=#808000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: ghost, size: m) loading  light     fill=none  ink=#719dd6  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: ghost, size: m) loading  dark      fill=none  ink=#447299  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: ghost, size: m) loading  contrast  fill=none  ink=#808000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+no styled element on line 95
+ui/apps/perry/ui_test.axu:96: column uses card (its own style)
+  card() rest     light     fill=#e0e5eb  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=8  corner=4  show=none  min_size=0
+  card() rest     dark      fill=#1c2735  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=8  corner=4  show=none  min_size=0
+  card() rest     contrast  fill=#000000  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=8  corner=4  show=none  min_size=0
+ui/apps/perry/ui_test.axu:97: Text "LIST ROW 1: DRAG UP AND DOWN TO SCROLL" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+ui/apps/perry/ui_test.axu:98: Text "LIST ROW 2: DRAG UP AND DOWN TO SCROLL" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+ui/apps/perry/ui_test.axu:99: Text "LIST ROW 3: DRAG UP AND DOWN TO SCROLL" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+ui/apps/perry/ui_test.axu:100: Text "LIST ROW 4: DRAG UP AND DOWN TO SCROLL" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+ui/apps/perry/ui_test.axu:101: Text "LIST ROW 5: DRAG UP AND DOWN TO SCROLL" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+ui/apps/perry/ui_test.axu:102: Text "LIST ROW 6: DRAG UP AND DOWN TO SCROLL" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+ui/apps/perry/ui_test.axu:103: Text "LIST ROW 7: DRAG UP AND DOWN TO SCROLL" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+ui/apps/perry/ui_test.axu:104: Text "LIST ROW 8: DRAG UP AND DOWN TO SCROLL" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+ui/apps/perry/ui_test.axu:105: Text "LIST ROW 9: DRAG UP AND DOWN TO SCROLL" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+ui/apps/perry/ui_test.axu:106: Text "LIST ROW 10: DRAG UP AND DOWN TO SCROLL" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+ui/apps/perry/ui_test.axu:107: Text "LIST ROW 11: DRAG UP AND DOWN TO SCROLL" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+ui/apps/perry/ui_test.axu:108: Text "LIST ROW 12: DRAG UP AND DOWN TO SCROLL" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+ui/apps/perry/ui_test.axu:109: Text "LIST ROW 13: DRAG UP AND DOWN TO SCROLL" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+ui/apps/perry/ui_test.axu:110: Text "LIST ROW 14: DRAG UP AND DOWN TO SCROLL" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+ui/apps/perry/ui_test.axu:111: Text "LIST ROW 15: DRAG UP AND DOWN TO SCROLL" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+ui/apps/perry/ui_test.axu:112: Text "LIST ROW 16: DRAG UP AND DOWN TO SCROLL" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+ui/apps/perry/ui_test.axu:113: Text "LIST ROW 17: DRAG UP AND DOWN TO SCROLL" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+ui/apps/perry/ui_test.axu:114: Text "LIST ROW 18: DRAG UP AND DOWN TO SCROLL" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+ui/apps/perry/ui_test.axu:115: Text "LIST ROW 19: DRAG UP AND DOWN TO SCROLL" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+ui/apps/perry/ui_test.axu:116: Text "LIST ROW 20: DRAG UP AND DOWN TO SCROLL" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+ui/apps/perry/ui_test.axu:117: Text "LIST ROW 21: DRAG UP AND DOWN TO SCROLL" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+ui/apps/perry/ui_test.axu:118: Text "LIST ROW 22: DRAG UP AND DOWN TO SCROLL" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+ui/apps/perry/ui_test.axu:119: Text "LIST ROW 23: DRAG UP AND DOWN TO SCROLL" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+ui/apps/perry/ui_test.axu:120: Text "LIST ROW 24: DRAG UP AND DOWN TO SCROLL" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+ui/apps/perry/ui_test.axu:121: Text "LIST ROW 25: DRAG UP AND DOWN TO SCROLL" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+ui/apps/perry/ui_test.axu:122: Text "LIST ROW 26: DRAG UP AND DOWN TO SCROLL" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+ui/apps/perry/ui_test.axu:123: Text "LIST ROW 27: DRAG UP AND DOWN TO SCROLL" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+ui/apps/perry/ui_test.axu:124: Text "LIST ROW 28: DRAG UP AND DOWN TO SCROLL" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+ui/apps/perry/ui_test.axu:125: Text "LIST ROW 29: DRAG UP AND DOWN TO SCROLL" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+ui/apps/perry/ui_test.axu:126: Text "LIST ROW 30: DRAG UP AND DOWN TO SCROLL" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+ui/apps/perry/ui_test.axu:127: Button "BACK TO TOP" uses button (the theme default for Button)
+  button(tone: primary, size: m) rest     light     fill=#0961bb  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) rest     dark      fill=#6bb9f8  ink=#08121f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) rest     contrast  fill=#ffff00  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  light     fill=#003d94  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  dark      fill=#4593d0  ink=#08121f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  contrast  fill=#d8d600  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  light     fill=#0961bb  ink=#ffffff  ring=#141b24  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  dark      fill=#6bb9f8  ink=#08121f  ring=#eceff2  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  contrast  fill=#ffff00  ink=#000000  ring=#ffffff  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled light     fill=#719dd6  ink=#fafbfc  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled dark      fill=#447299  ink=#0b141f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled contrast  fill=#808000  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) loading  light     fill=#719dd6  ink=#fafbfc  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: primary, size: m) loading  dark      fill=#447299  ink=#0b141f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: primary, size: m) loading  contrast  fill=#808000  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+no styled element on line 128
+ui/apps/perry/ui_test.axu:129: column uses card (its own style)
+  card() rest     light     fill=#e0e5eb  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=8  corner=4  show=none  min_size=0
+  card() rest     dark      fill=#1c2735  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=8  corner=4  show=none  min_size=0
+  card() rest     contrast  fill=#000000  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=8  corner=4  show=none  min_size=0
+ui/apps/perry/ui_test.axu:130: Text "DIALOG" uses title (its own style)
+  title() rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=28  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  title() rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=28  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  title() rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=28  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+ui/apps/perry/ui_test.axu:131: Text "ON TOP OF EVERYTHING" uses body (the theme default for Text)
+  body(tone: plain) rest     light     fill=none  ink=#141b24  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     dark      fill=none  ink=#eceff2  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+  body(tone: plain) rest     contrast  fill=none  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=0  corner=0  show=none  min_size=0
+ui/apps/perry/ui_test.axu:132: Button "CLOSE" uses button (the theme default for Button)
+  button(tone: primary, size: m) rest     light     fill=#0961bb  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) rest     dark      fill=#6bb9f8  ink=#08121f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) rest     contrast  fill=#ffff00  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  light     fill=#003d94  ink=#ffffff  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  dark      fill=#4593d0  ink=#08121f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) pressed  contrast  fill=#d8d600  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  light     fill=#0961bb  ink=#ffffff  ring=#141b24  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  dark      fill=#6bb9f8  ink=#08121f  ring=#eceff2  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) focused  contrast  fill=#ffff00  ink=#000000  ring=#ffffff  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled light     fill=#719dd6  ink=#fafbfc  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled dark      fill=#447299  ink=#0b141f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) disabled contrast  fill=#808000  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=none  min_size=48
+  button(tone: primary, size: m) loading  light     fill=#719dd6  ink=#fafbfc  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: primary, size: m) loading  dark      fill=#447299  ink=#0b141f  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48
+  button(tone: primary, size: m) loading  contrast  fill=#808000  ink=#000000  ring=none  mark=none  text=14  font=builtin.sans  inset=16  corner=4  show=spinner  min_size=48

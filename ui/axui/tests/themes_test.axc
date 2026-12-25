@@ -1,0 +1,66 @@
+# axui on broken and changed copies of the axiom theme: each copy (ui/themes/axiom/theme.axt with one
+# edit, renamed test.theme) is written under build/axui-themes, then loaded. A broken theme must stop
+# with the message the Python compiler gave; for a theme that loads, the theme index and the report of
+# two apps that use it must be, byte for byte, what the Python compiler wrote (ui/axui/tests/golden/themes).
+#with ui/axui/axui.axc
+#timeout 900
+#> build/axui-themes/t1/test/theme.axt:68: link changes field fill of button; write override to say so
+#>   fix: override fill …
+#> build/axui-themes/t2/test/theme.axt:58: raw values belong in tokens; a style is built from tokens only
+#>   fix: add a token and use it here
+#> build/axui-themes/t3/test/theme.axt:38: no token color.inq. Did you mean: ink?
+#> build/axui-themes/t4/test/theme.axt:17: color.panel has no value for mode contrast
+#>   fix: add contrast: raw(…), or give one raw(…) for every mode
+#> build/axui-themes/t5/test/theme.axt:62: state pressed sets inset, which changes size; a state changes only the look
+#> build/axui-themes/t6/test/theme.axt:127: transition button.pressed must say what happens under reduced motion
+#>   fix: add  reduced: instant
+#> build/axui-themes/t7/test/theme.axt:56: ink: tone ? … does not cover danger
+#> build/axui-themes/t8/test/theme.axt:8: space tokens are in u, not t: 0t
+#> build/axui-themes/t9/test/theme.axt:11: builtin.sans comes in sizes 14t, 28t and 42t; 15t is not one of them
+#> PASS t10 index
+#> PASS t10 text
+#> PASS t10 overflow
+#> PASS t11 index
+#> PASS t11 text
+#> PASS t11 overflow
+Edit = {a:Text, b:Text}
+edits() : Seq[Edit] = [
+  {a: "override fill   none", b: "fill   none"},
+  {a: "inset  space.l\n    corner radius.m", b: "inset  raw(16u)\n    corner radius.m"},
+  {a: "ink    color.ink\n    inset  space.m", b: "ink    color.inq\n    inset  space.m"},
+  {a: "dark: raw(oklch(0.27 0.03 255))  contrast: raw(#000000)", b: "dark: raw(oklch(0.27 0.03 255))"},
+  {a: "pressed   fill: shade(fill, -2)  ink: ink", b: "pressed   inset: space.s"},
+  {a: "button.pressed    duration: motion.calm   reduced: instant", b: "button.pressed    duration: motion.calm"},
+  {a: "ghost -> color.accent | danger -> color.on_danger", b: "ghost -> color.accent"},
+  {a: "space   none: raw(0u)", b: "space   none: raw(0t)"},
+  {a: "body: raw(14t)", b: "body: raw(15t)"},
+  {a: "min_size size.tap\n    states\n      pressed   fill: shade(fill, -2)  ink: ink", b: "states\n      pressed   fill: shade(fill, -2)  ink: ink"},
+  {a: "muted     light: raw(oklch(0.45 0.02 255))", b: "muted     light: raw(oklch(0.80 0.02 255))"}]
+gold(n:Text) : Bs = tb(@File["ui/axui/tests/golden/themes/" ++ n])
+same(name:Text, got:Bs, want:Bs) : N = (>Out (got == want ? true -> "PASS " | false -> "FAIL ") ++ name ++ "\n"; 1)
+trimnl(s:Bs) : Bs = until(z -> len(z) < 1 or z[len(z) - 1] != 10, z -> slice(z, 0, len(z) - 1), s, len(s) + 1)
+# The copy of the theme with edit k (1..11), written to build/axui-themes/tK/test/theme.axt; its root.
+writetheme(k:N, e:Edit) : Bs =
+  base = tb(@File["ui/themes/axiom/theme.axt"]);
+  t = replb(replb(trimnl(base), tb(e.a), tb(e.b)), tb("theme axiom.theme"), tb("theme test.theme")) ++ [10];
+  root = tb("build/axui-themes/t") ++ num(k);
+  need mkdirs(root ++ tb("/test/theme.axt")) !Io;
+  >File[txt(root ++ tb("/test/theme.axt"))] txt(t);
+  root
+clitext(c:{a:App, r:Rep}) : Bs =
+  e = [emitapp(c.a, c.r.es) | k <- [0], len(c.r.errs) < 1];
+  catb([erritem(c.a, x) ++ [10] | x <- c.r.errs]) ++ reporttext(c.a, c.r) ++ catb([[10] ++ emitreport(c.a, x.s, x.em) ++ [10] | x <- e])
+broken(k:N, root:Bs) : N = (loadtheme(findtheme(tb("test.theme"), tb("<command line>"), 0, [root]), tb("test.theme")) ? t -> (>Out "FAIL t" ++ txt(num(k)) ++ " loaded\n"; 0) | !Ui -> 1)
+loads(k:N, root:Bs) : N =
+  th = loadtheme(findtheme(tb("test.theme"), tb("<command line>"), 0, [root]), tb("test.theme"));
+  tk = "t" ++ txt(num(k));
+  i = same(tk ++ " index", themeindex(th) ++ [10], gold(tk ++ ".index"));
+  fold(i, ["text", "overflow"], (z, c) ->
+    (app = replb(tb(@File["ui/axui/tests/cases/" ++ c ++ ".axu"]), tb("axiom.theme#bdb702cbe140a3c8"), tb("test.theme#") ++ slice(th.ident, 0, 16));
+     p = "build/axui-themes/" ++ tk ++ "." ++ c ++ ".axu";
+     >File[p] txt(app);
+     z + same(tk ++ " " ++ c, clitext(compileapp(loadappr(tb(p), [root]))), gold(tk ++ "." ++ c ++ ".out"))))
+main =
+  es = edits();
+  n = fold(0, 0..len(es) - 1, (z, i) -> (root = writetheme((i + 1) as N, es[i]); z + (i < 9 ? true -> broken((i + 1) as N, root) | false -> loads((i + 1) as N, root))));
+  0

@@ -15,3 +15,5 @@ __pycache__/
 /challenges/euler-99/base_exp.txt
 /compiler/tests/*.axiom
 /compiler/tests/modules/*.axiom
+/build/
+/ui/axui/build/

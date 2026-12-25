@@ -1,0 +1,29 @@
+name: AXIOM UI compiler (axui, EXONOMS)
+on:
+  pull_request:
+    paths:
+      - 'ui/axui/**'
+      - 'ui/apps/perry/**'
+      - 'ui/apps/web/**'
+      - 'ui/themes/**'
+      - 'tools/test/**'
+      - 'core/native/self/axs.axc'
+      - 'core/native/self/axcheck.axc'
+      - '.github/workflows/axui.yml'
+permissions:
+  contents: read
+concurrency:
+  group: axui-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  axui:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the test runner and the UI compiler
+        run: |
+          sh tools/test/build.sh
+          sh ui/axui/build.sh
+      - name: Every output byte for byte as the Python version wrote it, error cases, broken themes, HTML, width proof
+        run: tools/test/build/axiom-test --timeout=900 ui/axui/tests

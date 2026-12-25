@@ -1,0 +1,19 @@
+# The width proof finds exactly the layout problems that laying out every whole width finds: for the
+# UI test app and for an app with problems (cases/mixed.axu), the (line, kind) pairs of the proof's
+# overflow, clip, tap and overlap errors must equal those of a layout at each width 320u..1440u and
+# each font scale.
+#with ui/axui/axui.axc
+#timeout 1800
+#> PASS ui/apps/perry/ui_test.axu: 0 problems, the same at every width
+#> PASS ui/axui/tests/cases/mixed.axu: 2 problems, the same at every width
+pkey(no:N, kind:Bs) : Bs = num(no) ++ [32] ++ kind
+uniqk(xs:Seq[Bs]) : Seq[Bs] = sortb(xs)
+one(p:Text) : N =
+  c = compileapp(loadapp(tb(p))); a = c.a;
+  proof = uniqk([pkey(e.no, e.kind) | e <- c.r.errs, has([tb("overflow"), tb("tap"), tb("overlap"), tb("clip")], e.kind)]);
+  brute = uniqk([pkey(a.nodes[pr.id].no, pr.kind) | fs <- a.fonts, w <- rfloor(a.wlo)..rfloor(a.whi), pr <- layout(a, c.r.es, ri(w), fs).probs]);
+  >Out (proof == brute ? true -> "PASS " | false -> "FAIL ") ++ p ++ ": " ++ txt(num(len(proof))) ++ " problems" ++ (proof == brute ? true -> ", the same at every width" | false -> ", every width gives " ++ txt(joinb(brute, tb(", ")))) ++ "\n";
+  1
+main =
+  n = one("ui/apps/perry/ui_test.axu") + one("ui/axui/tests/cases/mixed.axu");
+  0

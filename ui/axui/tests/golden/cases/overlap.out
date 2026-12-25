@@ -1,0 +1,11 @@
+ui/axui/tests/cases/overlap.axu:8: overlap: Button "A" (ui/axui/tests/cases/overlap.axu:8) and Button "B" (ui/axui/tests/cases/overlap.axu:9) overlap by 48u at width 320u, font scale 1.0
+  fix: separate them: a row or column instead of a stack, or a gap
+checks for t.app with theme axiom.theme#bdb702cbe140a3c8
+  Proven       state ranges: every assignment stays inside its declared range
+  Proven       labels: every control has a label
+  Proven       contrast: 18 ink/background pairs over every mode, variant and state
+  Invalid      layout: every whole width 320u..1440u at font scale 1.0: 1 intervals, 2 layout passes instead of 1121
+  Proven       system values: 
+  unused in theme: screen, title, link, space.none, space.xs, space.xl, size.knob, radius.none, font.ui, width.compact, width.regular, width.wide
+
+invalidation (what each state change costs)

@@ -1,0 +1,2334 @@
+# axui: the AXIOM UI compiler, written in EXONOMS. It reads a .axu app and its pinned theme, proves
+# the checks (state ranges, labels, contrast, every width and font scale), and writes native-profile
+# AXIOM for the direct ARM64 Android backend, or a static HTML page. This file holds every definition;
+# ui/axui/main.axc is the command line, and ui/axui/build.sh puts the two together and compiles them:
+#
+#   ui/axui/build/axui APP.axu -o out.axc        compile (fails on any Invalid check)
+#   ui/axui/build/axui APP.axu --report          checks with outcomes, invalidation and resource report
+#   ui/axui/build/axui APP.axu --json            the same as machine-readable JSON (one object)
+#   ui/axui/build/axui APP.axu --target html -o out.html   the static HTML target
+#   ui/axui/build/axui --theme axiom.theme       print the full theme index
+#   ui/axui/build/axui APP.axu --explain 42      final flattened style of the element on line 42
+#   ui/axui/build/axui APP.axu --uses button     every use of a style, with line and axis values
+#   --path DIR (or --path=DIR) adds a theme root before ui/themes.
+#
+# It replaces the Python bootstrap (ui/axui/*.py) and gives the same bytes for every output in
+# ui/axui/tests/golden (captured from the Python version). Differences: errors are printed on
+# standard output (AXIOM has no error stream yet), a theme's path in a message is the path it was
+# found at (not made absolute), and AXIOM_PATH is not read. Colors are computed in exact fixed point
+# (10^9) instead of floating point; every color in the goldens is the same.
+#
+# Written for the subset axs compiles: text is handled as bytes (Bs = Seq[N]); a function with a
+# fuel parameter first (fuel ? 0 -> ... | m -> ...) recurses with m - 1.
+
+# ============================================================== bytes and text
+tb(t:Text) = enc(Utf8, t)
+u8s(bs:Seq[N]) = [(v as U8) | v <- bs]
+txt(bs:Seq[N]) = dec(Utf8, u8s(bs))
+Bs = Seq[N]
+at(bs:Bs, j:N) : N = j < len(bs) ? true -> bs[j] | false -> 0
+isdig(b:N) = b >= 48 and b <= 57
+isalpha(b:N) = (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95
+isalnum(b:N) = isdig(b) or isalpha(b)
+mn(a:I, b:I) : I = a < b ? true -> a | false -> b
+mx(a:I, b:I) : I = a < b ? true -> b | false -> a
+digs(v:N) : Bs = v < 10 ? true -> [48 + v] | false -> digs(v // 10) ++ [48 + v % 10]
+num(v:I) : Bs = v < 0 ? true -> [45] ++ digs((0 - v) as N) | false -> digs(v as N)
+catb(xs:Seq[Bs]) : Bs = [b | x <- xs, b <- x]
+joinb(xs:Seq[Bs], sep:Bs) : Bs = [b | j <- 0..len(xs) - 1, b <- (j == 0 ? true -> ([] : Bs) | false -> sep) ++ xs[j]]
+has(xs:Seq[Bs], x:Bs) = len([1 | y <- xs, y == x]) > 0
+idx(xs:Seq[Bs], x:Bs) : N = (ks = [i | i <- 0..len(xs) - 1, xs[i] == x]; len(ks) < 1 ? true -> len(xs) | false -> ks[0])
+starts(a:Bs, p:Bs) = len(a) >= len(p) and slice(a, 0, len(p)) == p
+ends(a:Bs, p:Bs) = len(a) >= len(p) and slice(a, len(a) - len(p), len(a)) == p
+findfrom(a:Bs, c:N, from:N) : N = (ks = [i | i <- from..len(a) - 1, a[i] == c]; len(ks) < 1 ? true -> len(a) | false -> ks[0])
+splitb(bs:Bs, sep:N) : Seq[Bs] =
+  cuts = [i | i <- 0..len(bs) - 1, bs[i] == sep];
+  [slice(bs, (j == 0 ? true -> 0 | false -> cuts[j - 1] + 1), (j == len(cuts) ? true -> len(bs) | false -> cuts[j])) | j <- 0..len(cuts)]
+dedup(xs:Seq[Bs]) : Seq[Bs] = [xs[i] | i <- 0..len(xs) - 1, len([j | j <- 0..i - 1, xs[j] == xs[i]]) == 0]
+less(a:Bs, b:Bs) =
+  n = mn(len(a), len(b)) as N;
+  i = until(j -> j >= n or a[j] != b[j], j -> j + 1, 0, n + 1);
+  i == n ? true -> len(a) < len(b) | false -> a[i] < b[i]
+sortb(xs:Seq[Bs]) : Seq[Bs] = (u = dedup(xs); [u[i] | k <- 0..len(u) - 1, i <- 0..len(u) - 1, len([1 | y <- u, less(y, u[i])]) == k])
+padr(s:Bs, w:N) : Bs = s ++ [32 | k <- 1..w - len(s), len(s) < w]
+sq(s:Bs) : Bs = [39] ++ s ++ [39]
+hexd(v:N) : N = v < 10 ? true -> 48 + v | false -> 87 + v
+hex2(v:N) : Bs = [hexd(v // 16 % 16), hexd(v % 16)]
+
+# ============================================================== exact rationals (layout units)
+# {n, d} with d > 0, reduced only when the denominator grows: most sums share a denominator.
+R = {n:I, d:I}
+gcdn(a:N, b:N) : N = b ? 0 -> a | m -> gcdn(m, a % m)
+ab(x:I) : N = (x < 0 ? true -> 0 - x | false -> x) as N
+rn(x:R) : R = (g = gcdn(ab(x.n), ab(x.d)); g < 2 ? true -> x | false -> {n: x.n // g, d: x.d // g})
+rs(x:R) : R = x.d > 1000000 ? true -> rn(x) | false -> x
+ri(k:I) : R = {n: k, d: 1}
+rq(a:I, b:I) : R = rn(b < 0 ? true -> {n: 0 - a, d: 0 - b} | false -> {n: a, d: b})
+radd(a:R, b:R) : R = a.d == b.d ? true -> {n: a.n + b.n, d: a.d} | false -> rs({n: a.n * b.d + b.n * a.d, d: a.d * b.d})
+rsub(a:R, b:R) : R = a.d == b.d ? true -> {n: a.n - b.n, d: a.d} | false -> rs({n: a.n * b.d - b.n * a.d, d: a.d * b.d})
+rmul(a:R, b:R) : R = rs({n: a.n * b.n, d: a.d * b.d})
+rdiv(a:R, b:R) : R = rs(b.n < 0 ? true -> {n: 0 - a.n * b.d, d: a.d * (0 - b.n)} | false -> {n: a.n * b.d, d: a.d * b.n})
+rmuli(a:R, k:I) : R = {n: a.n * k, d: a.d}
+rdivi(a:R, k:I) : R = rs(k < 0 ? true -> {n: 0 - a.n, d: a.d * (0 - k)} | false -> {n: a.n, d: a.d * k})
+rcmp(a:R, b:R) : I = a.d == b.d ? true -> a.n - b.n | false -> a.n * b.d - b.n * a.d
+rlt(a:R, b:R) = rcmp(a, b) < 0
+rle(a:R, b:R) = rcmp(a, b) <= 0
+req(a:R, b:R) = rcmp(a, b) == 0
+rmax(a:R, b:R) : R = rlt(a, b) ? true -> b | false -> a
+rmin(a:R, b:R) : R = rlt(b, a) ? true -> b | false -> a
+rfloor(a:R) : I = a.n // a.d
+rzero() : R = {n: 0, d: 1}
+rsum(xs:Seq[R]) : R = fold(rzero(), xs, (s, x) -> radd(s, x))
+rmaxs(xs:Seq[R]) : R = fold(xs[0], xs, (s, x) -> rmax(s, x))
+# Python's str(Fraction): 7/2, -3, 0.
+rtext(a:R) : Bs = (x = rn(a); x.d == 1 ? true -> num(x.n) | false -> num(x.n) ++ [47] ++ num(x.d))
+# One decimal, rounded half to even like Python's format(float, '.1f') on these exact values.
+rnd(n:I, d:I) : I = (q = n // d; r = n - q * d; r * 2 > d or (r * 2 == d and not even(q)) ? true -> q + 1 | false -> q)
+dec1(n:I, d:I) : Bs = (t = rnd(n * 10, d); s = ab(t); (t < 0 ? true -> [45] | false -> ([] : Bs)) ++ digs(s // 10) ++ [46] ++ digs(s % 10))
+fmtu(a:R) : Bs = (x = rn(a); x.d == 1 ? true -> num(x.n) ++ tb("u") | false -> dec1(x.n, x.d) ++ tb("u"))
+# A decimal text like 1.5 or -2 as a rational.
+rdec(s:Bs) : R =
+  neg = len(s) > 0 and s[0] == 45; t = neg ? true -> slice(s, 1, len(s)) | false -> s;
+  p = findfrom(t, 46, 0);
+  ip = fold(0, slice(t, 0, p), (a, c) -> a * 10 + c - 48);
+  fp = slice(t, p + 1, len(t));
+  d = fold(1, fp, (a, c) -> a * 10);
+  n = ip * d + fold(0, fp, (a, c) -> a * 10 + c - 48);
+  rq(neg ? true -> 0 - n | false -> n, d)
+# Python's str(float(x)) for the values used here (font scales): 1.0, 1.5, 2.25.
+rfloat(a:R) : Bs =
+  x = rn(a); ip = x.n // x.d; fr = x.n - ip * x.d;
+  fr == 0 ? true -> num(ip) ++ tb(".0") | false ->
+  (ds = until(s -> s.r == 0 or len(s.o) >= 17, s -> {r: s.r * 10 % x.d, o: s.o ++ [48 + (s.r * 10 // x.d) as N]}, {r: fr, o: ([] : Bs)}, 18);
+   num(ip) ++ [46] ++ ds.o)
+# Empty lists of records, typed (a bare ([] : Seq[T]) in a loop state loses its element type).
+no_AV() : Seq[AV] = [{a: nob(), v: nob()} | k <- [0], k > 0]
+no_Axis() : Seq[Axis] = [{a: nob(), vals: nos()} | k <- [0], k > 0]
+no_Fld() : Seq[Fld] = [{f: nob(), e: 0, no: 0, ov: false} | k <- [0], k > 0]
+no_Sta() : Seq[Sta] = [{s: nob(), frm: nob(), fields: no_Fld(), no: 0, ov: false} | k <- [0], k > 0]
+no_Tok() : Seq[Tok] = [{k: nob(), v: nob()} | k <- [0], k > 0]
+no_Token() : Seq[Token] = [{cat: nob(), name: nob(), vals: no_Val(), no: 0} | k <- [0], k > 0]
+no_Val() : Seq[Val] = [mkval("u") | k <- [0], k > 0]
+no_Ex() : Seq[Ex] = [exn("int", nob(), nob(), 0, non(), nos(), 0) | k <- [0], k > 0]
+no_Style() : Seq[Style] = [mkstyle(nob(), 0, nob()) | k <- [0], k > 0]
+no_Scale() : Seq[Scale] = [{name: nob(), lo: 0, hi: 0, a: nob(), b: nob(), no: 0} | k <- [0], k > 0]
+no_Dflt() : Seq[Dflt] = [{kind: nob(), sname: nob(), args: no_AV(), no: 0} | k <- [0], k > 0]
+no_Trans() : Seq[Trans] = [{sname: nob(), state: nob(), dur: nob(), red: nob(), no: 0} | k <- [0], k > 0]
+no_FV() : Seq[FV] = [fv("none") | k <- [0], k > 0]
+no_Res() : Seq[Res] = [{key: nob(), fv: no_FV()} | k <- [0], k > 0]
+no_Line() : Seq[Line] = [{ind: 0, toks: no_Tok(), no: 0} | k <- [0], k > 0]
+noi() : Seq[I] = [0 - 1 | k <- [0], k > 0]
+no_R() : Seq[R] = [rzero() | k <- [0], k > 0]
+no_SN() : Seq[Seq[N]] = [non() | k <- [0], k > 0]
+
+# ============================================================== colors (color.py, in exact fixed point)
+# OKLCH and hex in, 8-bit sRGB out, WCAG contrast. Every real number is an integer x meaning x / S,
+# with S = 10^30: far finer than the 8-bit result needs, so a color rounds the same as exact math.
+sc() : N = 1000000000
+pw(b:I, e:N) : I = fold(1, 1..e, (a, i) -> a * b)
+fm(a:I, b:I) : I = a * b // sc()
+fd(a:I, b:I) : I = a * sc() // b
+# The k-th root of a fixed-point x > 0, by Newton steps that keep every number small.
+kroot(x:I, k:N) : I =
+  x <= 0 ? true -> 0 | false ->
+  (r = until(s -> s.done, s -> (q = fold(x, 1..k - 1, (t, j) -> t * sc() // s.y); y = ((k - 1) * s.y + q) // k;
+                             y >= s.y ? true -> {y: s.y, done: true} | false -> {y: y, done: false}),
+             {y: mx(x, sc()) + 1, done: false}, 10000);
+   r.y)
+# A decimal constant like 0.3963377774 or -1.2914855480 in fixed point.
+fdec(s:Bs) : I = (q = rdec(s); q.n * sc() // q.d)
+fc(t:Text) : I = fdec(tb(t))
+clamp01(v:I) : I = mx(0, mn(sc(), v))
+# sRGB transfer: _lin and _gam. c^2.4 = (c^12)^(1/5), c^(1/2.4) = (c^5)^(1/12).
+lin(c:I) : I =
+  c <= fc("0.04045") ? true -> fd(c, fc("12.92")) | false ->
+  (t = fd(c + fc("0.055"), fc("1.055")); r = kroot(t, 5); fm(fm(t, t), fm(r, r)))
+gam(c:I) : I =
+  c <= fc("0.0031308") ? true -> fm(fc("12.92"), c) | false ->
+  (r = isqrt((isqrt((kroot(c, 3) * sc()) as N) * sc()) as N); fm(fc("1.055"), fm(fm(fm(r, r), fm(r, r)), r)) - fc("0.055"))
+byte(v:I) : N = (x = gam(clamp01(v)) * 255; (mx(0, mn(255, rnd(x, sc())))) as N)
+Rgb = Seq[N]
+Lab = {l:I, a:I, b:I}
+cube(x:I) : I = fm(fm(x, x), x)
+oklab_rgb(c:Lab) : Rgb =
+  l_ = c.l + fm(fc("0.3963377774"), c.a) + fm(fc("0.2158037573"), c.b);
+  m_ = c.l - fm(fc("0.1055613458"), c.a) - fm(fc("0.0638541728"), c.b);
+  s_ = c.l - fm(fc("0.0894841775"), c.a) - fm(fc("1.2914855480"), c.b);
+  l = cube(l_); m = cube(m_); s = cube(s_);
+  [byte(fm(fc("4.0767416621"), l) - fm(fc("3.3077115913"), m) + fm(fc("0.2309699292"), s)),
+   byte(0 - fm(fc("1.2684380046"), l) + fm(fc("2.6097574011"), m) - fm(fc("0.3413193965"), s)),
+   byte(0 - fm(fc("0.0041960863"), l) - fm(fc("0.7034186147"), m) + fm(fc("1.7076147010"), s))]
+cbrt(v:I) : I = (r = kroot(ab(v), 3); v < 0 ? true -> 0 - r | false -> r)
+lin8(v:N) : I = lin(v * sc() // 255)
+rgb_oklab(c:Rgb) : Lab =
+  r = lin8(c[0]); g = lin8(c[1]); b = lin8(c[2]);
+  l_ = cbrt(fm(fc("0.4122214708"), r) + fm(fc("0.5363325363"), g) + fm(fc("0.0514459929"), b));
+  m_ = cbrt(fm(fc("0.2119034982"), r) + fm(fc("0.6806995451"), g) + fm(fc("0.1073969566"), b));
+  s_ = cbrt(fm(fc("0.0883024619"), r) + fm(fc("0.2817188376"), g) + fm(fc("0.6299787005"), b));
+  {l: fm(fc("0.2104542553"), l_) + fm(fc("0.7936177850"), m_) - fm(fc("0.0040720468"), s_),
+   a: fm(fc("1.9779984951"), l_) - fm(fc("2.4285922050"), m_) + fm(fc("0.4505937099"), s_),
+   b: fm(fc("0.0259040371"), l_) + fm(fc("0.7827717662"), m_) - fm(fc("0.8086757660"), s_)}
+pifx() : I = fc("3.1415926535897932384626433832795028841971")
+# cos and sin by their series (the angle is at most 2 pi, 60 terms are far more than enough).
+trig(x:I, start:N) : I =
+  t0 = start == 0 ? true -> sc() | false -> x;
+  r = fold({t: t0, s: t0}, 1..60, (st, k) ->
+        (a = 2 * k + start; t = 0 - fm(fm(st.t, x), x) // (a * (a - 1)); {t: t, s: st.s + t}));
+  r.s
+oklch(lv:I, cv:I, h:I) : Rgb =
+  x = h * pifx() // (180 * sc());
+  oklab_rgb({l: lv, a: fm(cv, trig(x, 0)), b: fm(cv, trig(x, 1))})
+luminance(c:Rgb) : I = fm(fc("0.2126"), lin8(c[0])) + fm(fc("0.7152"), lin8(c[1])) + fm(fc("0.0722"), lin8(c[2]))
+# The contrast ratio as a fixed-point number.
+contrast(a:Rgb, b:Rgb) : I =
+  la = luminance(a); lb = luminance(b); hi = mx(la, lb); lo = mn(la, lb);
+  fd(hi + fc("0.05"), lo + fc("0.05"))
+shade(c:Rgb, steps:I) : Rgb = (o = rgb_oklab(c); oklab_rgb({l: clamp01(o.l + steps * fc("0.06")), a: o.a, b: o.b}))
+# mix at t = tn / td of the way from x to y, in Oklab.
+mixt(x:Rgb, y:Rgb, tn:I, td:I) : Rgb =
+  p = rgb_oklab(x); q = rgb_oklab(y);
+  oklab_rgb({l: p.l + (q.l - p.l) * tn // td, a: p.a + (q.a - p.a) * tn // td, b: p.b + (q.b - p.b) * tn // td})
+fade(c:Rgb, over:Rgb) : Rgb = mixt(c, over, 40, 100)
+hexval(c:N) : N = (isdig(c) ? true -> c - 48 | false -> (c >= 97 ? true -> c - 87 | false -> c - 55)) as N
+hexrgb(s:Bs) : Rgb =
+  t = s[0] == 35 ? true -> slice(s, 1, len(s)) | false -> s;
+  u = len(t) == 3 ? true -> [t[i // 2] | i <- 0..5] | false -> t;
+  [hexval(u[2 * i]) * 16 + hexval(u[2 * i + 1]) | i <- 0..2]
+native(c:Rgb) : N = 4278190080 + c[2] * 65536 + c[1] * 256 + c[0]
+hexs(c:Rgb) : Bs = [35] ++ catb([hex2(v) | v <- c])
+# "%.2f" of a fixed-point ratio, and Python's repr of round(ratio, 2).
+d2(v:N) : Bs = [48 + v // 10 % 10, 48 + v % 10]
+ratio2(v:I) : Bs = (t = rnd(v * 100, sc()) as N; digs(t // 100) ++ [46] ++ d2(t % 100))
+ratiorepr(v:I) : Bs = (t = rnd(v * 100, sc()) as N; f = t % 100; digs(t // 100) ++ [46] ++ (f % 10 == 0 ? true -> [48 + f // 10] | false -> d2(f)))
+
+# ============================================================== errors (common.py UIError)
+# A compile error stops the compiler: ok(false, ...) prints it, as text or as the --json object,
+# and the caller's `need ... !Ui` fails up to main (exit code 1).
+jsonmode() = (args = program_args(); len([a | a <- args, a == "--json"]) > 0)
+jchar(c:N) : Bs =
+  c == 34 ? true -> [92, 34] | false -> (c == 92 ? true -> [92, 92] | false -> (c == 10 ? true -> [92, 110] | false ->
+  (c == 9 ? true -> [92, 116] | false -> (c == 13 ? true -> [92, 114] | false ->
+  (c < 32 or c >= 127 ? true -> tb("\\u") ++ hex2(c // 256 % 256) ++ hex2(c % 256) | false -> [c])))))
+cpat(bs:Bs, j:N) : N =
+  b = at(bs, j);
+  b < 192 ? true -> b | false -> (b < 224 ? true -> (b % 32) * 64 + at(bs, j + 1) % 64 | false ->
+  (b < 240 ? true -> ((b % 16) * 64 + at(bs, j + 1) % 64) * 64 + at(bs, j + 2) % 64 | false ->
+   (((b % 8) * 64 + at(bs, j + 1) % 64) * 64 + at(bs, j + 2) % 64) * 64 + at(bs, j + 3) % 64))
+# json.dumps of a text (ensure_ascii: other characters as \uXXXX).
+jstr(s:Bs) : Bs = [34] ++ catb([jchar(cpat(s, i)) | i <- 0..len(s) - 1, s[i] < 128 or s[i] >= 192]) ++ [34]
+KV = {k:Bs, v:Bs}
+ind(n:N) : Bs = [32 | k <- 1..n]
+# A JSON object at depth d (json.dumps indent=1): keys with already written values.
+jobj(kvs:Seq[KV], d:N) : Bs =
+  len(kvs) < 1 ? true -> tb("{}") | false ->
+  tb("{\n") ++ joinb([ind(d + 1) ++ jstr(x.k) ++ tb(": ") ++ x.v | x <- kvs], tb(",\n")) ++ [10] ++ ind(d) ++ tb("}")
+jarr(vs:Seq[Bs], d:N) : Bs =
+  len(vs) < 1 ? true -> tb("[]") | false ->
+  tb("[\n") ++ joinb([ind(d + 1) ++ v | v <- vs], tb(",\n")) ++ [10] ++ ind(d) ++ tb("]")
+errtext(file:Bs, no:N, msg:Bs, fix:Bs) : Bs = file ++ [58] ++ num(no) ++ tb(": ") ++ msg ++ (len(fix) > 0 ? true -> tb("\n  fix: ") ++ fix | false -> ([] : Bs))
+errjson(file:Bs, no:N, msg:Bs, fix:Bs) : Bs =
+  e = jobj([{k: tb("file"), v: jstr(file)}, {k: tb("line"), v: num(no)}, {k: tb("kind"), v: jstr(tb("error"))}, {k: tb("message"), v: jstr(msg)}] ++
+           [{k: tb("fix"), v: jstr(fix)} | k <- [0], len(fix) > 0], 2);
+  jobj([{k: tb("ok"), v: tb("false")}, {k: tb("errors"), v: tb("[\n  ") ++ e ++ tb("\n ]")}], 0)
+ok(c:B, file:Bs, no:N, msg:Bs, fix:Bs) : B =
+  c ? true -> true | false -> ((jsonmode() ? true -> >Out txt(errjson(file, no, msg, fix)) ++ "\n" | false -> >Out txt(errtext(file, no, msg, fix)) ++ "\n"); false)
+
+# ============================================================== did you mean (difflib.get_close_matches, cutoff 0.55)
+Blk = {a0:N, a1:N, b0:N, b1:N}
+# The longest common block of a[a0:a1] and b[b0:b1], earliest in a, then in b: {i, j, k}.
+longest(a:Bs, b:Bs, r:Blk) : {i:N, j:N, k:N} =
+  fold({i: r.a0, j: r.b0, k: 0}, r.a0..r.a1 - 1, (best, i) ->
+    fold(best, r.b0..r.b1 - 1, (bb, j) ->
+      (k = len(until(t -> i + len(t) >= r.a1 or j + len(t) >= r.b1 or a[(i + len(t)) as N] != b[(j + len(t)) as N], t -> t ++ [0], ([] : Bs), len(a) + 1));
+       k > bb.k ? true -> {i: i as N, j: j as N, k: k} | false -> bb)))
+# Matched characters of SequenceMatcher(None, a, b) (no junk for these short words).
+matched(a:Bs, b:Bs) : N =
+  st = until(s -> len(s.todo) < 1,
+             s -> (r = s.todo[0]; rest = slice(s.todo, 1, len(s.todo)); m = longest(a, b, r);
+                   m.k < 1 ? true -> {todo: rest, n: s.n} | false ->
+                   {todo: [x | x <- [{a0: r.a0, a1: m.i, b0: r.b0, b1: m.j}, {a0: m.i + m.k, a1: r.a1, b0: m.j + m.k, b1: r.b1}], x.a0 < x.a1 and x.b0 < x.b1] ++ rest,
+                    n: s.n + m.k}),
+             {todo: [{a0: 0, a1: len(a), b0: 0, b1: len(b)}], n: 0}, 10000);
+  st.n
+Score = {m:N, t:N, x:Bs}
+better(p:Score, q:Score) = (l = p.m * q.t; r = q.m * p.t; l > r or (l == r and less(q.x, p.x)))
+close(word:Bs, opts:Seq[Bs]) : Seq[Bs] =
+  sc0 = [{m: 2 * matched(x, word), t: len(x) + len(word), x: x} | x <- sortb(opts)];
+  good = [s | s <- sc0, s.t > 0, s.m * 100 >= 55 * s.t];
+  ranked = [good[i] | k <- 0..len(good) - 1, i <- 0..len(good) - 1, len([1 | g <- good, better(g, good[i])]) == k];
+  [s.x | s <- slice(ranked, 0, 3)]
+didyou(word:Bs, opts:Seq[Bs]) : Bs =
+  c = close(word, opts);
+  len(c) > 0 ? true -> tb(" Did you mean: ") ++ joinb(c, tb(", ")) ++ tb("?") | false -> tb(" Known: ") ++ joinb(slice(sortb(opts), 0, 12), tb(", ")) ++ tb(".")
+
+# ============================================================== lines and tokens (common.py)
+Tok = {k:Bs, v:Bs}
+Line = {ind:N, toks:Seq[Tok], no:N}
+isspace(c:N) = c == 32 or c == 9 or c == 10 or c == 13 or c == 11 or c == 12
+ishex(c:N) = isdig(c) or (c >= 97 and c <= 102) or (c >= 65 and c <= 70)
+islhex(c:N) = isdig(c) or (c >= 97 and c <= 102)
+runlen(s:Bs, p:N, f) : N = len(until(t -> p + len(t) >= len(s) or not f(s[p + len(t)]), t -> t ++ [0], ([] : Bs), len(s) + 1))
+wordat(s:Bs, p:N) = p < len(s) and isalnum(s[p])
+# The token that starts at p, or an empty one when none does.
+tokat(s:Bs, p:N) : Tok =
+  c = s[p];
+  c == 34 ? true -> strtok(s, p) | false ->
+  (c == 35 ? true -> hashtok(s, p) | false ->
+  (isdig(c) or (c == 45 and isdig(at(s, p + 1))) ? true -> numtok(s, p) | false ->
+  (isalpha(c) ? true -> {k: tb("name"), v: slice(s, p, p + 1 + runlen(s, p + 1, x -> isalnum(x)))} | false -> optok(s, p))))
+strtok(s:Bs, p:N) : Tok =
+  e = until(q -> q >= len(s) or s[q] == 34, q -> (s[q] == 92 ? true -> q + 2 | false -> q + 1), p + 1, len(s) + 1);
+  e < len(s) ? true -> {k: tb("str"), v: slice(s, p, e + 1)} | false -> optok(s, p)
+hashtok(s:Bs, p:N) : Tok =
+  n = runlen(s, p + 1, x -> islhex(x)); h = runlen(s, p + 1, x -> ishex(x));
+  n >= 12 and n <= 64 and not wordat(s, p + 1 + n) ? true -> {k: tb("pin"), v: slice(s, p, p + 1 + n)} | false ->
+  (h >= 3 and h <= 8 and not wordat(s, p + 1 + h) ? true -> {k: tb("hex"), v: slice(s, p, p + 1 + h)} | false -> optok(s, p))
+numtok(s:Bs, p:N) : Tok =
+  q0 = (s[p] == 45 ? true -> p + 1 | false -> p); q1 = q0 + runlen(s, q0, x -> isdig(x));
+  q2 = (at(s, q1) == 46 and isdig(at(s, q1 + 1)) ? true -> q1 + 1 + runlen(s, q1 + 1, x -> isdig(x)) | false -> q1);
+  u = [len(t) | t <- [tb("u"), tb("t"), tb("ms"), tb("px"), tb("fr")], starts(slice(s, q2, len(s)), t)];
+  q3 = q2 + (len(u) > 0 ? true -> u[0] | false -> 0);
+  not wordat(s, q3) ? true -> {k: tb("num"), v: slice(s, p, q3)} | false ->
+  (not wordat(s, q2) ? true -> {k: tb("num"), v: slice(s, p, q2)} | false ->
+  (not wordat(s, q1) ? true -> {k: tb("num"), v: slice(s, p, q1)} | false -> optok(s, p)))
+optok(s:Bs, p:N) : Tok =
+  two = slice(s, p, p + 2);
+  has([tb("->"), tb("=>"), tb(".."), tb("//"), tb("=="), tb("!="), tb("<="), tb(">=")], two) ? true -> {k: tb("op"), v: two} | false ->
+  (len([1 | c <- tb("?|:,().=+-*%<>;[]"), c == s[p]]) > 0 ? true -> {k: tb("op"), v: [s[p]]} | false -> {k: ([] : Bs), v: ([] : Bs)})
+pyrepr(s:Bs) : Bs = (q = (len([1 | c <- s, c == 39]) > 0 and len([1 | c <- s, c == 34]) < 1 ? true -> 34 | false -> 39);
+  [q] ++ catb([(c == q or c == 92 ? true -> [92, c] | false -> [c]) | c <- s]) ++ [q])
+tokline(file:Bs, no:N, s:Bs) : Seq[Tok] =
+  st = until(t -> t.p >= len(s), t ->
+         (s[t.p] == 32 ? true -> {p: t.p + 1, o: t.o} | false ->
+          (k = tokat(s, t.p);
+           need ok(len(k.k) > 0, file, no, tb("unexpected text ") ++ pyrepr(slice(s, t.p, t.p + 12)), ([] : Bs)) !Ui;
+           {p: t.p + len(k.v), o: t.o ++ [k]})), {p: 0, o: no_Tok()}, len(s) + 1);
+  st.o
+quotes(s:Bs, e:N) : N = len([1 | i <- 0..e - 1, s[i] == 34])
+# Where a comment starts: '#' after a space (or at the start) and before a space (or the end), outside quotes.
+cmt(raw:Bs) : N =
+  cs = [(i == 0 ? true -> 0 | false -> i - 1) | i <- 0..len(raw) - 1, raw[i] == 35, i == 0 or isspace(raw[i - 1]), i + 1 >= len(raw) or isspace(raw[i + 1])];
+  ok2 = [c | c <- cs, even(quotes(raw, c))];
+  len(ok2) < 1 ? true -> len(raw) | false -> ok2[0]
+strip(s:Bs) : Bs =
+  a = len(until(t -> len(t) >= len(s) or not isspace(s[len(t)]), t -> t ++ [0], ([] : Bs), len(s) + 1));
+  b = len(until(t -> a + len(t) >= len(s) or not isspace(s[len(s) - 1 - len(t)]), t -> t ++ [0], ([] : Bs), len(s) + 1));
+  slice(s, a, len(s) - b)
+tokenize(text:Bs, file:Bs) : Seq[Line] =
+  raws = splitb(text, 10);
+  [l | no <- 1..len(raws), l <- lineof(file, no, raws[no - 1])]
+lineof(file:Bs, no:N, raw:Bs) : Seq[Line] =
+  body = slice(raw, 0, cmt(raw)); s = strip(body);
+  len(s) < 1 ? true -> no_Line() | false ->
+  (lead = runlen(body, 0, x -> isspace(x));
+   need ok(len([1 | c <- slice(body, 0, lead), c == 9]) < 1, file, no, tb("indent with spaces, not tabs"), ([] : Bs)) !Ui;
+   [{ind: runlen(body, 0, x -> x == 32), toks: tokline(file, no, s), no: no}])
+# The lines directly under line k (more indented), and the index after the block.
+Block = {kids:Seq[N], next:N}
+blocks(file:Bs, ls:Seq[Line], k:N, indent:N) : Block =
+  e = until(i -> i >= len(ls) or ls[i].ind <= indent, i -> i + 1, k + 1, len(ls) + 1);
+  child = (e > k + 1 ? true -> ls[k + 1].ind | false -> 0);
+  bad = [i | i <- k + 1..e - 1, ls[i].ind < child];
+  need ok(len(bad) < 1, file, (len(bad) > 0 ? true -> ls[bad[0]].no | false -> 0), tb("inconsistent indentation"), ([] : Bs)) !Ui;
+  {kids: [i | i <- k + 1..e - 1, ls[i].ind == child], next: e}
+
+# ============================================================== SHA-256 (as in core/native/self/axcheck.axc)
+shak() : Seq[N] =
+  [1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221,
+   3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580,
+   3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986,
+   2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895,
+   666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037,
+   2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344,
+   430227734, 506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779,
+   1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298]
+m32() : N = 4294967295
+p2(k:N) : N = (t = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576, 2097152, 4194304, 8388608, 16777216, 33554432, 67108864, 134217728, 268435456, 536870912, 1073741824, 2147483648, 4294967296]; need k <= 32 !Oob; t[k])
+rotr(x:N, k:N) : N = (need k <= 32 !Oob; shr(x, k) + band(x, p2(k) - 1) * p2(32 - k))
+add32(a:N, b:N) : N = (a + b) % 4294967296
+Sh = {a:N, b:N, c:N, d:N, e:N, f:N, g:N, h:N}
+shaw(blk:Seq[N]) : Seq[N] =
+  w0 = [((blk[4 * t] * 256 + blk[4 * t + 1]) * 256 + blk[4 * t + 2]) * 256 + blk[4 * t + 3] | t <- 0..15];
+  fold(w0, 16..63, (w, t) ->
+    (x = w[t - 15]; y = w[t - 2];
+     s0 = xor(xor(rotr(x, 7), rotr(x, 18)), x // 8);
+     s1 = xor(xor(rotr(y, 17), rotr(y, 19)), y // 1024);
+     w ++ [add32(add32(add32(w[t - 16], s0), w[t - 7]), s1)]))
+shablock(h:Sh, blk:Seq[N]) : Sh =
+  w = shaw(blk); ks = shak();
+  r = fold(h, 0..63, (s, t) ->
+        (e = s.e; a = s.a;
+         b1 = xor(xor(rotr(e, 6), rotr(e, 11)), rotr(e, 25));
+         ch = xor(band(e, s.f), band(xor(e, m32()), s.g));
+         t1 = add32(add32(add32(add32(s.h, b1), ch), ks[t]), w[t]);
+         b0 = xor(xor(rotr(a, 2), rotr(a, 13)), rotr(a, 22));
+         mj = xor(xor(band(a, s.b), band(a, s.c)), band(s.b, s.c));
+         {a: add32(t1, add32(b0, mj)), b: a, c: s.b, d: s.c, e: add32(s.d, t1), f: e, g: s.f, h: s.g}));
+  {a: add32(h.a, r.a), b: add32(h.b, r.b), c: add32(h.c, r.c), d: add32(h.d, r.d),
+   e: add32(h.e, r.e), f: add32(h.f, r.f), g: add32(h.g, r.g), h: add32(h.h, r.h)}
+be32(x:N) : Seq[N] = [x // 16777216 % 256, x // 65536 % 256, x // 256 % 256, x % 256]
+sha256(bs:Seq[N]) : Seq[N] =
+  n = len(bs); z = (119 - n % 64) % 64; bits = n * 8;
+  pad = bs ++ [128] ++ [0 | k <- 1..z] ++ [shr(bits, 56 - 8 * k) % 256 | k <- 0..7];
+  h0 = {a: 1779033703, b: 3144134277, c: 1013904242, d: 2773480762, e: 1359893119, f: 2600822924, g: 528734635, h: 1541459225};
+  hh = fold(h0, 0..len(pad) // 64 - 1, (h, i) -> shablock(h, slice(pad, 64 * i, 64 * i + 64)));
+  [b | x <- [hh.a, hh.b, hh.c, hh.d, hh.e, hh.f, hh.g, hh.h], b <- be32(x)]
+hexof(bs:Seq[N]) : Seq[N] = (hx = tb("0123456789abcdef"); [c | b <- bs, c <- [hx[b // 16], hx[b % 16]]])
+
+# ============================================================== a cursor over one line's tokens
+Cur = {t:Seq[Tok], i:N, no:N, f:Bs}
+cur(f:Bs, l:Line) : Cur = {t: l.toks, i: 0, no: l.no, f: f}
+nonetok() : Tok = {k: ([] : Bs), v: ([] : Bs)}
+pk(c:Cur, k:N) : Tok = c.i + k < len(c.t) ? true -> c.t[c.i + k] | false -> nonetok()
+pv(c:Cur, k:N) : Bs = pk(c, k).v
+done(c:Cur) = c.i >= len(c.t)
+adv(c:Cur) : Cur = {t: c.t, i: c.i + 1, no: c.no, f: c.f}
+die(c:Cur, msg:Bs) : B = ok(false, c.f, c.no, msg, ([] : Bs))
+dief(c:Cur, msg:Bs, fix:Bs) : B = ok(false, c.f, c.no, msg, fix)
+CT = {c:Cur, t:Tok}
+nx(c:Cur) : CT = (need ok(not done(c), c.f, c.no, tb("line ends too early"), ([] : Bs)) !Ui; {c: adv(c), t: c.t[c.i]})
+CV = {c:Cur, v:Bs}
+ctext(c:Cur, want:Seq[Bs]) : CV =
+  r = nx(c);
+  need ok(len(want) < 1 or has(want, r.t.v), c.f, c.no, tb("expected ") ++ joinb(want, tb(" or ")) ++ tb(", found ") ++ pyrepr(r.t.v), ([] : Bs)) !Ui;
+  {c: r.c, v: r.t.v}
+ct(c:Cur, w:Text) : Cur = ctext(c, [tb(w)]).c
+cname(c:Cur, what:Text) : CV =
+  r = nx(c);
+  need ok(r.t.k == tb("name"), c.f, c.no, tb("expected ") ++ tb(what) ++ tb(", found ") ++ pyrepr(r.t.v), ([] : Bs)) !Ui;
+  {c: r.c, v: r.t.v}
+CB = {c:Cur, ok:B}
+cacc(c:Cur, v:Text) : CB = pv(c, 0) == tb(v) and not done(c) ? true -> {c: adv(c), ok: true} | false -> {c: c, ok: false}
+cend(c:Cur) : B = ok(done(c), c.f, c.no, tb("unexpected ") ++ pyrepr(pv(c, 0)), ([] : Bs))
+dotted(c:Cur) : CV =
+  a = cname(c, "a name");
+  r = until(s -> pv(s.c, 0) != tb(".") or done(s.c), s -> (b = cname(adv(s.c), "a name"); {c: b.c, v: s.v ++ [46] ++ b.v}), {c: a.c, v: a.v}, len(c.t) + 1);
+  r
+
+# ============================================================== themes (theme.py): parsing
+# A token value: kind color (rgb), u, t, px (n), ms (n and the curve in s), range (n .. hi, or open),
+# round, font (s).
+Val = {k:Bs, n:R, hi:R, open:B, rgb:Rgb, s:Bs}
+mkval(k:Text) : Val = {k: tb(k), n: rzero(), hi: rzero(), open: false, rgb: ([] : Rgb), s: ([] : Bs)}
+Token = {cat:Bs, name:Bs, vals:Seq[Val], no:N}
+# Style expressions, in one pool: match (axis a, arms names -> kids), call (function a, kids),
+# ref (category a, name b), field (a), kw (a), int (n).
+Ex = {k:Bs, a:Bs, b:Bs, n:I, kids:Seq[N], names:Seq[Bs], no:N}
+Fld = {f:Bs, e:N, no:N, ov:B}
+Sta = {s:Bs, frm:Bs, fields:Seq[Fld], no:N, ov:B}
+Axis = {a:Bs, vals:Seq[Bs]}
+Style = {name:Bs, no:N, base:Bs, axes:Seq[Axis], axov:B, fields:Seq[Fld], states:Seq[Sta]}
+Scale = {name:Bs, lo:I, hi:I, a:Bs, b:Bs, no:N}
+AV = {a:Bs, v:Bs}
+Dflt = {kind:Bs, sname:Bs, args:Seq[AV], no:N}
+Trans = {sname:Bs, state:Bs, dur:Bs, red:Bs, no:N}
+Theme = {name:Bs, path:Bs, ident:Bs, modes:Seq[Bs], tokens:Seq[Token], ex:Seq[Ex], styles:Seq[Style],
+         scales:Seq[Scale], defaults:Seq[Dflt], trans:Seq[Trans], table:Seq[Res]}
+# A resolved field value: none, col (rgb), num (n), round, font or show (s).
+FV = {k:Bs, rgb:Rgb, n:R, s:Bs}
+Res = {key:Bs, fv:Seq[FV]}
+
+cats() : Seq[Bs] = [tb("space"), tb("size"), tb("radius"), tb("text"), tb("font"), tb("motion"), tb("width"), tb("color")]
+catunit(c:Bs) : Bs =
+  c == tb("text") ? true -> tb("t") | false -> (c == tb("font") ? true -> tb("font") | false -> (c == tb("motion") ? true -> tb("ms") | false ->
+  (c == tb("width") ? true -> tb("range") | false -> (c == tb("color") ? true -> tb("color") | false -> tb("u")))))
+fields() : Seq[Bs] = [tb("fill"), tb("ink"), tb("ring"), tb("mark"), tb("text"), tb("font"), tb("inset"), tb("corner"), tb("show"), tb("min_size")]
+fcat(f:Bs) : Bs =
+  has([tb("fill"), tb("ink"), tb("ring"), tb("mark")], f) ? true -> tb("color") | false ->
+  (f == tb("inset") ? true -> tb("space") | false -> (f == tb("corner") ? true -> tb("radius") | false -> (f == tb("min_size") ? true -> tb("size") | false -> f)))
+fcannone(f:Bs) = f == tb("fill") or f == tb("ring") or f == tb("mark")
+layoutf() : Seq[Bs] = [tb("text"), tb("font"), tb("inset"), tb("min_size")]
+allstates() : Seq[Bs] = [tb("pressed"), tb("focused"), tb("disabled"), tb("loading")]
+reqstates(kind:Bs) : Seq[Bs] =
+  kind == tb("Button") ? true -> allstates() | false ->
+  (has([tb("Checkbox"), tb("Switch"), tb("Slider")], kind) ? true -> slice(allstates(), 0, 3) | false -> ([] : Seq[Bs]))
+kinds() : Seq[Bs] = [tb("Button"), tb("Checkbox"), tb("Switch"), tb("Slider"), tb("Text"), tb("Box"), tb("Panel")]
+funcs() : Seq[Bs] = [tb("shade"), tb("fade"), tb("mix")]
+farity(f:Bs) : N = f == tb("mix") ? true -> 3 | false -> 2
+
+identity(text:Bs, file:Bs) : Bs =
+  ls = tokenize(text, file);
+  hexof(sha256(tb("axiom-theme-1") ++ [b | l <- ls, t <- l.toks, b <- [0] ++ t.k ++ [1] ++ t.v]))
+
+# --- raw(...) values
+CVal = {c:Cur, v:Val}
+CR = {c:Cur, n:R}
+units() : Seq[Bs] = [tb("ms"), tb("px"), tb("fr"), tb("u"), tb("t")]
+number(c:Cur, cat:Bs, want:Bs) : CR =
+  r = nx(c); v = r.t.v;
+  need ok(r.t.k == tb("num"), c.f, c.no, tb("expected a number in ") ++ want ++ tb(", found ") ++ pyrepr(v), ([] : Bs)) !Ui;
+  us = [u | u <- units(), ends(v, u)];
+  need ok(len(us) > 0, c.f, c.no, v ++ tb(" has no unit; ") ++ cat ++ tb(" tokens are in ") ++ want, tb("raw(") ++ v ++ want ++ tb(")")) !Ui;
+  need ok(us[0] == want, c.f, c.no, cat ++ tb(" tokens are in ") ++ want ++ tb(", not ") ++ us[0] ++ tb(": ") ++ v, ([] : Bs)) !Ui;
+  {c: r.c, n: rdec(slice(v, 0, len(v) - len(us[0])))}
+curves() : Seq[Bs] = [tb("linear"), tb("ease_out"), tb("ease_in"), tb("ease_in_out")]
+rawcolor(c:Cur) : CVal =
+  t = pk(c, 0);
+  t.k == tb("hex") ? true ->
+    (need ok(len(t.v) == 4 or len(t.v) == 7, c.f, c.no, tb("colors are opaque: write #rgb or #rrggbb"), ([] : Bs)) !Ui;
+     m = mkval("color"); {c: adv(c), v: {k: m.k, n: m.n, hi: m.hi, open: m.open, rgb: hexrgb(t.v), s: m.s}}) | false ->
+  (t.v == tb("oklch") ? true ->
+    (c1 = ct(adv(c), "(");
+     r = fold({c: c1, ns: ([] : Seq[I])}, 1..3, (s, k) ->
+           (q = nx(s.c);
+            need ok(q.t.k == tb("num"), c.f, c.no, tb("oklch takes three plain numbers: lightness chroma hue"), ([] : Bs)) !Ui;
+            {c: q.c, ns: s.ns ++ [fdec(q.t.v)]}));
+     c2 = ct(r.c, ")"); m = mkval("color");
+     {c: c2, v: {k: m.k, n: m.n, hi: m.hi, open: m.open, rgb: oklch(r.ns[0], r.ns[1], r.ns[2]), s: m.s}}) | false ->
+   (need die(c, tb("a color is #rrggbb or oklch(L C h)")) !Ui; {c: c, v: mkval("color")}))
+rawval(c0:Cur, cat:Bs) : CVal =
+  c = ct(ct(c0, "raw"), "("); unit = catunit(cat);
+  r = unit == tb("color") ? true -> rawcolor(c) | false ->
+      (unit == tb("font") ? true ->
+         (d = dotted(c);
+          need ok(d.v == tb("builtin.sans"), c.f, c.no, tb("only builtin.sans exists so far, not ") ++ d.v, ([] : Bs)) !Ui;
+          m = mkval("font"); {c: d.c, v: {k: m.k, n: m.n, hi: m.hi, open: m.open, rgb: m.rgb, s: d.v}}) | false ->
+      (unit == tb("range") ? true ->
+         (lo = number(c, cat, tb("u")); c2 = ct(lo.c, "..");
+          pv(c2, 0) == tb(")") ? true -> (m = mkval("range"); {c: c2, v: {k: m.k, n: lo.n, hi: m.hi, open: true, rgb: m.rgb, s: m.s}}) | false ->
+          (hi = number(c2, cat, tb("u")); m = mkval("range"); {c: hi.c, v: {k: m.k, n: lo.n, hi: hi.n, open: false, rgb: m.rgb, s: m.s}})) | false ->
+      (cat == tb("radius") and pv(c, 0) == tb("round") ? true -> {c: adv(c), v: mkval("round")} | false ->
+      (unit == tb("ms") ? true ->
+         (ms = number(c, cat, tb("ms")); a = cacc(ms.c, ",");
+          cv = a.ok ? true -> cname(a.c, "a curve") | false -> {c: a.c, v: tb("linear")};
+          need ok(has(curves(), cv.v), c.f, c.no, tb("unknown curve ") ++ cv.v ++ tb("; use linear, ease_out, ease_in or ease_in_out"), ([] : Bs)) !Ui;
+          m = mkval("ms"); {c: cv.c, v: {k: m.k, n: ms.n, hi: m.hi, open: m.open, rgb: m.rgb, s: cv.v}}) | false ->
+      (t = pk(c, 0);
+       t.k == tb("num") and ends(t.v, tb("px")) ? true ->
+         (m = mkval("px"); {c: adv(c), v: {k: m.k, n: rdec(slice(t.v, 0, len(t.v) - 2)), hi: m.hi, open: m.open, rgb: m.rgb, s: m.s}}) | false ->
+         (q = number(c, cat, unit); m = mkval("u"); {c: q.c, v: {k: unit, n: q.n, hi: m.hi, open: m.open, rgb: m.rgb, s: m.s}}))))));
+  c3 = ct(r.c, ")");
+  need ok(cat != tb("text") or rn(r.v.n).d == 1 and rn(r.v.n).n % 14 == 0, c.f, c.no,
+          tb("builtin.sans comes in sizes 14t, 28t and 42t; ") ++ rtext(r.v.n) ++ tb("t is not one of them"), ([] : Bs)) !Ui;
+  {c: c3, v: r.v}
+
+# --- style expressions
+CE = {c:Cur, ex:Seq[Ex], e:N}
+exn(k:Text, a:Bs, b:Bs, n:I, kids:Seq[N], names:Seq[Bs], no:N) : Ex = {k: tb(k), a: a, b: b, n: n, kids: kids, names: names, no: no}
+push(ex:Seq[Ex], x:Ex, c:Cur) : CE = {c: c, ex: ex ++ [x], e: len(ex)}
+nob() : Bs = ([] : Bs)
+nos() : Seq[Bs] = ([] : Seq[Bs])
+non() : Seq[N] = ([] : Seq[N])
+decint(v:Bs) : I = rfloor(rdec(v))
+pexpr(c:Cur, ex:Seq[Ex], fuel:N) : CE =
+  fuel ? 0 -> (need die(c, tb("expression too deep")) !Ui; {c: c, ex: ex, e: 0}) | m ->
+  (t = pk(c, 0); v = t.v;
+   t.k == tb("name") and pv(c, 1) == tb("?") ? true ->
+     (r = until(s -> s.stop, s ->
+            (a = cname(s.c, "an axis value"); b = ct(a.c, "->"); x = pexpr(b, s.ex, m - 1); more = cacc(x.c, "|");
+             {c: more.c, ex: x.ex, kids: s.kids ++ [x.e], names: s.names ++ [a.v], stop: not more.ok}),
+            {c: adv(adv(c)), ex: ex, kids: non(), names: nos(), stop: false}, len(c.t) + 1);
+      push(r.ex, exn("match", v, nob(), 0, r.kids, r.names, c.no), r.c)) | false ->
+   (v == tb("(") and t.k == tb("op") ? true -> (x = pexpr(adv(c), ex, m - 1); {c: ct(x.c, ")"), ex: x.ex, e: x.e}) | false ->
+   (t.k == tb("num") ? true -> push(ex, exn("int", nob(), nob(), decint(v), non(), nos(), c.no), adv(c)) | false ->
+   (need ok(v != tb("raw"), c.f, c.no, tb("raw values belong in tokens; a style is built from tokens only"), tb("add a token and use it here")) !Ui;
+    need ok(t.k == tb("name"), c.f, c.no, tb("expected a token, field or function, found ") ++ pyrepr(v), nob()) !Ui;
+    c1 = adv(c);
+    v == tb("none") or v == tb("spinner") ? true -> push(ex, exn("kw", v, nob(), 0, non(), nos(), c.no), c1) | false ->
+    (op = cacc(c1, "(");
+     op.ok ? true ->
+       (need ok(has(funcs(), v), c.f, c.no, tb("unknown function ") ++ v ++ tb(".") ++ didyou(v, funcs()), nob()) !Ui;
+        r = until(s -> s.stop, s -> (x = pexpr(s.c, s.ex, m - 1); more = cacc(x.c, ","); {c: more.c, ex: x.ex, kids: s.kids ++ [x.e], stop: not more.ok}),
+                  {c: op.c, ex: ex, kids: non(), stop: false}, len(c.t) + 1);
+        c2 = ct(r.c, ")");
+        need ok(len(r.kids) == farity(v), c.f, c.no, v ++ tb(" takes ") ++ num(farity(v)) ++ tb(" arguments"), nob()) !Ui;
+        push(r.ex, exn("call", v, nob(), 0, r.kids, nos(), c.no), c2)) | false ->
+     (dot = cacc(c1, ".");
+      dot.ok ? true -> (nm = cname(dot.c, "a token name"); push(ex, exn("ref", v, nm.v, 0, non(), nos(), c.no), nm.c)) | false ->
+      (need ok(has(fields(), v), c.f, c.no, v ++ tb(" is not a token (write category.name), field or function"), nob()) !Ui;
+       push(ex, exn("field", v, nob(), 0, non(), nos(), c.no), c1))))))))
+
+# --- sections
+P = {modes:Seq[Bs], tokens:Seq[Token], ex:Seq[Ex], styles:Seq[Style], scales:Seq[Scale], defaults:Seq[Dflt], trans:Seq[Trans], seen:Seq[Bs], catorder:Seq[Bs]}
+sections() : Seq[Bs] = [tb("modes"), tb("tokens"), tb("scales"), tb("styles"), tb("defaults"), tb("transitions")]
+withmodes(p:P, ms:Seq[Bs]) : P = {modes: ms, tokens: p.tokens, ex: p.ex, styles: p.styles, scales: p.scales, defaults: p.defaults, trans: p.trans, seen: p.seen, catorder: p.catorder}
+withtokens(p:P, ts:Seq[Token], co:Seq[Bs]) : P = {modes: p.modes, tokens: ts, ex: p.ex, styles: p.styles, scales: p.scales, defaults: p.defaults, trans: p.trans, seen: p.seen, catorder: co}
+withstyles(p:P, ex:Seq[Ex], ss:Seq[Style]) : P = {modes: p.modes, tokens: p.tokens, ex: ex, styles: ss, scales: p.scales, defaults: p.defaults, trans: p.trans, seen: p.seen, catorder: p.catorder}
+withscales(p:P, ss:Seq[Scale]) : P = {modes: p.modes, tokens: p.tokens, ex: p.ex, styles: p.styles, scales: ss, defaults: p.defaults, trans: p.trans, seen: p.seen, catorder: p.catorder}
+withdefaults(p:P, ds:Seq[Dflt]) : P = {modes: p.modes, tokens: p.tokens, ex: p.ex, styles: p.styles, scales: p.scales, defaults: ds, trans: p.trans, seen: p.seen, catorder: p.catorder}
+withtrans(p:P, ts:Seq[Trans]) : P = {modes: p.modes, tokens: p.tokens, ex: p.ex, styles: p.styles, scales: p.scales, defaults: p.defaults, trans: ts, seen: p.seen, catorder: p.catorder}
+withseen(p:P, w:Bs) : P = {modes: p.modes, tokens: p.tokens, ex: p.ex, styles: p.styles, scales: p.scales, defaults: p.defaults, trans: p.trans, seen: p.seen ++ [w], catorder: p.catorder}
+
+pmodes(f:Bs, ln:Line, kids:Seq[Line], p:P) : P =
+  c = ct(cur(f, ln), "modes");
+  r = until(s -> done(s.c), s ->
+        (m = cname(s.c, "a mode name");
+         need ok(not has(s.ms, m.v), f, ln.no, tb("mode ") ++ m.v ++ tb(" listed twice"), nob()) !Ui;
+         {c: cacc(m.c, ",").c, ms: s.ms ++ [m.v]}), {c: c, ms: p.modes}, len(ln.toks) + 1);
+  need ok(len(kids) < 1, f, (len(kids) > 0 ? true -> kids[0].no | false -> 0), tb("modes are listed on one line"), nob()) !Ui;
+  withmodes(p, r.ms)
+addtok(f:Bs, p:P, cat:Bs, name:Bs, vals:Seq[Val], no:N) : P =
+  need ok(len([1 | t <- p.tokens, t.cat == cat, t.name == name]) < 1, f, no, tb("token ") ++ cat ++ tb(".") ++ name ++ tb(" defined twice"), nob()) !Ui;
+  withtokens(p, p.tokens ++ [{cat: cat, name: name, vals: vals, no: no}], p.catorder)
+ptokline(f:Bs, ls:Seq[Line], k:N, p0:P) : P =
+  line = ls[k]; c0 = cur(f, line); cn = cname(c0, "a token category"); cat = cn.v;
+  need ok(has(cats(), cat), f, line.no, tb("unknown token category ") ++ cat ++ tb(".") ++ didyou(cat, cats()), nob()) !Ui;
+  p = withtokens(p0, p0.tokens, (has(p0.catorder, cat) ? true -> p0.catorder | false -> p0.catorder ++ [cat]));
+  not done(cn.c) ? true ->
+    (r = until(s -> done(s.c), s ->
+           (nm = cname(s.c, "a token name"); v = rawval(ct(nm.c, ":"), cat);
+            {c: v.c, p: addtok(f, s.p, cat, nm.v, [v.v | mm <- s.p.modes], line.no)}), {c: cn.c, p: p}, len(line.toks) + 1);
+     r.p) | false ->
+    (sub = blocks(f, ls, k, line.ind).kids;
+     need ok(len(sub) > 0, f, line.no, tb("category ") ++ cat ++ tb(" has no tokens"), nob()) !Ui;
+     fold(p, sub, (pp, s) -> ptokmodes(f, ls[s], cat, pp)))
+MV = {m:Bs, v:Val}
+nomv() : Seq[MV] = [{m: nob(), v: mkval("u")} | k <- [0], k > 0]
+ptokmodes(f:Bs, sl:Line, cat:Bs, p:P) : P =
+  nm = cname(cur(f, sl), "a token name");
+  pv(nm.c, 0) == tb("raw") ? true ->
+    (v = rawval(nm.c, cat); need cend(v.c) !Ui; addtok(f, p, cat, nm.v, [v.v | mm <- p.modes], sl.no)) | false ->
+    (r = until(s -> done(s.c), s ->
+           (m = cname(s.c, "a mode"); c2 = ct(m.c, ":");
+            need ok(has(p.modes, m.v), f, sl.no, tb("unknown mode ") ++ m.v ++ tb(".") ++ didyou(m.v, p.modes), nob()) !Ui;
+            need ok(len([1 | x <- s.vs, x.m == m.v]) < 1, f, sl.no, tb("mode ") ++ m.v ++ tb(" given twice for ") ++ cat ++ tb(".") ++ nm.v, nob()) !Ui;
+            v = rawval(c2, cat); {c: v.c, vs: s.vs ++ [{m: m.v, v: v.v}]}), {c: nm.c, vs: nomv()}, len(sl.toks) + 1);
+     missing = [m | m <- p.modes, len([1 | x <- r.vs, x.m == m]) < 1];
+     need ok(len(missing) < 1, f, sl.no, cat ++ tb(".") ++ nm.v ++ tb(" has no value for mode ") ++ joinb(missing, tb(", ")),
+             tb("add ") ++ (len(missing) > 0 ? true -> missing[0] | false -> nob()) ++ tb(": raw(…), or give one raw(…) for every mode")) !Ui;
+     need cend(r.c) !Ui;
+     addtok(f, p, cat, nm.v, [x.v | m <- p.modes, x <- r.vs, x.m == m], sl.no))
+ptokens(f:Bs, ls:Seq[Line], kids:Seq[N], p:P) : P = fold(p, kids, (pp, k) -> ptokline(f, ls, k, pp))
+pscales(f:Bs, kids:Seq[Line], p:P) : P =
+  fold(p, kids, (pp, line) ->
+    (nm = cname(cur(f, line), "a scale name"); lo = nx(nm.c); hi = nx(ct(lo.c, "..")); a = dotted(ct(hi.c, "->")); b = dotted(ct(a.c, ".."));
+     need cend(b.c) !Ui;
+     l = decint(lo.t.v); h = decint(hi.t.v);
+     need ok(h > l, f, line.no, tb("a scale needs low .. high"), nob()) !Ui;
+     need ok(starts(a.v, tb("color.")), f, line.no, tb("a scale goes between color tokens, not ") ++ a.v, nob()) !Ui;
+     need ok(starts(b.v, tb("color.")), f, line.no, tb("a scale goes between color tokens, not ") ++ b.v, nob()) !Ui;
+     withscales(pp, [s | s <- pp.scales, s.name != nm.v] ++ [{name: nm.v, lo: l, hi: h, a: slice(a.v, 6, len(a.v)), b: slice(b.v, 6, len(b.v)), no: line.no}])))
+mkstyle(name:Bs, no:N, base:Bs) : Style = {name: name, no: no, base: base, axes: no_Axis(), axov: false, fields: no_Fld(), states: no_Sta()}
+SP = {st:Style, ex:Seq[Ex]}
+paxes(f:Bs, sl:Line, c0:Cur, st:Style, ov:B) : Style =
+  need ok(len(st.axes) < 1, f, sl.no, tb("axes are declared on one line"), nob()) !Ui;
+  r = until(s -> done(s.c), s ->
+        (ax = cname(s.c, "an axis"); v0 = cname(ct(ax.c, ":"), "an axis value");
+         vs = until(q -> not q.more, q -> (a = cacc(q.c, "|"); a.ok ? true -> (v = cname(a.c, "an axis value"); {c: v.c, vs: q.vs ++ [v.v], more: true}) | false -> {c: a.c, vs: q.vs, more: false}),
+                    {c: v0.c, vs: [v0.v], more: true}, len(sl.toks) + 1);
+         need ok(len(dedup(vs.vs)) == len(vs.vs), f, sl.no, tb("axis ") ++ ax.v ++ tb(" repeats a value"), nob()) !Ui;
+         need ok(len([1 | a <- s.axes, a.a == ax.v]) < 1, f, sl.no, tb("axis ") ++ ax.v ++ tb(" declared twice"), nob()) !Ui;
+         {c: vs.c, axes: s.axes ++ [{a: ax.v, vals: vs.vs}]}), {c: c0, axes: no_Axis()}, len(sl.toks) + 1);
+  {name: st.name, no: st.no, base: st.base, axes: r.axes, axov: ov, fields: st.fields, states: st.states}
+pstate(f:Bs, sl:Line, sp:SP, blockov:B) : SP =
+  st = sp.st; o = cacc(cur(f, sl), "override"); s = cname(o.c, "a state");
+  need ok(has(allstates(), s.v), f, sl.no, tb("unknown state ") ++ s.v ++ tb("; states are pressed, focused, disabled, loading"), nob()) !Ui;
+  need ok(len([1 | x <- st.states, x.s == s.v]) < 1, f, sl.no, tb("state ") ++ s.v ++ tb(" set twice in ") ++ st.name, nob()) !Ui;
+  fr = cacc(s.c, "from");
+  frm = fr.ok ? true -> cname(fr.c, "a state") | false -> {c: fr.c, v: nob()};
+  need ok(len(frm.v) < 1 or has(allstates(), frm.v), f, sl.no, tb("unknown state ") ++ frm.v, nob()) !Ui;
+  r = until(q -> done(q.c), q ->
+        (fl = cname(q.c, "a field"); c2 = ct(fl.c, ":");
+         need ok(has(fields(), fl.v), f, sl.no, tb("unknown style field ") ++ fl.v ++ tb(".") ++ didyou(fl.v, fields()), nob()) !Ui;
+         x = pexpr(c2, q.ex, len(sl.toks) + 1);
+         {c: x.c, ex: x.ex, fs: [y | y <- q.fs, y.f != fl.v] ++ [{f: fl.v, e: x.e, no: sl.no, ov: false}]}),
+        {c: frm.c, ex: sp.ex, fs: no_Fld()}, len(sl.toks) + 1);
+  need ok(len(frm.v) > 0 or len(r.fs) > 0, f, sl.no, tb("state ") ++ s.v ++ tb(" changes nothing; write fields or from <state>"), nob()) !Ui;
+  {st: {name: st.name, no: st.no, base: st.base, axes: st.axes, axov: st.axov, fields: st.fields,
+        states: st.states ++ [{s: s.v, frm: frm.v, fields: r.fs, no: sl.no, ov: o.ok or blockov}]}, ex: r.ex}
+pstyleline(f:Bs, ls:Seq[Line], s:N, sp:SP) : SP =
+  sl = ls[s]; st = sp.st; o = cacc(cur(f, sl), "override"); w = cname(o.c, "a field");
+  w.v == tb("axes") ? true -> {st: paxes(f, sl, w.c, st, o.ok), ex: sp.ex} | false ->
+  (w.v == tb("states") ? true -> fold(sp, blocks(f, ls, s, sl.ind).kids, (q, k) -> pstate(f, ls[k], q, o.ok)) | false ->
+  (has(fields(), w.v) ? true ->
+     (need ok(len([1 | x <- st.fields, x.f == w.v]) < 1, f, sl.no, tb("field ") ++ w.v ++ tb(" set twice in ") ++ st.name ++ tb("; one line per field"), nob()) !Ui;
+      x = pexpr(w.c, sp.ex, len(sl.toks) + 1);
+      need cend(x.c) !Ui;
+      {st: {name: st.name, no: st.no, base: st.base, axes: st.axes, axov: st.axov, fields: st.fields ++ [{f: w.v, e: x.e, no: sl.no, ov: o.ok}], states: st.states}, ex: x.ex}) | false ->
+   (need ok(false, f, sl.no, tb("unknown style field ") ++ w.v ++ tb(".") ++ didyou(w.v, fields() ++ [tb("axes"), tb("states")]), nob()) !Ui; sp)))
+pstyles(f:Bs, ls:Seq[Line], kids:Seq[N], p:P) : P =
+  fold(p, kids, (pp, k) ->
+    (line = ls[k]; nm = cname(cur(f, line), "a style name"); e = cacc(nm.c, "extends");
+     b = e.ok ? true -> cname(e.c, "the base style") | false -> {c: e.c, v: nob()};
+     need cend(b.c) !Ui;
+     need ok(len([1 | s <- pp.styles, s.name == nm.v]) < 1, f, line.no, tb("style ") ++ nm.v ++ tb(" defined twice"), nob()) !Ui;
+     r = fold({st: mkstyle(nm.v, line.no, b.v), ex: pp.ex}, blocks(f, ls, k, line.ind).kids, (q, s) -> pstyleline(f, ls, s, q));
+     withstyles(pp, r.ex, pp.styles ++ [r.st])))
+pdefaults(f:Bs, kids:Seq[Line], p:P) : P =
+  fold(p, kids, (pp, line) ->
+    (k = cname(cur(f, line), "an element kind"); s = cname(ct(k.c, "->"), "a style"); op = cacc(s.c, "(");
+     r = op.ok ? true ->
+           until(q -> q.stop, q -> (cl = cacc(q.c, ")"); cl.ok ? true -> {c: cl.c, args: q.args, stop: true} | false ->
+                   (a = cname(q.c, "an axis"); v = cname(ct(a.c, ":"), "an axis value");
+                    {c: cacc(v.c, ",").c, args: [x | x <- q.args, x.a != a.v] ++ [{a: a.v, v: v.v}], stop: false})),
+                 {c: op.c, args: no_AV(), stop: false}, len(line.toks) + 1) | false -> {c: op.c, args: no_AV(), stop: true};
+     need cend(r.c) !Ui;
+     need ok(has(kinds(), k.v), f, line.no, tb("unknown element kind ") ++ k.v ++ tb(".") ++ didyou(k.v, kinds()), nob()) !Ui;
+     need ok(len([1 | d <- pp.defaults, d.kind == k.v]) < 1, f, line.no, tb("default for ") ++ k.v ++ tb(" given twice"), nob()) !Ui;
+     withdefaults(pp, pp.defaults ++ [{kind: k.v, sname: s.v, args: r.args, no: line.no}])))
+ptrans(f:Bs, kids:Seq[Line], p:P) : P =
+  fold(p, kids, (pp, line) ->
+    (s = cname(cur(f, line), "a style"); st = cname(ct(s.c, "."), "a state");
+     r = until(q -> done(q.c), q ->
+           (k = cname(q.c, "a name"); c2 = ct(k.c, ":");
+            k.v == tb("duration") ? true -> (d = dotted(c2); {c: d.c, dur: d.v, red: q.red}) | false ->
+            (k.v == tb("reduced") ? true -> (i = cacc(c2, "instant"); i.ok ? true -> {c: i.c, dur: q.dur, red: tb("instant")} | false -> (d = dotted(c2); {c: d.c, dur: q.dur, red: d.v})) | false ->
+             (need ok(false, f, line.no, tb("unknown transition field ") ++ k.v ++ tb("; use duration and reduced"), nob()) !Ui; q))),
+           {c: st.c, dur: nob(), red: nob()}, len(line.toks) + 1);
+     need ok(len(r.dur) > 0, f, line.no, tb("a transition needs duration: motion.<token>"), nob()) !Ui;
+     need ok(len(r.red) > 0, f, line.no, tb("transition ") ++ s.v ++ tb(".") ++ st.v ++ tb(" must say what happens under reduced motion"), tb("add  reduced: instant")) !Ui;
+     withtrans(pp, [t | t <- pp.trans, not (t.sname == s.v and t.state == st.v)] ++ [{sname: s.v, state: st.v, dur: r.dur, red: r.red, no: line.no}])))
+psection(f:Bs, ls:Seq[Line], i:N, p:P) : P =
+  ln = ls[i]; word = ln.toks[0].v;
+  need ok(ln.ind == 0 and has(sections(), word), f, ln.no, tb("expected a section (defaults, modes, scales, styles, tokens, transitions), found ") ++ pyrepr(word), nob()) !Ui;
+  need ok(not has(p.seen, word), f, ln.no, tb("section ") ++ word ++ tb(" appears twice"), nob()) !Ui;
+  kids = blocks(f, ls, i, 0).kids; kl = [ls[k] | k <- kids]; q = withseen(p, word);
+  word == tb("modes") ? true -> pmodes(f, ln, kl, q) | false -> (word == tb("tokens") ? true -> ptokens(f, ls, kids, q) | false ->
+  (word == tb("scales") ? true -> pscales(f, kl, q) | false -> (word == tb("styles") ? true -> pstyles(f, ls, kids, q) | false ->
+  (word == tb("defaults") ? true -> pdefaults(f, kl, q) | false -> ptrans(f, kl, q)))))
+
+# ============================================================== themes: checks and resolution
+stylenames(ss:Seq[Style]) : Seq[Bs] = [s.name | s <- ss]
+findstyle(ss:Seq[Style], n:Bs) : Style = (ks = [s | s <- ss, s.name == n]; ks[0])
+hasfld(fs:Seq[Fld], f:Bs) = len([1 | x <- fs, x.f == f]) > 0
+hassta(ss:Seq[Sta], s:Bs) = len([1 | x <- ss, x.s == s]) > 0
+setfld(fs:Seq[Fld], x:Fld) : Seq[Fld] = hasfld(fs, x.f) ? true -> [(y.f == x.f ? true -> x | false -> y) | y <- fs] | false -> fs ++ [x]
+setsta(ss:Seq[Sta], x:Sta) : Seq[Sta] = hassta(ss, x.s) ? true -> [(y.s == x.s ? true -> x | false -> y) | y <- ss] | false -> ss ++ [x]
+getsta(ss:Seq[Sta], s:Bs) : Sta = (ks = [x | x <- ss, x.s == s]; ks[0])
+# The style with its base's fields, states and axes folded in (theme.py flatten).
+flat(f:Bs, ss:Seq[Style], st:Style, fuel:N) : Style =
+  fuel ? 0 -> st | m ->
+  (r = len(st.base) < 1 ? true ->
+         (bad = [x | x <- st.fields, x.ov];
+          need ok(len(bad) < 1, f, (len(bad) > 0 ? true -> bad[0].no | false -> 0), tb("override ") ++ (len(bad) > 0 ? true -> bad[0].f | false -> nob()) ++ tb(": ") ++ st.name ++ tb(" extends nothing"), nob()) !Ui;
+          st) | false ->
+         (b = flat(f, ss, findstyle(ss, st.base), m - 1);
+          fs = fold(b.fields, st.fields, (acc, x) ->
+                 (need ok(not hasfld(acc, x.f) or x.ov, f, x.no, st.name ++ tb(" changes field ") ++ x.f ++ tb(" of ") ++ st.base ++ tb("; write override to say so"), tb("override ") ++ x.f ++ tb(" …")) !Ui;
+                  need ok(not x.ov or hasfld(acc, x.f), f, x.no, tb("override ") ++ x.f ++ tb(": ") ++ st.base ++ tb(" has no field ") ++ x.f ++ tb(" to override"), nob()) !Ui;
+                  setfld(acc, x)));
+          need ok(len(st.axes) < 1 or st.axov, f, st.no, st.name ++ tb(" redeclares axes of ") ++ st.base ++ tb("; write override axes"), nob()) !Ui;
+          sts = fold(b.states, st.states, (acc, x) ->
+                  (need ok(not hassta(acc, x.s) or x.ov, f, x.no, st.name ++ tb(" changes state ") ++ x.s ++ tb(" of ") ++ st.base ++ tb("; write override to say so"), nob()) !Ui;
+                   setsta(acc, x)));
+          {name: st.name, no: st.no, base: st.base, axes: (len(st.axes) > 0 ? true -> st.axes | false -> b.axes), axov: st.axov, fields: fs, states: sts});
+   need ok(hasfld(r.fields, tb("fill")), f, st.no, tb("style ") ++ st.name ++ tb(" must set fill"), nob()) !Ui;
+   need ok(hasfld(r.fields, tb("ink")), f, st.no, tb("style ") ++ st.name ++ tb(" must set ink"), nob()) !Ui;
+   fold(0, r.states, (z, x) ->
+     (chain = until(q -> len(q.frm) < 1 or q.bad, q ->
+                (need ok(hassta(r.states, q.frm), f, x.no, tb("state ") ++ x.s ++ tb(" is from ") ++ q.frm ++ tb(", which ") ++ st.name ++ tb(" does not define"), nob()) !Ui;
+                 need ok(not has(q.seen, q.frm), f, x.no, tb("states come from each other in a circle: ") ++ joinb(q.seen ++ [q.frm], tb(" -> ")), nob()) !Ui;
+                 {frm: getsta(r.states, q.frm).frm, seen: q.seen ++ [q.frm], bad: false}), {frm: x.frm, seen: [x.s], bad: false}, 10);
+      z));
+   r)
+inherit(f:Bs, ss:Seq[Style]) : B =
+  fold(true, ss, (z, st) ->
+    (r = until(q -> len(q.b) < 1, q ->
+           (need ok(has(stylenames(ss), q.b), f, st.no, tb("no style ") ++ q.b ++ tb(" to extend.") ++ didyou(q.b, stylenames(ss)), nob()) !Ui;
+            need ok(not has(q.seen, q.b), f, st.no, tb("styles extend each other in a circle: ") ++ joinb(q.seen, tb(" -> ")), nob()) !Ui;
+            {b: findstyle(ss, q.b).base, seen: q.seen ++ [q.b]}), {b: st.base, seen: [st.name]}, len(ss) + 2);
+     z))
+axvals(st:Style, a:Bs) : Seq[Bs] = (ks = [x.vals | x <- st.axes, x.a == a]; len(ks) < 1 ? true -> nos() | false -> ks[0])
+axnames(st:Style) : Seq[Bs] = [x.a | x <- st.axes]
+walkmatch(f:Bs, ex:Seq[Ex], e:N, st:Style, fld:Bs, no:N, fuel:N) : B =
+  fuel ? 0 -> true | m ->
+  (x = ex[e];
+   x.k == tb("match") ? true ->
+     (need ok(has(axnames(st), x.a), f, no, x.a ++ tb(" is not an axis of this style; axes are ") ++ (len(st.axes) > 0 ? true -> joinb(axnames(st), tb(", ")) | false -> tb("none")), nob()) !Ui;
+      vs = axvals(st, x.a);
+      bad = [v | v <- x.names, not has(vs, v)];
+      need ok(len(bad) < 1, f, no, (len(bad) > 0 ? true -> bad[0] | false -> nob()) ++ tb(" is not a ") ++ x.a ++ tb("; ") ++ x.a ++ tb("s are ") ++ joinb(vs, tb(", ")), nob()) !Ui;
+      miss = [v | v <- vs, not has(x.names, v)];
+      need ok(len(miss) < 1, f, no, fld ++ tb(": ") ++ x.a ++ tb(" ? … does not cover ") ++ joinb(miss, tb(", ")), nob()) !Ui;
+      fold(true, x.kids, (z, k) -> walkmatch(f, ex, k, st, fld, no, m - 1))) | false ->
+   (x.k == tb("call") ? true -> fold(true, x.kids, (z, k) -> walkmatch(f, ex, k, st, fld, no, m - 1)) | false -> true))
+checkmatches(f:Bs, ex:Seq[Ex], ss:Seq[Style]) : B =
+  fold(true, ss, (z, st) ->
+    (a = fold(true, st.fields, (y, x) -> walkmatch(f, ex, x.e, st, x.f, x.no, len(ex) + 1));
+     fold(a, st.states, (y, s) -> fold(y, s.fields, (w, x) -> walkmatch(f, ex, x.e, st, x.f, x.no, len(ex) + 1)))))
+# Check a use like button(tone: primary): every axis exists and every fixed value is one of its values.
+stylecall(f:Bs, th:Theme, sname:Bs, args:Seq[AV], no:N) : Seq[AV] =
+  need ok(has(stylenames(th.styles), sname), f, no, tb("no style ") ++ sname ++ tb(" in theme ") ++ th.name ++ tb(".") ++ didyou(sname, stylenames(th.styles)), nob()) !Ui;
+  st = findstyle(th.styles, sname);
+  fold(0, args, (z, x) ->
+    (need ok(has(axnames(st), x.a), f, no, sname ++ tb(" has no axis ") ++ x.a ++ tb("; axes are ") ++ (len(st.axes) > 0 ? true -> joinb(axnames(st), tb(", ")) | false -> tb("none")), nob()) !Ui;
+     need ok(len(x.v) < 1 or has(axvals(st, x.a), x.v), f, no, x.v ++ tb(" is not a ") ++ x.a ++ tb(" of ") ++ sname ++ tb("; ") ++ x.a ++ tb("s are ") ++ joinb(axvals(st, x.a), tb(", ")), nob()) !Ui;
+     z));
+  [(ks = [x | x <- args, x.a == a.a]; len(ks) > 0 ? true -> ks[0] | false -> {a: a.a, v: a.vals[0]}) | a <- st.axes]
+combos(st:Style) : Seq[Seq[AV]] =
+  fold([no_AV()], st.axes, (acc, a) -> [c ++ [{a: a.a, v: v}] | c <- acc, v <- a.vals])
+
+# --- token lookup and field values
+toks(th:Theme, cat:Bs) : Seq[Token] = [t | t <- th.tokens, t.cat == cat]
+tokval(f:Bs, th:Theme, cat:Bs, name:Bs, no:N, mode:N) : Val =
+  need ok(has(cats(), cat), f, no, tb("unknown token category ") ++ cat ++ tb(".") ++ didyou(cat, cats()), nob()) !Ui;
+  ts = [t | t <- toks(th, cat), t.name == name];
+  need ok(len(ts) > 0, f, no, tb("no token ") ++ cat ++ tb(".") ++ name ++ tb(".") ++ didyou(name, [t.name | t <- toks(th, cat)]), nob()) !Ui;
+  ts[0].vals[mode]
+fv(k:Text) : FV = {k: tb(k), rgb: ([] : Rgb), n: rzero(), s: nob()}
+fvcol(c:Rgb) : FV = {k: tb("col"), rgb: c, n: rzero(), s: nob()}
+fvnum(n:R) : FV = {k: tb("num"), rgb: ([] : Rgb), n: n, s: nob()}
+typed(f:Bs, v:Val, field:Bs, no:N) : FV =
+  v.k == tb("color") ? true -> fvcol(v.rgb) | false ->
+  (v.k == tb("u") or v.k == tb("t") ? true -> fvnum(v.n) | false ->
+  (v.k == tb("px") ? true -> fvnum(rmuli(v.n, 2)) | false ->
+  (v.k == tb("round") ? true -> fv("round") | false ->
+  (v.k == tb("font") ? true -> {k: tb("font"), rgb: ([] : Rgb), n: rzero(), s: v.s} | false ->
+  (need ok(false, f, no, tb("field ") ++ field ++ tb(" cannot hold a ") ++ v.k ++ tb(" value"), nob()) !Ui; fv("none"))))))
+cvof(combo:Seq[AV], a:Bs) : Bs = (ks = [x.v | x <- combo, x.a == a]; len(ks) < 1 ? true -> nob() | false -> ks[0])
+fidx(fl:Bs) : N = idx(fields(), fl)
+value(f:Bs, th:Theme, e:N, combo:Seq[AV], mode:N, rest:Seq[FV], field:Bs, no:N, fuel:N) : FV =
+  fuel ? 0 -> fv("none") | m ->
+  (x = th.ex[e]; cat = fcat(field);
+   x.k == tb("match") ? true ->
+     (need ok(len([1 | c <- combo, c.a == x.a]) > 0, f, no, x.a ++ tb(" is not an axis of this style; axes are ") ++ (len(combo) > 0 ? true -> joinb([c.a | c <- combo], tb(", ")) | false -> tb("none")), nob()) !Ui;
+      dup = [v | v <- x.names, len([1 | w <- x.names, w == v]) > 1];
+      need ok(len(dup) < 1, f, no, x.a ++ tb(" value ") ++ (len(dup) > 0 ? true -> dup[0] | false -> nob()) ++ tb(" matched twice"), nob()) !Ui;
+      ch = [x.kids[i] | i <- 0..len(x.names) - 1, x.names[i] == cvof(combo, x.a)];
+      need ok(len(ch) > 0, f, no, field ++ tb(": ") ++ x.a ++ tb(" ? … does not cover ") ++ cvof(combo, x.a), nob()) !Ui;
+      value(f, th, ch[0], combo, mode, rest, field, no, m - 1)) | false ->
+   (x.k == tb("kw") ? true ->
+     (x.a == tb("none") ? true -> (need ok(fcannone(field), f, no, field ++ tb(" cannot be none"), nob()) !Ui; fv("none")) | false ->
+      (need ok(cat == tb("show"), f, no, x.a ++ tb(" is not a value for ") ++ field, nob()) !Ui; {k: tb("show"), rgb: ([] : Rgb), n: rzero(), s: x.a})) | false ->
+   (x.k == tb("ref") ? true ->
+     (sp = (cat == tb("space") or cat == tb("size")) and (x.a == tb("space") or x.a == tb("size"));
+      need ok(x.a == cat or sp, f, no, field ++ tb(" takes a ") ++ cat ++ tb(" token, not ") ++ x.a ++ tb(".") ++ x.b, nob()) !Ui;
+      typed(f, tokval(f, th, x.a, x.b, no, mode), field, no)) | false ->
+   (x.k == tb("field") ? true ->
+     (need ok(len(rest) > 0, f, no, x.a ++ tb(" can only be used inside states, where it means the rest value"), nob()) !Ui;
+      need ok(fcat(x.a) == cat, f, no, field ++ tb(" cannot take the value of ") ++ x.a, nob()) !Ui;
+      rest[fidx(x.a)]) | false ->
+   (need ok(x.k != tb("int"), f, no, tb("a plain number cannot be a ") ++ field, nob()) !Ui;
+    need ok(cat == tb("color"), f, no, x.a ++ tb(" makes a color; ") ++ field ++ tb(" is not a color"), nob()) !Ui;
+    a0 = value(f, th, x.kids[0], combo, mode, rest, field, no, m - 1);
+    x.a == tb("shade") ? true ->
+      (st = th.ex[x.kids[1]];
+       need ok(st.k == tb("int"), f, no, tb("shade(color, steps) takes a whole number of steps"), nob()) !Ui;
+       a0.k == tb("none") ? true -> fv("none") | false -> fvcol(shade(a0.rgb, st.n))) | false ->
+    (a1 = value(f, th, x.kids[1], combo, mode, rest, field, no, m - 1);
+     x.a == tb("fade") ? true ->
+       (need ok(a1.k != tb("none"), f, no, tb("fade needs the color it fades into, e.g. fade(ink, color.surface)"), nob()) !Ui;
+        a0.k == tb("none") ? true -> fv("none") | false -> fvcol(fade(a0.rgb, a1.rgb))) | false ->
+     (pc = th.ex[x.kids[2]];
+      need ok(pc.k == tb("int") and pc.n >= 0 and pc.n <= 100, f, no, tb("mix(a, b, percent) takes 0..100"), nob()) !Ui;
+      need ok(a0.k != tb("none") and a1.k != tb("none"), f, no, tb("mix needs two colors"), nob()) !Ui;
+      fvcol(mixt(a0.rgb, a1.rgb, pc.n, 100)))))))))
+fldsof(st:Style, fl:Bs) : Seq[Fld] = [x | x <- st.fields, x.f == fl]
+# Final field values of one style, axis combination, state and mode (theme.py resolve).
+resolve(f:Bs, th:Theme, st:Style, combo:Seq[AV], state:Bs, mode:N, fuel:N) : Seq[FV] =
+  fuel ? 0 -> no_FV() | m ->
+  (state == tb("rest") ? true ->
+     [(fs = fldsof(st, fl);
+       len(fs) > 0 ? true -> value(f, th, fs[0].e, combo, mode, no_FV(), fl, fs[0].no, len(th.ex) + 1) | false ->
+       (fl == tb("text") or fl == tb("font") ? true ->
+          (ts = toks(th, fcat(fl));
+           need ok(len(ts) > 0, f, st.no, tb("style ") ++ st.name ++ tb(" has no ") ++ fl ++ tb(" and the theme has no ") ++ fcat(fl) ++ tb(" tokens"), nob()) !Ui;
+           typed(f, ts[0].vals[mode], fl, st.no)) | false ->
+        (fcannone(fl) or fl == tb("show") ? true -> fv("none") | false -> fvnum(rzero())))) | fl <- fields()] | false ->
+   (s = getsta(st.states, state);
+    base = resolve(f, th, st, combo, (len(s.frm) > 0 ? true -> s.frm | false -> tb("rest")), mode, m - 1);
+    rest = resolve(f, th, st, combo, tb("rest"), mode, m - 1);
+    [(fs = [x | x <- s.fields, x.f == fields()[i]];
+      len(fs) > 0 ? true -> value(f, th, fs[0].e, combo, mode, rest, fields()[i], fs[0].no, len(th.ex) + 1) | false -> base[i]) | i <- 0..len(fields()) - 1]))
+reskey(sname:Bs, combo:Seq[AV], state:Bs, mode:N) : Bs = sname ++ [124] ++ joinb([c.v | c <- combo], [44]) ++ [124] ++ state ++ [124] ++ num(mode)
+# Every style x combination x state x mode, resolved once.
+restable(f:Bs, th:Theme) : Seq[Res] =
+  [{key: reskey(st.name, c, s, mi), fv: resolve(f, th, st, c, s, mi, 8)}
+   | st <- th.styles, c <- combos(st), s <- [tb("rest")] ++ [x.s | x <- st.states], mi <- 0..len(th.modes) - 1]
+res(th:Theme, sname:Bs, combo:Seq[AV], state:Bs, mode:N) : Seq[FV] =
+  k = reskey(sname, combo, state, mode); ks = [r.fv | r <- th.table, r.key == k];
+  need len(ks) > 0 !Oob; ks[0]
+resf(th:Theme, sname:Bs, combo:Seq[AV], state:Bs, mode:N, fl:Text) : FV = res(th, sname, combo, state, mode)[fidx(tb(fl))]
+modeidx(th:Theme, m:Bs) : N = idx(th.modes, m)
+
+vrepr(v:Val) : Bs = v.k ++ [32] ++ rtext(v.n) ++ [32] ++ rtext(v.hi) ++ (v.open ? true -> tb("o") | false -> nob()) ++ catb([num(x) | x <- v.rgb]) ++ v.s
+loadtheme(path:Bs, full:Bs) : Theme =
+  text = tb(@File[txt(path)]); f = path;
+  ls = tokenize(text, f);
+  need ok(len(ls) > 0 and ls[0].toks[0].v == tb("theme") and ls[0].toks[0].k == tb("name"), f, (len(ls) > 0 ? true -> ls[0].no | false -> 1), tb("a theme file starts with: theme <full.name>"), nob()) !Ui;
+  nm = dotted(ct(cur(f, ls[0]), "theme")); need cend(nm.c) !Ui;
+  p0 = {modes: nos(), tokens: no_Token(), ex: no_Ex(), styles: no_Style(), scales: no_Scale(), defaults: no_Dflt(), trans: no_Trans(), seen: nos(), catorder: nos()};
+  p1 = until(s -> s.i >= len(ls), s -> {i: blocks(f, ls, s.i, 0).next, p: psection(f, ls, s.i, s.p)}, {i: 1, p: p0}, len(ls) + 1).p;
+  modes = len(p1.modes) > 0 ? true -> p1.modes | false -> [tb("light")];
+  tokens = [t | c <- p1.catorder, t <- p1.tokens, t.cat == c];
+  fold(0, tokens, (z, t) ->
+    (need ok(t.cat == tb("color") or len(dedup([vrepr(v) | v <- t.vals])) < 2, f, t.no, tb("only colors may differ by mode; ") ++ t.cat ++ tb(".") ++ t.name ++ tb(" would move the layout"), nob()) !Ui; z));
+  fold(0, p1.styles, (z, st) -> fold(z, st.states, (y, s) -> fold(y, s.fields, (w, x) ->
+    (need ok(not has(layoutf(), x.f), f, s.no, tb("state ") ++ s.s ++ tb(" sets ") ++ x.f ++ tb(", which changes size; a state changes only the look"), nob()) !Ui; w))));
+  need ok(len(full) < 1 or nm.v == full, f, ls[0].no, tb("file says theme ") ++ nm.v ++ tb(", but it is found as ") ++ full, nob()) !Ui;
+  need inherit(f, p1.styles) !Ui;
+  flats = [flat(f, p1.styles, st, len(p1.styles) + 1) | st <- p1.styles];
+  th0 = {name: nm.v, path: path, ident: identity(text, f), modes: modes, tokens: tokens, ex: p1.ex, styles: flats,
+         scales: p1.scales, defaults: p1.defaults, trans: p1.trans, table: no_Res()};
+  need checkmatches(f, th0.ex, flats) !Ui;
+  fold(0, th0.defaults, (z, d) -> (c = stylecall(f, th0, d.sname, d.args, d.no); z));
+  fold(0, th0.trans, (z, t) ->
+    (need ok(has(stylenames(flats), t.sname), f, t.no, tb("no style ") ++ t.sname ++ tb(".") ++ didyou(t.sname, stylenames(flats)), nob()) !Ui;
+     need ok(hassta(findstyle(flats, t.sname).states, t.state), f, t.no, tb("style ") ++ t.sname ++ tb(" has no state ") ++ t.state ++ tb(" to animate"), nob()) !Ui;
+     d = motion(f, th0, tb("duration"), t.dur, t.no); r = motion(f, th0, tb("reduced"), t.red, t.no);
+     need ok(t.red == tb("instant") or rlt(r, d), f, t.no, tb("the reduced-motion transition must be shorter than the normal one"), nob()) !Ui;
+     z));
+  th = {name: th0.name, path: th0.path, ident: th0.ident, modes: th0.modes, tokens: th0.tokens, ex: th0.ex, styles: th0.styles,
+        scales: th0.scales, defaults: th0.defaults, trans: th0.trans, table: restable(f, th0)};
+  fold(0, th.scales, (z, s) -> (a = tokval(f, th, tb("color"), s.a, s.no, 0); b = tokval(f, th, tb("color"), s.b, s.no, 0); z));
+  th
+motion(f:Bs, th:Theme, key:Bs, v:Bs, no:N) : R =
+  v == tb("instant") ? true -> rzero() | false ->
+  (need ok(starts(v, tb("motion.")), f, no, key ++ tb(" takes a motion token, not ") ++ v, nob()) !Ui;
+   tokval(f, th, tb("motion"), slice(v, 7, len(v)), no, 0).n)
+
+# --- printing (theme.py index, fmt, flat_text)
+fmtval(v:Val) : Bs =
+  v.k == tb("color") ? true -> hexs(v.rgb) | false ->
+  (v.k == tb("u") or v.k == tb("t") or v.k == tb("px") ? true -> rtext(v.n) ++ v.k | false ->
+  (v.k == tb("ms") ? true -> rtext(v.n) ++ tb("ms ") ++ v.s | false ->
+  (v.k == tb("range") ? true -> rtext(v.n) ++ tb("u..") ++ (v.open ? true -> nob() | false -> rtext(v.hi) ++ tb("u")) | false ->
+  (v.k == tb("round") ? true -> tb("round") | false -> v.s))))
+fvtext(v:FV) : Bs =
+  v.k == tb("col") ? true -> hexs(v.rgb) | false -> (v.k == tb("num") ? true -> rtext(v.n) | false -> (v.k == tb("none") or v.k == tb("round") ? true -> v.k | false -> v.s))
+flattext(fvs:Seq[FV]) : Bs = joinb([fields()[i] ++ [61] ++ fvtext(fvs[i]) | i <- 0..len(fvs) - 1], tb("  "))
+themeindex(th:Theme) : Bs =
+  toklines = [(shown = [fmtval(v) | v <- t.vals];
+               tb("  ") ++ t.cat ++ [46] ++ t.name ++ tb(" = ") ++
+               (len(dedup(shown)) == 1 ? true -> shown[0] | false -> joinb([th.modes[i] ++ tb(": ") ++ shown[i] | i <- 0..len(shown) - 1], tb("  "))))
+              | t <- th.tokens];
+  scl = len(th.scales) < 1 ? true -> nos() | false -> [nob(), tb("scales")] ++ [tb("  ") ++ s.name ++ tb(": ") ++ num(s.lo) ++ tb("..") ++ num(s.hi) ++ tb(" -> color.") ++ s.a ++ tb(" .. color.") ++ s.b | s <- th.scales];
+  sty = [l | st <- th.styles, l <- [tb("  ") ++ st.name ++ (len(st.base) > 0 ? true -> tb(" extends ") ++ st.base | false -> nob()) ++ tb("  (") ++
+                                      (len(st.axes) > 0 ? true -> joinb([a.a ++ tb(": ") ++ joinb(a.vals, tb(" | ")) | a <- st.axes], tb("  ")) | false -> tb("no axes")) ++ tb(")"),
+                                      tb("    states: rest, ") ++ (len(st.states) > 0 ? true -> joinb([s.s | s <- st.states], tb(", ")) | false -> tb("-"))]];
+  dfl = [tb("  ") ++ d.kind ++ tb(" -> ") ++ d.sname ++ tb("(") ++ joinb([a.a ++ tb(": ") ++ a.v | a <- d.args], tb(", ")) ++ tb(")") | d <- th.defaults];
+  trs = len(th.trans) < 1 ? true -> nos() | false -> [nob(), tb("transitions")] ++ [tb("  ") ++ t.sname ++ [46] ++ t.state ++ tb("  duration ") ++ t.dur ++ tb("  reduced ") ++ t.red | t <- th.trans];
+  joinb([tb("theme ") ++ th.name ++ [35] ++ slice(th.ident, 0, 16), tb("modes ") ++ joinb(th.modes, tb(", ")), nob(), tb("tokens")] ++ toklines ++ scl ++
+        [nob(), tb("styles")] ++ sty ++ [nob(), tb("defaults")] ++ dfl ++ trs, [10])
+
+# ============================================================== apps (screen.py)
+# App expressions, in a pool per node: int (n), var/sys (s), min/max/not/and/or (kids), cmp/bin (op, kids).
+AEx = {k:Bs, op:Bs, n:I, s:Bs, kids:Seq[N]}
+no_AEx() : Seq[AEx] = [{k: nob(), op: nob(), n: 0, s: nob(), kids: non()} | k <- [0], k > 0]
+TP = {var:B, s:Bs}
+no_TP() : Seq[TP] = [{var: false, s: nob()} | k <- [0], k > 0]
+Pat = {any:B, n:I}
+no_Pat() : Seq[Pat] = [{any: false, n: 0} | k <- [0], k > 0]
+# An axis argument: a fixed value (stat), or a match on an expression: pats -> vals.
+Arg = {a:Bs, stat:B, v:Bs, subj:N, pats:Seq[Pat], vals:Seq[Bs]}
+no_Arg() : Seq[Arg] = [{a: nob(), stat: true, v: nob(), subj: 0, pats: no_Pat(), vals: nos()} | k <- [0], k > 0]
+Stmt = {v:Bs, e:N}
+no_Stmt() : Seq[Stmt] = [{v: nob(), e: 0} | k <- [0], k > 0]
+Props = {keys:Seq[Bs], gap:R, inset:R, width:R, height:R, align:Bs, overflow:Bs, grow:I, cols:I, value:Bs,
+         enabled:N, loading:N, open:N, a11y:Bs, fillsc:Bs, fillex:N, on:Seq[Stmt]}
+Case = {any:B, iv:I, v:Bs, node:N}
+no_Case() : Seq[Case] = [{any: false, iv: 0, v: nob(), node: 0} | k <- [0], k > 0]
+Node = {kind:Bs, no:N, hasstyle:B, sname:Bs, args:Seq[Arg], hastext:B, text:Seq[TP], props:Props, kids:Seq[N],
+        cases:Seq[Case], subject:Bs, mstatic:B, mode:Bs, ex:Seq[AEx]}
+SV = {name:Bs, lo:I, hi:I, init:I, enum:Seq[Bs], isenum:B, no:N, slot:N}
+no_SV() : Seq[SV] = [{name: nob(), lo: 0, hi: 0, init: 0, enum: nos(), isenum: false, no: 0, slot: 0} | k <- [0], k > 0]
+EV = {v:Bs, i:N, owner:Bs}
+no_EV() : Seq[EV] = [{v: nob(), i: 0, owner: nob()} | k <- [0], k > 0]
+no_Node() : Seq[Node] = [mknode(nob(), 0) | k <- [0], k > 0]
+App = {name:Bs, path:Bs, state:Seq[SV], enumv:Seq[EV], tw:R, th:R, wlo:R, whi:R, fonts:Seq[R], hasred:B, rex:Seq[AEx], theme:Theme,
+       alias:Bs, nodes:Seq[Node], usedtok:Seq[Bs]}
+noprops() : Props = {keys: nos(), gap: rzero(), inset: rzero(), width: rzero(), height: rzero(), align: nob(), overflow: nob(), grow: 0, cols: 1,
+                     value: nob(), enabled: 0, loading: 0, open: 0, a11y: nob(), fillsc: nob(), fillex: 0, on: no_Stmt()}
+mknode(kind:Bs, no:N) : Node = {kind: kind, no: no, hasstyle: false, sname: nob(), args: no_Arg(), hastext: false, text: no_TP(), props: noprops(),
+                                kids: non(), cases: no_Case(), subject: nob(), mstatic: false, mode: nob(), ex: no_AEx()}
+containers() : Seq[Bs] = [tb("column"), tb("row"), tb("grid"), tb("stack")]
+structure() : Seq[Bs] = [tb("switch"), tb("fit"), tb("with"), tb("Overlay")]
+elements() : Seq[Bs] = [tb("Text"), tb("Button"), tb("Checkbox"), tb("Switch"), tb("Slider"), tb("Box")]
+controls() : Seq[Bs] = [tb("Button"), tb("Checkbox"), tb("Switch"), tb("Slider")]
+iscontainer(k:Bs) = has(containers(), k)
+layoutkeys() : Seq[Bs] = [tb("gap"), tb("inset"), tb("align"), tb("overflow"), tb("grow"), tb("width"), tb("height"), tb("cols")]
+keysof(kind:Bs) : Seq[Bs] =
+  iscontainer(kind) ? true -> layoutkeys() | false ->
+  (kind == tb("Text") ? true -> [tb("grow"), tb("width"), tb("overflow"), tb("align")] | false ->
+  (kind == tb("Button") ? true -> [tb("grow"), tb("width"), tb("on"), tb("enabled"), tb("loading"), tb("a11y")] | false ->
+  (kind == tb("Checkbox") or kind == tb("Switch") ? true -> [tb("grow"), tb("value"), tb("on"), tb("enabled"), tb("a11y")] | false ->
+  (kind == tb("Slider") ? true -> [tb("grow"), tb("width"), tb("value"), tb("on"), tb("enabled"), tb("a11y")] | false ->
+  (kind == tb("Box") ? true -> [tb("grow"), tb("width"), tb("height"), tb("fill"), tb("a11y")] | false ->
+  (kind == tb("Overlay") ? true -> [tb("open")] | false -> nos()))))))
+lookkeys() : Seq[Bs] = [tb("fill"), tb("ink"), tb("ring"), tb("mark"), tb("text"), tb("font"), tb("corner"), tb("color"), tb("background")]
+sysnames() : Seq[Bs] = [tb("fps"), tb("draw_us"), tb("hz"), tb("shown")]
+syshi(n:Bs) : I = n == tb("hz") or n == tb("shown") ? true -> 999 | false -> 99999
+issys(n:Bs) = has(sysnames(), n)
+statenames(a:App) : Seq[Bs] = [s.name | s <- a.state]
+getsv(a:App, n:Bs) : SV = (ks = [s | s <- a.state, s.name == n]; ks[0])
+isstate(a:App, n:Bs) = has(statenames(a), n)
+enumidx(a:App, v:Bs) : I = (ks = [e.i | e <- a.enumv, e.v == v]; len(ks) < 1 ? true -> 0 - 1 | false -> ks[0])
+
+# --- expressions (e_or ... expr_atom), each step with its own pool
+CX = {c:Cur, ex:Seq[AEx], e:N}
+apush(ex:Seq[AEx], x:AEx, c:Cur) : CX = {c: c, ex: ex ++ [x], e: len(ex)}
+aex(k:Text, op:Bs, n:I, s:Bs, kids:Seq[N]) : AEx = {k: tb(k), op: op, n: n, s: s, kids: kids}
+eor(a:App, c:Cur, ex:Seq[AEx], fuel:N) : CX =
+  fuel ? 0 -> {c: c, ex: ex, e: 0} | m ->
+  (x = eand(a, c, ex, m - 1);
+   until(s -> not (pv(s.c, 0) == tb("or") and not done(s.c)), s -> (y = eand(a, adv(s.c), s.ex, m - 1); apush(y.ex, aex("or", nob(), 0, nob(), [s.e, y.e]), y.c)), x, len(c.t) + 1))
+eand(a:App, c:Cur, ex:Seq[AEx], fuel:N) : CX =
+  fuel ? 0 -> {c: c, ex: ex, e: 0} | m ->
+  (x = enot(a, c, ex, m - 1);
+   until(s -> not (pv(s.c, 0) == tb("and") and not done(s.c)), s -> (y = enot(a, adv(s.c), s.ex, m - 1); apush(y.ex, aex("and", nob(), 0, nob(), [s.e, y.e]), y.c)), x, len(c.t) + 1))
+enot(a:App, c:Cur, ex:Seq[AEx], fuel:N) : CX =
+  fuel ? 0 -> {c: c, ex: ex, e: 0} | m ->
+  (pv(c, 0) == tb("not") and not done(c) ? true -> (y = enot(a, adv(c), ex, m - 1); apush(y.ex, aex("not", nob(), 0, nob(), [y.e]), y.c)) | false -> ecmp(a, c, ex, m - 1))
+cmpops() : Seq[Bs] = [tb("=="), tb("!="), tb("<"), tb("<="), tb(">"), tb(">=")]
+ecmp(a:App, c:Cur, ex:Seq[AEx], fuel:N) : CX =
+  fuel ? 0 -> {c: c, ex: ex, e: 0} | m ->
+  (x = eadd(a, c, ex, m - 1);
+   has(cmpops(), pv(x.c, 0)) and not done(x.c) ? true ->
+     (op = pv(x.c, 0); y = eadd(a, adv(x.c), x.ex, m - 1); apush(y.ex, aex("cmp", op, 0, nob(), [x.e, y.e]), y.c)) | false -> x)
+negnum(c:Cur) = (t = pk(c, 0); t.k == tb("num") and starts(t.v, tb("-")))
+eadd(a:App, c:Cur, ex:Seq[AEx], fuel:N) : CX =
+  fuel ? 0 -> {c: c, ex: ex, e: 0} | m ->
+  (x = emul(a, c, ex, m - 1);
+   until(s -> done(s.c) or not ((pv(s.c, 0) == tb("+") or pv(s.c, 0) == tb("-")) and pk(s.c, 0).k == tb("op") or negnum(s.c)),
+         s -> (negnum(s.c) ? true ->
+                 (t = pv(s.c, 0); y = apush(s.ex, aex("int", nob(), decint(slice(t, 1, len(t))), nob(), non()), adv(s.c));
+                  apush(y.ex, aex("bin", tb("-"), 0, nob(), [s.e, y.e]), y.c)) | false ->
+                 (op = pv(s.c, 0); y = emul(a, adv(s.c), s.ex, m - 1); apush(y.ex, aex("bin", op, 0, nob(), [s.e, y.e]), y.c))), x, len(c.t) + 1))
+emul(a:App, c:Cur, ex:Seq[AEx], fuel:N) : CX =
+  fuel ? 0 -> {c: c, ex: ex, e: 0} | m ->
+  (x = eatom(a, c, ex, m - 1);
+   until(s -> done(s.c) or not has([tb("*"), tb("//"), tb("%")], pv(s.c, 0)),
+         s -> (op = pv(s.c, 0); y = eatom(a, adv(s.c), s.ex, m - 1); apush(y.ex, aex("bin", op, 0, nob(), [s.e, y.e]), y.c)), x, len(c.t) + 1))
+alldig(s:Bs) = len(s) > 0 and len([1 | b <- s, not isdig(b)]) < 1
+eatom(a:App, c0:Cur, ex:Seq[AEx], fuel:N) : CX =
+  fuel ? 0 -> {c: c0, ex: ex, e: 0} | m ->
+  (r = nx(c0); c = r.c; k = r.t.k; v = r.t.v;
+   k == tb("num") ? true ->
+     (need ok(alldig(starts(v, tb("-")) ? true -> slice(v, 1, len(v)) | false -> v), c.f, c.no, v ++ tb(": state values are whole numbers"), nob()) !Ui;
+      apush(ex, aex("int", nob(), decint(v), nob(), non()), c)) | false ->
+   (v == tb("(") and k == tb("op") ? true -> (x = eor(a, c, ex, m - 1); {c: ct(x.c, ")"), ex: x.ex, e: x.e}) | false ->
+   (k == tb("name") ? true ->
+     ((v == tb("min") or v == tb("max")) and pv(c, 0) == tb("(") and not done(c) ? true ->
+        (x = eor(a, adv(c), ex, m - 1); y = eor(a, ct(x.c, ","), x.ex, m - 1);
+         apush(y.ex, aex("mm", v, 0, nob(), [x.e, y.e]), ct(y.c, ")"))) | false ->
+      (isstate(a, v) ? true -> apush(ex, aex("var", nob(), 0, v, non()), c) | false ->
+      (issys(v) ? true -> apush(ex, aex("sys", nob(), 0, v, non()), c) | false ->
+      (enumidx(a, v) >= 0 ? true -> apush(ex, aex("int", nob(), enumidx(a, v), nob(), non()), c) | false ->
+       (need ok(false, c.f, c.no, v ++ tb(" is not a state value.") ++ didyou(v, statenames(a) ++ [e.v | e <- a.enumv]), nob()) !Ui; {c: c, ex: ex, e: 0}))))) | false ->
+    (need ok(false, c.f, c.no, tb("unexpected ") ++ pyrepr(v) ++ tb(" in an expression"), nob()) !Ui; {c: c, ex: ex, e: 0}))))
+expr(a:App, c:Cur, ex:Seq[AEx]) : CX = eor(a, c, ex, 8 * (len(c.t) + 2))
+
+# ============================================================== the built-in 5x7 font (builtin.sans, from the UI lab)
+# One glyph = 7 rows of 5 pixels; bit r*5+c is row r, column c. Digits, A-Z and some marks; no lowercase yet.
+Glyph = {c:N, rows:Bs}
+glyphs() : Seq[Glyph] = [
+  {c: 32, rows: tb("..... ..... ..... ..... ..... ..... .....")},
+  {c: 33, rows: tb("..#.. ..#.. ..#.. ..#.. ..#.. ..... ..#..")},
+  {c: 35, rows: tb(".#.#. .#.#. ##### .#.#. ##### .#.#. .#.#.")},
+  {c: 37, rows: tb("##..# ##.#. ...#. ..#.. .#... .#.## #..##")},
+  {c: 39, rows: tb("..#.. ..#.. .#... ..... ..... ..... .....")},
+  {c: 40, rows: tb("...#. ..#.. .#... .#... .#... ..#.. ...#.")},
+  {c: 41, rows: tb(".#... ..#.. ...#. ...#. ...#. ..#.. .#...")},
+  {c: 42, rows: tb("..... #.#.# .###. ##### .###. #.#.# .....")},
+  {c: 43, rows: tb("..... ..#.. ..#.. ##### ..#.. ..#.. .....")},
+  {c: 44, rows: tb("..... ..... ..... ..... .##.. ..#.. .#...")},
+  {c: 45, rows: tb("..... ..... ..... ##### ..... ..... .....")},
+  {c: 46, rows: tb("..... ..... ..... ..... ..... .##.. .##..")},
+  {c: 47, rows: tb("....# ...#. ...#. ..#.. .#... .#... #....")},
+  {c: 48, rows: tb(".###. #...# #..## #.#.# ##..# #...# .###.")},
+  {c: 49, rows: tb("..#.. .##.. ..#.. ..#.. ..#.. ..#.. .###.")},
+  {c: 50, rows: tb(".###. #...# ....# ...#. ..#.. .#... #####")},
+  {c: 51, rows: tb("####. ....# ....# .###. ....# ....# ####.")},
+  {c: 52, rows: tb("...#. ..##. .#.#. #..#. ##### ...#. ...#.")},
+  {c: 53, rows: tb("##### #.... #.... ####. ....# ....# ####.")},
+  {c: 54, rows: tb(".###. #.... #.... ####. #...# #...# .###.")},
+  {c: 55, rows: tb("##### ....# ...#. ..#.. .#... .#... .#...")},
+  {c: 56, rows: tb(".###. #...# #...# .###. #...# #...# .###.")},
+  {c: 57, rows: tb(".###. #...# #...# .#### ....# ....# .###.")},
+  {c: 58, rows: tb("..... .##.. .##.. ..... .##.. .##.. .....")},
+  {c: 60, rows: tb("...#. ..#.. .#... #.... .#... ..#.. ...#.")},
+  {c: 61, rows: tb("..... ..... ##### ..... ##### ..... .....")},
+  {c: 62, rows: tb(".#... ..#.. ...#. ....# ...#. ..#.. .#...")},
+  {c: 63, rows: tb(".###. #...# ....# ...#. ..#.. ..... ..#..")},
+  {c: 65, rows: tb(".###. #...# #...# ##### #...# #...# #...#")},
+  {c: 66, rows: tb("####. #...# #...# ####. #...# #...# ####.")},
+  {c: 67, rows: tb(".###. #...# #.... #.... #.... #...# .###.")},
+  {c: 68, rows: tb("###.. #..#. #...# #...# #...# #..#. ###..")},
+  {c: 69, rows: tb("##### #.... #.... ####. #.... #.... #####")},
+  {c: 70, rows: tb("##### #.... #.... ####. #.... #.... #....")},
+  {c: 71, rows: tb(".###. #...# #.... #.### #...# #...# .####")},
+  {c: 72, rows: tb("#...# #...# #...# ##### #...# #...# #...#")},
+  {c: 73, rows: tb(".###. ..#.. ..#.. ..#.. ..#.. ..#.. .###.")},
+  {c: 74, rows: tb("..### ...#. ...#. ...#. ...#. #..#. .##..")},
+  {c: 75, rows: tb("#...# #..#. #.#.. ##... #.#.. #..#. #...#")},
+  {c: 76, rows: tb("#.... #.... #.... #.... #.... #.... #####")},
+  {c: 77, rows: tb("#...# ##.## #.#.# #.#.# #...# #...# #...#")},
+  {c: 78, rows: tb("#...# ##..# ##..# #.#.# #..## #..## #...#")},
+  {c: 79, rows: tb(".###. #...# #...# #...# #...# #...# .###.")},
+  {c: 80, rows: tb("####. #...# #...# ####. #.... #.... #....")},
+  {c: 81, rows: tb(".###. #...# #...# #...# #.#.# #..#. .##.#")},
+  {c: 82, rows: tb("####. #...# #...# ####. #.#.. #..#. #...#")},
+  {c: 83, rows: tb(".#### #.... #.... .###. ....# ....# ####.")},
+  {c: 84, rows: tb("##### ..#.. ..#.. ..#.. ..#.. ..#.. ..#..")},
+  {c: 85, rows: tb("#...# #...# #...# #...# #...# #...# .###.")},
+  {c: 86, rows: tb("#...# #...# #...# #...# #...# .#.#. ..#..")},
+  {c: 87, rows: tb("#...# #...# #...# #.#.# #.#.# #.#.# .#.#.")},
+  {c: 88, rows: tb("#...# #...# .#.#. ..#.. .#.#. #...# #...#")},
+  {c: 89, rows: tb("#...# #...# .#.#. ..#.. ..#.. ..#.. ..#..")},
+  {c: 90, rows: tb("##### ....# ...#. ..#.. .#... #.... #####")},
+  {c: 95, rows: tb("..... ..... ..... ..... ..... ..... #####")}]
+glyphchars() : Bs = sortn([g.c | g <- glyphs()])
+sortn(xs:Bs) : Bs = [xs[i] | k <- 0..len(xs) - 1, i <- 0..len(xs) - 1, len([1 | y <- xs, y < xs[i]]) == k]
+hasglyph(c:N) = len([1 | g <- glyphs(), g.c == c]) > 0
+glyphmask(c:N) : N =
+  gs = [g.rows | g <- glyphs(), g.c == c];
+  len(gs) < 1 ? true -> 0 | false ->
+  (rows = splitb(gs[0], 32); sum([shl(1, r * 5 + k) | r <- 0..len(rows) - 1, k <- 0..len(rows[r]) - 1, rows[r][k] == 35]))
+
+# --- the element tree: each p_node gives its subtree in preorder (node 0 is its root; indexes are
+# relative to the subtree), the order layout.py numbers nodes in.
+Sub = {ns:Seq[Node], used:Seq[Bs]}
+shiftn(ns:Seq[Node], d:N) : Seq[Node] =
+  [{kind: n.kind, no: n.no, hasstyle: n.hasstyle, sname: n.sname, args: n.args, hastext: n.hastext, text: n.text, props: n.props,
+    kids: [k + d | k <- n.kids], cases: [{any: c.any, iv: c.iv, v: c.v, node: c.node + d} | c <- n.cases], subject: n.subject,
+    mstatic: n.mstatic, mode: n.mode, ex: n.ex} | n <- ns]
+# Join a node with its child subtrees: kids (or cases, in order) point at each child's root.
+joinkids(n:Node, subs:Seq[Sub], ascases:B, cs:Seq[Case]) : Sub =
+  offs = scan(1, subs, (o, s) -> o + len(s.ns));
+  kids = [offs[i] | i <- 0..len(subs) - 1];
+  cases = [{any: cs[i].any, iv: cs[i].iv, v: cs[i].v, node: offs[i]} | i <- 0..len(cs) - 1];
+  me = {kind: n.kind, no: n.no, hasstyle: n.hasstyle, sname: n.sname, args: n.args, hastext: n.hastext, text: n.text, props: n.props,
+        kids: (ascases ? true -> non() | false -> kids), cases: (ascases ? true -> cases | false -> n.cases), subject: n.subject, mstatic: n.mstatic, mode: n.mode, ex: n.ex};
+  {ns: [me] ++ [x | i <- 0..len(subs) - 1, x <- shiftn(subs[i].ns, offs[i])], used: [u | s <- subs, u <- s.used]}
+needstate(a:App, c:Cur, name:Bs) : B =
+  ok(isstate(a, name), c.f, c.no, tb("no state ") ++ name ++ tb(".") ++ didyou(name, statenames(a)), tb("declare it under state: ") ++ name ++ tb(" 0..1 = 0"))
+pnode(fuel:N, a:App, f:Bs, ls:Seq[Line], k:N) : Sub =
+  fuel ? 0 -> {ns: no_Node(), used: nos()} | m ->
+  (ln = ls[k]; kids = blocks(f, ls, k, ln.ind).kids; kn = cname(cur(f, ln), "an element"); kind = kn.v; c = kn.c;
+   all = containers() ++ structure() ++ elements();
+   need ok(has(all, kind), f, ln.no, tb("unknown element ") ++ kind ++ tb(".") ++ didyou(kind, all), nob()) !Ui;
+   n0 = mknode(kind, ln.no);
+   kind == tb("switch") ? true -> pswitch(m - 1, a, f, ls, kids, c, n0) | false ->
+   (kind == tb("fit") ? true -> pfit(m - 1, a, f, ls, kids, c, n0) | false ->
+   (kind == tb("with") ? true -> pwith(m - 1, a, f, ls, kids, c, n0) | false -> pelem(m - 1, a, f, ls, kids, c, n0))))
+withcases(n:Node, cs:Seq[Case]) : Node = {kind: n.kind, no: n.no, hasstyle: n.hasstyle, sname: n.sname, args: n.args, hastext: n.hastext, text: n.text, props: n.props, kids: n.kids, cases: cs, subject: n.subject, mstatic: n.mstatic, mode: n.mode, ex: n.ex}
+pyints(xs:Seq[I]) : Bs = tb("[") ++ joinb([num(x) | x <- xs], tb(", ")) ++ tb("]")
+pswitch(fuel:N, a:App, f:Bs, ls:Seq[Line], kids:Seq[N], c:Cur, n0:Node) : Sub =
+  fuel ? 0 -> {ns: no_Node(), used: nos()} | fm -> (
+  s = cname(c, "a state value"); need needstate(a, c, s.v) !Ui; need cend(s.c) !Ui;
+  sv = getsv(a, s.v);
+  parts = [(cl = ls[k]; cc = cur(f, cl); t = nx(cc); need cend(t.c) !Ui; v = t.t.v;
+            need ok(v == tb("_") or not sv.isenum or has(sv.enum, v), f, cl.no, v ++ tb(" is not a value of ") ++ s.v ++ tb(": ") ++ joinb(sv.enum, tb(" | ")), nob()) !Ui;
+            sub = blocks(f, ls, k, cl.ind).kids;
+            need ok(len(sub) == 1, f, cl.no, tb("each case holds exactly one element"), nob()) !Ui;
+            {c: {any: v == tb("_"), iv: (v == tb("_") ? true -> 0 | false -> (sv.isenum ? true -> idx(sv.enum, v) | false -> decint(v))), v: v, node: 0},
+             s: pnode(fm - 1, a, f, ls, sub[0])}) | k <- kids];
+  cs = [p.c | p <- parts];
+  miss = [x | x <- sv.lo..sv.hi, len([1 | q <- cs, not q.any, q.iv == x]) < 1];
+  need ok(len([1 | q <- cs, q.any]) > 0 or len(miss) < 1, f, c.no, tb("switch ") ++ s.v ++ tb(" does not cover ") ++ pyints(slice(miss, 0, 5)) ++ tb("; add the cases or _"), nob()) !Ui;
+  n1 = {kind: n0.kind, no: n0.no, hasstyle: false, sname: nob(), args: no_Arg(), hastext: false, text: no_TP(), props: noprops(), kids: non(), cases: cs, subject: s.v, mstatic: false, mode: nob(), ex: no_AEx()};
+  joinkids(n1, [p.s | p <- parts], true, cs))
+pfit(fuel:N, a:App, f:Bs, ls:Seq[Line], kids:Seq[N], c:Cur, n0:Node) : Sub =
+  fuel ? 0 -> {ns: no_Node(), used: nos()} | fm -> (
+  need cend(c) !Ui;
+  parts = [(cl = ls[k]; cc = cur(f, cl); t = nx(cc); need cend(t.c) !Ui; v = t.t.v;
+            w = (v == tb("_") ? true -> 0 | false -> (x = tokval(f, a.theme, tb("width"), v, cl.no, 0); 0));
+            sub = blocks(f, ls, k, cl.ind).kids;
+            need ok(len(sub) == 1, f, cl.no, tb("each width class holds exactly one element"), nob()) !Ui;
+            {c: {any: v == tb("_"), iv: 0, v: v, node: 0}, s: pnode(fm - 1, a, f, ls, sub[0])}) | k <- kids];
+  cs = [p.c | p <- parts];
+  need ok(len(cs) > 0 and cs[len(cs) - 1].any, f, c.no, tb("fit needs a last case _ for the other widths"), nob()) !Ui;
+  r = joinkids(withcases(n0, cs), [p.s | p <- parts], true, cs);
+  {ns: r.ns, used: [tb("width.") ++ q.v | q <- cs, not q.any] ++ r.used})
+pwith(fuel:N, a:App, f:Bs, ls:Seq[Line], kids:Seq[N], c:Cur, n0:Node) : Sub =
+  fuel ? 0 -> {ns: no_Node(), used: nos()} | fm -> (
+  v = cname(ct(c, "mode"), "a mode or state"); need cend(v.c) !Ui;
+  th = a.theme; st = has(th.modes, v.v);
+  need ok(st or (isstate(a, v.v) and getsv(a, v.v).isenum and getsv(a, v.v).enum == th.modes), f, c.no,
+          v.v ++ tb(" is not a mode of ") ++ th.name ++ tb(" (") ++ joinb(th.modes, tb(", ")) ++ tb(") or a state with exactly those values"), nob()) !Ui;
+  need ok(len(kids) == 1, f, c.no, tb("with holds exactly one element"), nob()) !Ui;
+  n1 = {kind: n0.kind, no: n0.no, hasstyle: false, sname: nob(), args: no_Arg(), hastext: false, text: no_TP(), props: noprops(), kids: non(), cases: no_Case(), subject: nob(), mstatic: st, mode: v.v, ex: no_AEx()};
+  joinkids(n1, [pnode(fm - 1, a, f, ls, kids[0])], false, no_Case()))
+PV = {c:Cur, p:Props, ex:Seq[AEx], used:Seq[Bs]}
+mkprops(p:Props, key:Bs, gap:R, inset:R, width:R, height:R, align:Bs, overflow:Bs, grow:I, cols:I, value:Bs, enabled:N, loading:N, open:N, a11y:Bs, fillsc:Bs, fillex:N, on:Seq[Stmt]) : Props =
+  {keys: p.keys ++ [key], gap: gap, inset: inset, width: width, height: height, align: align, overflow: overflow, grow: grow, cols: cols, value: value,
+   enabled: enabled, loading: loading, open: open, a11y: a11y, fillsc: fillsc, fillex: fillex, on: on}
+spaceok(f:Bs, a:App, c:Cur, key:Bs, cats2:Seq[Bs]) : {c:Cur, n:R, tok:Bs} =
+  ca = cname(c, "a name"); nm = cname(ct(ca.c, "."), "a name");
+  need ok(has(cats2, ca.v), f, c.no, key ++ tb(" takes a ") ++ (len(cats2) > 1 ? true -> tb("size") | false -> tb("space")) ++ tb(" token, not ") ++ ca.v ++ [46] ++ nm.v, nob()) !Ui;
+  v = typed(f, tokval(f, a.theme, ca.v, nm.v, c.no, 0), key, c.no);
+  {c: nm.c, n: v.n, tok: ca.v ++ [46] ++ nm.v}
+pvalue(a:App, f:Bs, key:Bs, c:Cur, n:Node, ex:Seq[AEx]) : PV =
+  p = n.props; kind = n.kind;
+  key == tb("gap") or key == tb("inset") ? true ->
+    (s = spaceok(f, a, c, key, [tb("space")]);
+     {c: s.c, p: mkprops(p, key, (key == tb("gap") ? true -> s.n | false -> p.gap), (key == tb("inset") ? true -> s.n | false -> p.inset), p.width, p.height, p.align, p.overflow, p.grow, p.cols, p.value, p.enabled, p.loading, p.open, p.a11y, p.fillsc, p.fillex, p.on), ex: ex, used: [s.tok]}) | false ->
+  (key == tb("width") or key == tb("height") ? true ->
+    (need ok(pk(c, 0).k != tb("num"), f, c.no, key ++ tb(" takes a size token, not a number"), key ++ tb(": size.<name>")) !Ui;
+     s = spaceok(f, a, c, key, [tb("size"), tb("space")]);
+     {c: s.c, p: mkprops(p, key, p.gap, p.inset, (key == tb("width") ? true -> s.n | false -> p.width), (key == tb("height") ? true -> s.n | false -> p.height), p.align, p.overflow, p.grow, p.cols, p.value, p.enabled, p.loading, p.open, p.a11y, p.fillsc, p.fillex, p.on), ex: ex, used: [s.tok]}) | false ->
+  (key == tb("align") ? true ->
+    (v = cname(c, "a name");
+     need ok(has([tb("start"), tb("center"), tb("end"), tb("stretch")], v.v), f, c.no, tb("align is start, center, end or stretch"), nob()) !Ui;
+     {c: v.c, p: mkprops(p, key, p.gap, p.inset, p.width, p.height, v.v, p.overflow, p.grow, p.cols, p.value, p.enabled, p.loading, p.open, p.a11y, p.fillsc, p.fillex, p.on), ex: ex, used: nos()}) | false ->
+  (key == tb("overflow") ? true ->
+    (v = cname(c, "a name");
+     need ok(has([tb("clip"), tb("wrap"), tb("ellipsis"), tb("scroll")], v.v), f, c.no, tb("overflow is clip, wrap, ellipsis or scroll"), nob()) !Ui;
+     need ok(not (kind == tb("Text") and v.v == tb("scroll")), f, c.no, tb("text overflows by wrap, ellipsis or clip"), nob()) !Ui;
+     need ok(not (kind != tb("Text") and v.v == tb("ellipsis")), f, c.no, tb("ellipsis is for Text"), nob()) !Ui;
+     {c: v.c, p: mkprops(p, key, p.gap, p.inset, p.width, p.height, p.align, v.v, p.grow, p.cols, p.value, p.enabled, p.loading, p.open, p.a11y, p.fillsc, p.fillex, p.on), ex: ex, used: nos()}) | false ->
+  (key == tb("grow") or key == tb("cols") ? true ->
+    (t = nx(c);
+     need ok(t.t.k == tb("num") and alldig(t.t.v) and decint(t.t.v) >= 1, f, c.no, key ++ tb(" is a whole number of 1 or more"), nob()) !Ui;
+     g = decint(t.t.v);
+     {c: t.c, p: mkprops(p, key, p.gap, p.inset, p.width, p.height, p.align, p.overflow, (key == tb("grow") ? true -> g | false -> p.grow), (key == tb("cols") ? true -> g | false -> p.cols), p.value, p.enabled, p.loading, p.open, p.a11y, p.fillsc, p.fillex, p.on), ex: ex, used: nos()}) | false ->
+  (key == tb("value") ? true ->
+    (v = cname(c, "a name"); need needstate(a, c, v.v) !Ui;
+     {c: v.c, p: mkprops(p, key, p.gap, p.inset, p.width, p.height, p.align, p.overflow, p.grow, p.cols, v.v, p.enabled, p.loading, p.open, p.a11y, p.fillsc, p.fillex, p.on), ex: ex, used: nos()}) | false ->
+  (key == tb("enabled") or key == tb("loading") or key == tb("open") ? true ->
+    (x = expr(a, c, ex);
+     {c: x.c, p: mkprops(p, key, p.gap, p.inset, p.width, p.height, p.align, p.overflow, p.grow, p.cols, p.value, (key == tb("enabled") ? true -> x.e | false -> p.enabled), (key == tb("loading") ? true -> x.e | false -> p.loading), (key == tb("open") ? true -> x.e | false -> p.open), p.a11y, p.fillsc, p.fillex, p.on), ex: x.ex, used: nos()}) | false ->
+  (key == tb("a11y") ? true ->
+    (t = nx(c);
+     need ok(t.t.k == tb("str"), f, c.no, tb("a11y takes a \"label\""), nob()) !Ui;
+     {c: t.c, p: mkprops(p, key, p.gap, p.inset, p.width, p.height, p.align, p.overflow, p.grow, p.cols, p.value, p.enabled, p.loading, p.open, slice(t.t.v, 1, len(t.t.v) - 1), p.fillsc, p.fillex, p.on), ex: ex, used: nos()}) | false ->
+  (key == tb("fill") ? true ->
+    (al = cname(c, "a name");
+     need ok(al.v == a.alias, f, c.no, tb("fill on ") ++ kind ++ tb(" takes a theme scale: ") ++ a.alias ++ tb(".<scale>(value)"), nob()) !Ui;
+     sc1 = cname(ct(al.c, "."), "a scale"); scs = [s.name | s <- a.theme.scales];
+     need ok(has(scs, sc1.v), f, c.no, tb("no scale ") ++ sc1.v ++ tb(" in ") ++ a.theme.name ++ tb(".") ++ didyou(sc1.v, scs), nob()) !Ui;
+     x = expr(a, ct(sc1.c, "("), ex);
+     {c: ct(x.c, ")"), p: mkprops(p, key, p.gap, p.inset, p.width, p.height, p.align, p.overflow, p.grow, p.cols, p.value, p.enabled, p.loading, p.open, p.a11y, sc1.v, x.e, p.on), ex: x.ex, used: nos()}) | false ->
+  (key == tb("on") ? true ->
+    (r = until(s -> s.stop, s ->
+           (v = cname(s.c, "a state to set"); need needstate(a, s.c, v.v) !Ui; x = expr(a, ct(v.c, "="), s.ex); more = cacc(x.c, ";");
+            {c: more.c, ex: x.ex, on: s.on ++ [{v: v.v, e: x.e}], stop: not more.ok}), {c: c, ex: ex, on: no_Stmt(), stop: false}, len(c.t) + 1);
+     {c: r.c, p: mkprops(p, key, p.gap, p.inset, p.width, p.height, p.align, p.overflow, p.grow, p.cols, p.value, p.enabled, p.loading, p.open, p.a11y, p.fillsc, p.fillex, r.on), ex: r.ex, used: nos()}) | false ->
+   (need die(c, tb("cannot read ") ++ key) !Ui; {c: c, p: p, ex: ex, used: nos()}))))))))))
+CA = {c:Cur, arg:Arg, ex:Seq[AEx]}
+axisarg(a:App, c:Cur, ax:Bs, ex:Seq[AEx]) : CA =
+  t = pk(c, 0);
+  t.k == tb("name") and pv(c, 1) != tb("?") ? true -> {c: adv(c), arg: {a: ax, stat: true, v: t.v, subj: 0, pats: no_Pat(), vals: nos()}, ex: ex} | false ->
+  (s = eatom(a, c, ex, 8 * (len(c.t) + 2)); c1 = ct(s.c, "?");
+   r = until(q -> q.stop, q ->
+         (t2 = nx(q.c); v = t2.t.v;
+          pat = v == tb("_") ? true -> {any: true, n: 0} | false ->
+                (t2.t.k == tb("num") ? true -> {any: false, n: decint(v)} | false ->
+                 (need ok(enumidx(a, v) >= 0, c.f, c.no, v ++ tb(" is not a number or state value"), nob()) !Ui; {any: false, n: enumidx(a, v)}));
+          av = cname(ct(t2.c, "->"), "an axis value"); more = cacc(av.c, "|");
+          {c: more.c, pats: q.pats ++ [pat], vals: q.vals ++ [av.v], stop: not more.ok}), {c: c1, pats: no_Pat(), vals: nos(), stop: false}, len(c.t) + 1);
+   {c: r.c, arg: {a: ax, stat: false, v: nob(), subj: s.e, pats: r.pats, vals: r.vals}, ex: s.ex})
+nonalnum(s:Bs) : Bs = [x | x <- s, not isdig(x) and not ((x >= 65 and x <= 90) or (x >= 97 and x <= 122))]
+ptext(a:App, c:Cur, s0:Bs) : Seq[TP] =
+  s = unescq(slice(s0, 1, len(s0) - 1));
+  r = until(q -> q.i >= len(s), q ->
+        (j = findfrom(s, 123, q.i);
+         j >= len(s) ? true -> {i: len(s), ps: q.ps ++ [{var: false, s: slice(s, q.i, len(s))}]} | false ->
+         (k = findfrom(s, 125, j);
+          need ok(k < len(s), c.f, c.no, tb("text has { without }"), nob()) !Ui;
+          nm = strip(slice(s, j + 1, k));
+          need ok(isstate(a, nm) or issys(nm), c.f, c.no, tb("{") ++ nm ++ tb("} is not a state or system value.") ++ didyou(nm, statenames(a) ++ sysnames()), nob()) !Ui;
+          {i: k + 1, ps: q.ps ++ [{var: false, s: slice(s, q.i, j)} | z <- [0], j > q.i] ++ [{var: true, s: nm}]})), {i: 0, ps: no_TP()}, len(s) + 1);
+  bad = sortn(dedupn([ch | p <- r.ps, not p.var, ch <- p.s, not hasglyph(ch)]));
+  need ok(len(bad) < 1, c.f, c.no, tb("builtin.sans has no glyph for ") ++ pyrepr(bad) ++ tb(" (it has A-Z, 0-9 and ") ++ nonalnum(glyphchars()) ++ tb(")"), nob()) !Ui;
+  r.ps
+dedupn(xs:Bs) : Bs = [xs[i] | i <- 0..len(xs) - 1, len([j | j <- 0..i - 1, xs[j] == xs[i]]) == 0]
+unescq(s:Bs) : Bs = [s[i] | i <- 0..len(s) - 1, not (s[i] == 92 and at(s, i + 1) == 34)]
+pelem(fuel:N, a:App, f:Bs, ls:Seq[Line], kids:Seq[N], c0:Cur, n0:Node) : Sub =
+  fuel ? 0 -> {ns: no_Node(), used: nos()} | fm ->
+  (kind = n0.kind;
+   isref = len(a.alias) > 0 and pv(c0, 0) == a.alias and pv(c0, 1) == tb(".");
+   sty = isref ? true ->
+     (sn = cname(adv(adv(c0)), "a style"); op = cacc(sn.c, "(");
+      r = op.ok ? true ->
+            until(q -> q.stop, q -> (cl = cacc(q.c, ")"); cl.ok ? true -> {c: cl.c, args: q.args, ex: q.ex, stop: true} | false ->
+                    (ax = cname(q.c, "an axis"); x = axisarg(a, ct(ax.c, ":"), ax.v, q.ex);
+                     {c: cacc(x.c, ",").c, args: [y | y <- q.args, y.a != ax.v] ++ [x.arg], ex: x.ex, stop: false})),
+                  {c: op.c, args: no_Arg(), ex: no_AEx(), stop: false}, len(c0.t) + 1) | false -> {c: op.c, args: no_Arg(), ex: no_AEx(), stop: true};
+      {c: r.c, has: true, sname: sn.v, args: r.args, ex: r.ex}) | false -> {c: c0, has: false, sname: nob(), args: no_Arg(), ex: no_AEx()};
+   c1 = sty.c;
+   txt0 = pk(c1, 0).k == tb("str") ? true -> {c: adv(c1), has: true, t: ptext(a, c1, pv(c1, 0))} | false -> {c: c1, has: false, t: no_TP()};
+   n1 = {kind: kind, no: n0.no, hasstyle: sty.has, sname: sty.sname, args: sty.args, hastext: txt0.has, text: txt0.t, props: noprops(),
+         kids: non(), cases: no_Case(), subject: nob(), mstatic: false, mode: nob(), ex: sty.ex};
+   pr = until(q -> done(q.c), q ->
+          (k = cname(q.c, "a key"); c2 = ct(k.c, ":"); key = k.v;
+           need ok(not has(lookkeys(), key) or (key == tb("fill") and kind == tb("Box")), f, c0.no, key ++ tb(" cannot be set on an element: the look comes from the theme"),
+                   tb("add a variant to the style in ") ++ a.theme.name) !Ui;
+           need ok(has(keysof(kind), key), f, c0.no, kind ++ tb(" has no key ") ++ key ++ tb(".") ++ didyou(key, keysof(kind)), nob()) !Ui;
+           need ok(not has(q.p.keys, key), f, c0.no, key ++ tb(" given twice"), nob()) !Ui;
+           nn = {kind: kind, no: n1.no, hasstyle: n1.hasstyle, sname: n1.sname, args: n1.args, hastext: n1.hastext, text: n1.text, props: q.p,
+                 kids: non(), cases: no_Case(), subject: nob(), mstatic: false, mode: nob(), ex: q.ex};
+           v = pvalue(a, f, key, c2, nn, q.ex);
+           {c: v.c, p: v.p, ex: v.ex, used: q.used ++ v.used}), {c: txt0.c, p: noprops(), ex: sty.ex, used: nos()}, len(c0.t) + 1);
+   n2 = {kind: kind, no: n1.no, hasstyle: n1.hasstyle, sname: n1.sname, args: n1.args, hastext: n1.hastext, text: n1.text, props: pr.p,
+         kids: non(), cases: no_Case(), subject: nob(), mstatic: false, mode: nob(), ex: pr.ex};
+   holds = iscontainer(kind) or kind == tb("Overlay");
+   need ok(kind != tb("Overlay") or has(pr.p.keys, tb("open")), f, c0.no, tb("Overlay needs open: <condition>"), nob()) !Ui;
+   need ok(kind != tb("Overlay") or len(kids) == 1, f, c0.no, tb("Overlay holds exactly one element"), nob()) !Ui;
+   need ok(not holds or len(kids) > 0, f, c0.no, kind ++ tb(" has no children"), nob()) !Ui;
+   need ok(holds or len(kids) < 1, f, (len(kids) > 0 ? true -> ls[kids[0]].no | false -> 0), kind ++ tb(" cannot hold children"), nob()) !Ui;
+   need ok(kind != tb("Text") or txt0.has, f, c0.no, tb("Text needs a \"string\""), nob()) !Ui;
+   r = joinkids(n2, [pnode(fm - 1, a, f, ls, k) | k <- kids], false, no_Case());
+   {ns: r.ns, used: pr.used ++ r.used})
+
+# --- the app file
+withstate(a:App, st:Seq[SV], ev:Seq[EV]) : App = {name: a.name, path: a.path, state: st, enumv: ev, tw: a.tw, th: a.th, wlo: a.wlo, whi: a.whi, fonts: a.fonts, hasred: a.hasred, rex: a.rex, theme: a.theme, alias: a.alias, nodes: a.nodes, usedtok: a.usedtok}
+pstatevars(f:Bs, a0:App, kids:Seq[Line]) : App =
+  fold(a0, kids, (a, ln) ->
+    (c = cur(f, ln); nm = cname(c, "a state name"); slot = 16 + len(a.state);
+     need ok(not isstate(a, nm.v) and not issys(nm.v), f, ln.no, tb("state ") ++ nm.v ++ tb(" declared twice or is a system value"), nob()) !Ui;
+     need ok(slot <= 31, f, ln.no, tb("the native target has room for 16 state values"), nob()) !Ui;
+     isnum = pk(nm.c, 0).k == tb("num");
+     r = isnum ? true ->
+           (lo = nx(nm.c); hi = nx(ct(lo.c, "..")); l = decint(lo.t.v); h = decint(hi.t.v);
+            need ok(h >= l and l >= 0, f, ln.no, tb("a state range is low..high with low >= 0"), nob()) !Ui;
+            {c: hi.c, lo: l, hi: h, enum: nos()}) | false ->
+           (e0 = cname(nm.c, "an enum value");
+            es = until(q -> not q.more, q -> (b = cacc(q.c, "|"); b.ok ? true -> (v = cname(b.c, "an enum value"); {c: v.c, vs: q.vs ++ [v.v], more: true}) | false -> {c: b.c, vs: q.vs, more: false}),
+                       {c: e0.c, vs: [e0.v], more: true}, len(ln.toks) + 1);
+            {c: es.c, lo: 0, hi: len(es.vs) - 1, enum: es.vs});
+     t = nx(ct(r.c, "=")); v = t.t.v;
+     init = isnum ? true -> (t.t.k == tb("num") ? true -> decint(v) | false -> 0 - 1) | false -> (has(r.enum, v) ? true -> idx(r.enum, v) | false -> 0 - 1);
+     need ok(init >= r.lo and init <= r.hi and (isnum and t.t.k == tb("num") or not isnum and has(r.enum, v)), f, ln.no, tb("start value ") ++ v ++ tb(" is not in ") ++ nm.v ++ tb("'s range"), nob()) !Ui;
+     need cend(t.c) !Ui;
+     ev = a.enumv ++ [{v: r.enum[i], i: i, owner: nm.v} | i <- 0..len(r.enum) - 1, enumidx(a, r.enum[i]) < 0 and len([j | j <- 0..i - 1, r.enum[j] == r.enum[i]]) < 1];
+     withstate(a, a.state ++ [{name: nm.v, lo: r.lo, hi: r.hi, init: init, enum: r.enum, isenum: not isnum, no: ln.no, slot: slot}], ev)))
+sizeu(f:Bs, c:Cur, u:Text) : CR =
+  t = nx(c); v = t.t.v;
+  need ok(t.t.k == tb("num") and ends(v, tb(u)), f, c.no, tb("expected a size in ") ++ tb(u) ++ tb(", found ") ++ pyrepr(v), nob()) !Ui;
+  {c: t.c, n: rdec(slice(v, 0, len(v) - len(tb(u))))}
+# --- finding and loading a pinned theme (theme.py find_theme, load)
+argsv() : Seq[Bs] = [tb(x) | x <- program_args()]
+pathargs() : Seq[Bs] =
+  xs = argsv();
+  [slice(xs[i], 7, len(xs[i])) | i <- 0..len(xs) - 1, starts(xs[i], tb("--path="))] ++ [xs[i + 1] | i <- 0..len(xs) - 2, xs[i] == tb("--path")]
+themeroots() : Seq[Bs] = pathargs() ++ [tb("ui/themes")]
+dirlist(d:Bs) : Seq[Bs] = (@Dir[txt(d)] ? xs -> [tb(x) | x <- xs] | !Io -> nos())
+isfile(p:Bs) =
+  sl = [i | i <- 0..len(p) - 1, p[i] == 47]; d = len(sl) > 0 ? true -> slice(p, 0, sl[len(sl) - 1]) | false -> tb(".");
+  b = len(sl) > 0 ? true -> slice(p, sl[len(sl) - 1] + 1, len(p)) | false -> p;
+  has(dirlist(d), b)
+# Theme names under a root: folder a/b/c.axt is a.b.c (a file right under the root has no name).
+known(root:Bs, rel:Seq[Bs], fuel:N) : Seq[Bs] =
+  fuel ? 0 -> nos() | m ->
+  (d = joinb([root] ++ rel, [47]); xs = dirlist(d);
+   [joinb(rel ++ [slice(x, 0, len(x) - 4)], [46]) | x <- xs, len(rel) > 0, ends(x, tb(".axt"))] ++
+   [k | x <- xs, ends(x, tb("/")), k <- known(root, rel ++ [slice(x, 0, len(x) - 1)], m - 1)])
+findtheme(full:Bs, f:Bs, no:N, roots:Seq[Bs]) : Bs =
+  hits = [p | r <- roots, p <- [joinb([r] ++ splitb(full, 46), [47]) ++ tb(".axt")], isfile(p)];
+  need ok(len(hits) > 0, f, no, tb("no theme named ") ++ full ++ tb(".") ++ didyou(full, [k | r <- roots, k <- known(r, nos(), 8)]), nob()) !Ui;
+  need ok(len(hits) < 2, f, no, tb("theme ") ++ full ++ tb(" exists twice: ") ++ joinb(hits, tb(", ")), nob()) !Ui;
+  hits[0]
+loadpinned(full:Bs, pin:Bs, f:Bs, no:N, roots:Seq[Bs]) : Theme =
+  t = loadtheme(findtheme(full, f, no, roots), full);
+  right = tb("theme => ") ++ full ++ [35] ++ slice(t.ident, 0, 16);
+  why = len(pin) < 1 ? true -> tb("has no pin") | false -> (len(pin) < 12 ? true -> tb("pin is too short (12+ hex digits)") | false -> tb("pin does not match: the theme changed"));
+  need ok(len(pin) >= 12 and starts(t.ident, pin), f, no, tb("theme ") ++ full ++ [32] ++ why, right) !Ui;
+  t
+emptytheme() : Theme = {name: nob(), path: nob(), ident: nob(), modes: nos(), tokens: no_Token(), ex: no_Ex(), styles: no_Style(), scales: no_Scale(), defaults: no_Dflt(), trans: no_Trans(), table: no_Res()}
+withroot(a:App, ns:Seq[Node], used:Seq[Bs]) : App = {name: a.name, path: a.path, state: a.state, enumv: a.enumv, tw: a.tw, th: a.th, wlo: a.wlo, whi: a.whi, fonts: a.fonts, hasred: a.hasred, rex: a.rex, theme: a.theme, alias: a.alias, nodes: ns, usedtok: a.usedtok ++ used}
+asection(f:Bs, ls:Seq[Line], i:N, a:App, roots:Seq[Bs]) : App =
+  ln = ls[i]; word = ln.toks[0].v; c = cur(f, ln);
+  need ok(ln.ind == 0, f, ln.no, tb("unexpected indentation"), nob()) !Ui;
+  kids = blocks(f, ls, i, 0).kids;
+  word == tb("state") and ln.toks[0].k == tb("name") ? true -> pstatevars(f, a, [ls[k] | k <- kids]) | false ->
+  (word == tb("screen") ? true ->
+     (need ok(len(a.theme.name) > 0, f, ln.no, tb("the theme header comes before screen"), tb("theme => axiom.theme#…")) !Ui;
+      need ok(len(kids) == 1, f, ln.no, tb("screen holds exactly one element (usually a column)"), nob()) !Ui;
+      s = pnode(len(ls) + 1, a, f, ls, kids[0]); withroot(a, s.ns, s.used)) | false ->
+  (word == tb("target") ? true ->
+     (w = sizeu(f, ct(c, "target"), "u"); h = sizeu(f, ct(w.c, "x"), "u"); need cend(h.c) !Ui;
+      need ok(rn(w.n).d == 1 and even(rn(w.n).n) and rn(h.n).d == 1 and even(rn(h.n).n), f, ln.no, tb("the native target is 2u per pixel: use even sizes"), nob()) !Ui;
+      {name: a.name, path: a.path, state: a.state, enumv: a.enumv, tw: w.n, th: h.n, wlo: a.wlo, whi: a.whi, fonts: a.fonts, hasred: a.hasred, rex: a.rex, theme: a.theme, alias: a.alias, nodes: a.nodes, usedtok: a.usedtok}) | false ->
+  (word == tb("check") ? true ->
+     (r = until(q -> done(q.c), q ->
+            (k = cname(q.c, "a name");
+             k.v == tb("width") ? true ->
+               (lo = sizeu(f, k.c, "u"); hi = sizeu(f, ct(lo.c, ".."), "u");
+                need ok(not rlt(hi.n, lo.n), f, ln.no, tb("width range is low..high"), nob()) !Ui;
+                {c: hi.c, lo: lo.n, hi: hi.n, fs: q.fs}) | false ->
+             (k.v == tb("font") ? true ->
+               (t0 = nx(k.c);
+                r2 = until(z -> not z.more, z -> (b = cacc(z.c, ","); b.ok ? true -> (t = nx(b.c); {c: t.c, fs: z.fs ++ [rdec(t.t.v)], more: true}) | false -> {c: b.c, fs: z.fs, more: false}),
+                           {c: t0.c, fs: [rdec(t0.t.v)], more: true}, len(ln.toks) + 1);
+                {c: r2.c, lo: q.lo, hi: q.hi, fs: r2.fs}) | false ->
+              (need ok(false, f, ln.no, tb("check takes width and font, not ") ++ k.v, nob()) !Ui; q))),
+            {c: ct(c, "check"), lo: a.wlo, hi: a.whi, fs: a.fonts}, len(ln.toks) + 1);
+      {name: a.name, path: a.path, state: a.state, enumv: a.enumv, tw: a.tw, th: a.th, wlo: r.lo, whi: r.hi, fonts: r.fs, hasred: a.hasred, rex: a.rex, theme: a.theme, alias: a.alias, nodes: a.nodes, usedtok: a.usedtok}) | false ->
+  (word == tb("motion") ? true ->
+     (x = expr(a, ct(ct(ct(c, "motion"), "reduced"), "when"), no_AEx()); need cend(x.c) !Ui;
+      {name: a.name, path: a.path, state: a.state, enumv: a.enumv, tw: a.tw, th: a.th, wlo: a.wlo, whi: a.whi, fonts: a.fonts, hasred: true, rex: x.ex, theme: a.theme, alias: a.alias, nodes: a.nodes, usedtok: a.usedtok}) | false ->
+  (len(ln.toks) >= 2 and ln.toks[1].v == tb("=>") ? true ->
+     (al = cname(c, "a name"); d = dotted(ct(al.c, "=>")); t = pk(d.c, 0);
+      pn = starts(t.v, tb("#")) and not done(d.c) ? true -> {c: adv(d.c), pin: slice(t.v, 1, len(t.v))} | false ->
+           (h = cacc(d.c, "#"); h.ok ? true -> (q = nx(h.c); {c: q.c, pin: q.t.v}) | false -> {c: h.c, pin: nob()});
+      need cend(pn.c) !Ui;
+      th = loadpinned(d.v, pn.pin, f, ln.no, roots);
+      {name: a.name, path: a.path, state: a.state, enumv: a.enumv, tw: a.tw, th: a.th, wlo: a.wlo, whi: a.whi, fonts: a.fonts, hasred: a.hasred, rex: a.rex, theme: th, alias: al.v, nodes: a.nodes, usedtok: a.usedtok}) | false ->
+   (need ok(false, f, ln.no, tb("unknown section ") ++ pyrepr(word) ++ tb("; sections are theme header, target, check, state, motion, screen"), nob()) !Ui; a))))))
+loadapp(path:Bs) : App = loadappr(path, themeroots())
+loadappr(path:Bs, roots:Seq[Bs]) : App =
+  f = path; ls = tokenize(tb(@File[txt(path)]), f);
+  need ok(len(ls) > 0 and ls[0].toks[0].v == tb("app") and ls[0].toks[0].k == tb("name"), f, 1, tb("an app file starts with: app <full.name>"), nob()) !Ui;
+  nm = dotted(ct(cur(f, ls[0]), "app")); need cend(nm.c) !Ui;
+  a0 = {name: nm.v, path: path, state: no_SV(), enumv: no_EV(), tw: ri(360), th: ri(640), wlo: ri(320), whi: ri(1440), fonts: [ri(1)], hasred: false, rex: no_AEx(),
+        theme: emptytheme(), alias: nob(), nodes: no_Node(), usedtok: nos()};
+  a = until(s -> s.i >= len(ls), s -> {i: blocks(f, ls, s.i, 0).next, a: asection(f, ls, s.i, s.a, roots)}, {i: 1, a: a0}, len(ls) + 1).a;
+  need ok(len(a.nodes) > 0, f, (len(ls) > 0 ? true -> ls[(len(ls) - 1) as N].no | false -> 1), tb("the app has no screen"), nob()) !Ui;
+  a
+
+# ============================================================== element facts (layout.py Elem, number)
+E = {has:B, sname:Bs, args:Seq[Arg], combos:Seq[Seq[AV]], states:Seq[Bs], f:Seq[FV]}
+noelem() : E = {has: false, sname: nob(), args: no_Arg(), combos: [no_AV()], states: [tb("rest")], f: no_FV()}
+no_E() : Seq[E] = [noelem() | k <- [0], k > 0]
+PathStep = {id:N, c:I}
+no_PS() : Seq[PathStep] = [{id: 0, c: 0} | k <- [0], k > 0]
+isstruct(k:Bs) = has(structure(), k)
+argof(e:E, ax:Bs) : Seq[Arg] = [x | x <- e.args, x.a == ax]
+# The node with its value axis, for a Checkbox or Switch whose style has one (it follows value:).
+Prep = {n:Node, e:E}
+mkelem(a:App, n:Node) : Prep =
+  th = a.theme; f = a.path;
+  iscontainer(n.kind) and not n.hasstyle or isstruct(n.kind) ? true -> {n: n, e: noelem()} | false ->
+  (ds = [d | d <- th.defaults, d.kind == n.kind];
+   need ok(n.hasstyle or len(ds) > 0, f, n.no, n.kind ++ tb(" has no style and ") ++ th.name ++ tb(" has no default for ") ++ n.kind,
+           tb("add  ") ++ n.kind ++ tb(" -> <style>  under defaults in the theme")) !Ui;
+   sname = n.hasstyle ? true -> n.sname | false -> ds[0].sname;
+   args0 = n.hasstyle ? true -> n.args | false -> [{a: x.a, stat: true, v: x.v, subj: 0, pats: no_Pat(), vals: nos()} | x <- ds[0].args];
+   cl = stylecall(f, th, sname, [{a: x.a, v: x.v} | x <- args0, x.stat], n.no);
+   st = findstyle(th.styles, sname);
+   fold(0, [x | x <- args0, not x.stat], (z, x) ->
+     (need ok(has(axnames(st), x.a), f, n.no, sname ++ tb(" has no axis ") ++ x.a, nob()) !Ui;
+      bad = [v | v <- x.vals, not has(axvals(st, x.a), v)];
+      need ok(len(bad) < 1, f, n.no, (len(bad) > 0 ? true -> bad[0] | false -> nob()) ++ tb(" is not a ") ++ x.a ++ tb(" of ") ++ sname ++ tb("; ") ++ x.a ++ tb("s are ") ++ joinb(axvals(st, x.a), tb(", ")), nob()) !Ui;
+      z));
+   tog = (n.kind == tb("Checkbox") or n.kind == tb("Switch")) and has(axnames(st), tb("value"));
+   need ok(not tog or len([1 | x <- args0, x.a == tb("value")]) < 1, f, n.no, tb("the value axis follows value:, do not set it"), nob()) !Ui;
+   need ok(not tog or has(n.props.keys, tb("value")), f, n.no, n.kind ++ tb(" needs value: <state 0..1>"), nob()) !Ui;
+   need ok(not tog or len(axvals(st, tb("value"))) == 2, f, n.no, sname ++ tb("'s value axis needs exactly two values (off and on)"), nob()) !Ui;
+   ex = tog ? true -> n.ex ++ [aex("var", nob(), 0, n.props.value, non())] | false -> n.ex;
+   args = tog ? true -> args0 ++ [{a: tb("value"), stat: false, v: nob(), subj: len(n.ex), pats: [{any: false, n: 0}, {any: true, n: 0}], vals: axvals(st, tb("value"))}] | false -> args0;
+   choices = [(xs = [x | x <- args, x.a == ax.a];
+               len(xs) < 1 ? true -> [ax.vals[0]] | false -> (xs[0].stat ? true -> [xs[0].v] | false -> [v | v <- ax.vals, has(xs[0].vals, v)])) | ax <- st.axes];
+   cmb = fold([no_AV()], 0..len(st.axes) - 1, (acc, i) -> [c ++ [{a: st.axes[i].a, v: v}] | c <- acc, v <- choices[i]]);
+   rq0 = reqstates(n.kind);
+   miss = [s | s <- rq0, not hassta(st.states, s)];
+   need ok(len(miss) < 1, f, n.no, n.kind ++ tb(" needs a look for ") ++ joinb(miss, tb(", ")) ++ tb(", and style ") ++ sname ++ tb(" has none"),
+           tb("add under ") ++ sname ++ tb(": states / ") ++ (len(miss) > 0 ? true -> miss[0] | false -> nob()) ++ tb(" …  (or from <state>)")) !Ui;
+   sizes = dedup([joinb([fvtext(res(th, sname, c, tb("rest"), 0)[fidx(lf)]) | lf <- layoutf()], [44]) | c <- cmb]);
+   need ok(len(sizes) < 2, f, n.no, tb("the axes chosen at run time change size (text, font, inset, min_size); only the look may change at run time, so pick size axes in the source"), nob()) !Ui;
+   nn = {kind: n.kind, no: n.no, hasstyle: n.hasstyle, sname: n.sname, args: n.args, hastext: n.hastext, text: n.text, props: n.props, kids: n.kids, cases: n.cases, subject: n.subject, mstatic: n.mstatic, mode: n.mode, ex: ex};
+   {n: nn, e: {has: true, sname: sname, args: args, combos: cmb, states: [tb("rest")] ++ rq0, f: res(th, sname, cmb[0], tb("rest"), 0)}})
+# Paths: the switch or fit cases (id, case) and overlays (id, -1) above each node.
+nodepaths(ns:Seq[Node]) : Seq[Seq[PathStep]] =
+  parent = [(ps = [j | j <- 0..len(ns) - 1, len([1 | k <- ns[j].kids, k == i]) > 0 or len([1 | c <- ns[j].cases, c.node == i]) > 0]; len(ps) < 1 ? true -> 0 - 1 | false -> ps[0]) | i <- 0..len(ns) - 1];
+  grow(ps -> len(ps) >= len(ns), ps ->
+    (i = len(ps); p = parent[i];
+     p < 0 ? true -> no_PS() | false ->
+     (pn = ns[p as N]; up = ps[p as N];
+      cs = [k | k <- 0..len(pn.cases) - 1, pn.cases[k].node == i];
+      len(cs) > 0 ? true -> up ++ [{id: p as N, c: cs[0]}] | false ->
+      (ns[i].kind == tb("Overlay") ? true -> up ++ [{id: p as N, c: 0 - 1}] | false -> up))), [no_PS() | k <- [0], k > 0], len(ns) + 1)
+
+# ============================================================== layout (layout.py), exact units for one width and font scale
+Rect = {id:N, x:R, y:R, w:R, h:R}
+no_Rect() : Seq[Rect] = [{id: 0, x: rzero(), y: rzero(), w: rzero(), h: rzero()} | k <- [0], k > 0]
+Prob = {id:N, kind:Bs, msg:Bs, fix:Bs}
+no_Prob() : Seq[Prob] = [{id: 0, kind: nob(), msg: nob(), fix: nob()} | k <- [0], k > 0]
+NL = {id:N, n:I}
+no_NL() : Seq[NL] = [{id: 0, n: 0} | k <- [0], k > 0]
+LS = {rects:Seq[Rect], sig:Bs, probs:Seq[Prob], lines:Seq[NL], clipped:Seq[N]}
+LC = {a:App, es:Seq[E], w:R, fs:R}
+LH = {ls:LS, h:R}
+emptyls() : LS = {rects: no_Rect(), sig: nob(), probs: no_Prob(), lines: no_NL(), clipped: non()}
+addrect(s:LS, id:N, x:R, y:R, w:R, h:R) : LS = {rects: s.rects ++ [{id: id, x: x, y: y, w: w, h: h}], sig: s.sig, probs: s.probs, lines: s.lines, clipped: s.clipped}
+addsig(s:LS, t:Bs) : LS = {rects: s.rects, sig: s.sig ++ t ++ [59], probs: s.probs, lines: s.lines, clipped: s.clipped}
+addclip(s:LS, id:N) : LS = {rects: s.rects, sig: s.sig, probs: s.probs, lines: s.lines, clipped: s.clipped ++ [id]}
+addlines(s:LS, id:N, n:I) : LS = {rects: s.rects, sig: s.sig, probs: s.probs, lines: s.lines ++ [{id: id, n: n}], clipped: s.clipped}
+addprob(s:LS, id:N, kind:Text, msg:Bs, fix:Bs) : LS =
+  {rects: s.rects, sig: s.sig ++ tb("problem,") ++ num(id) ++ [44] ++ tb(kind) ++ [59], probs: s.probs ++ [{id: id, kind: tb(kind), msg: msg, fix: fix}], lines: s.lines, clipped: s.clipped}
+label(n:Node) : Bs =
+  t = catb([(p.var ? true -> [123] ++ p.s ++ [125] | false -> p.s) | p <- n.text]);
+  len(t) > 0 ? true -> n.kind ++ tb(" \"") ++ t ++ tb("\"") | false -> n.kind
+hasp(n:Node, k:Text) = has(n.props.keys, tb(k))
+tsize(lc:LC, id:N) : R = rmul(lc.es[id].f[fidx(tb("text"))].n, lc.fs)
+advw(t:R) : R = rdivi(rmuli(t, 6), 7)
+digits(hi:I) : I = len(num(mx(0, hi)))
+varhi(a:App, nm:Bs) : I = isstate(a, nm) ? true -> getsv(a, nm).hi | false -> syshi(nm)
+# Words of a text: their lengths in characters, -1 for a space; a {value} counts as its largest value's digits.
+words(a:App, n:Node) : Seq[I] =
+  [w | p <- n.text, w <- (p.var ? true -> [digits(varhi(a, p.s))] | false ->
+                          (ps = splitb(p.s, 32); [x | i <- 0..len(ps) - 1, x <- [0 - 1 | z <- [0], i > 0] ++ [len(ps[i]) | z <- [0], len(ps[i]) > 0]]))]
+chars(ws:Seq[I]) : I = sum([(w < 0 ? true -> 1 | false -> w) | w <- ws])
+textw(lc:LC, id:N) : R =
+  t = tsize(lc, id); ch = chars(words(lc.a, lc.a.nodes[id]));
+  rsub(rmuli(advw(t), ch), (ch > 0 ? true -> rdivi(t, 7) | false -> rzero()))
+wordws(lc:LC, id:N) : Seq[R] = (t = tsize(lc, id); [rsub(rmuli(advw(t), w), rdivi(t, 7)) | w <- words(lc.a, lc.a.nodes[id]), w > 0])
+Wrap = {lines:I, br:Seq[I]}
+wrapt(lc:LC, id:N, avail:R) : Wrap =
+  t = tsize(lc, id); ws = words(lc.a, lc.a.nodes[id]); av = advw(t);
+  r = fold({lines: 1, cur: 0, br: noi()}, 0..len(ws) - 1, (s, i) ->
+        (w = ws[i];
+         w < 0 ? true -> s | false ->
+         (gap1 = (s.cur > 0 ? true -> 1 | false -> 0);
+          need1 = rsub(rmuli(av, s.cur + gap1 + w), rdivi(t, 7));
+          s.cur > 0 and rlt(avail, need1) ? true -> {lines: s.lines + 1, cur: w, br: s.br ++ [i]} | false -> {lines: s.lines, cur: s.cur + gap1 + w, br: s.br})));
+  {lines: r.lines, br: r.br}
+nonov(a:App, n:Node) : Seq[N] = [k | k <- n.kids, a.nodes[k].kind != tb("Overlay")]
+fitcase(lc:LC, n:Node) : N =
+  th = lc.a.theme;
+  ks = [i | i <- 0..len(n.cases) - 1, (c = n.cases[i]; c.any or (v = tokval(lc.a.path, th, tb("width"), c.v, n.no, 0); rle(v.n, lc.w) and (v.open or rle(lc.w, v.hi))))];
+  ks[0]
+fv0(lc:LC, id:N, fl:Text) : R = lc.es[id].f[fidx(tb(fl))].n
+natural(fuel:N, lc:LC, id:N) : R =
+  fuel ? 0 -> rzero() | m ->
+  (n = lc.a.nodes[id]; k = n.kind; p = n.props;
+   k == tb("Text") ? true -> textw(lc, id) | false ->
+   (k == tb("with") ? true -> natural(m - 1, lc, n.kids[0]) | false ->
+   (k == tb("switch") ? true -> rmaxs([natural(m - 1, lc, c.node) | c <- n.cases]) | false ->
+   (k == tb("fit") ? true -> natural(m - 1, lc, n.cases[fitcase(lc, n)].node) | false ->
+   (k == tb("Overlay") ? true -> rzero() | false ->
+   (iscontainer(k) ? true ->
+      (ins = p.inset; gap = p.gap; kids = nonov(lc.a, n); ws = [natural(m - 1, lc, c) | c <- kids];
+       hasp(n, "width") ? true -> p.width | false ->
+       (len(ws) < 1 ? true -> rmuli(ins, 2) | false ->
+       (k == tb("row") ? true -> radd(radd(rsum(ws), rmuli(gap, len(ws) - 1)), rmuli(ins, 2)) | false ->
+       (k == tb("grid") ? true -> radd(radd(rmuli(rmaxs(ws), p.cols), rmuli(gap, p.cols - 1)), rmuli(ins, 2)) | false ->
+        radd(rmaxs(ws), rmuli(ins, 2)))))) | false ->
+   (ms = fv0(lc, id, "min_size"); ins = fv0(lc, id, "inset");
+    hasp(n, "width") ? true -> p.width | false ->
+    (t = n.hastext ? true -> tsize(lc, id) | false -> rzero();
+     tw = n.hastext ? true -> textw(lc, id) | false -> rzero();
+     pad = radd(tw, rmuli(ins, 2));
+     k == tb("Button") or k == tb("Box") ? true -> rmax(ms, pad) | false ->
+     (k == tb("Checkbox") ? true -> rmax(ms, radd(radd(t, rdivi(t, 2)), pad)) | false ->
+     (k == tb("Switch") ? true -> rmax(ms, radd(radd(rmuli(t, 2), rdivi(t, 2)), pad)) | false ->
+      rmax(rmuli(ms, 3), pad)))))))))))
+ownh(lc:LC, id:N) : R =
+  n = lc.a.nodes[id]; ms = fv0(lc, id, "min_size"); ins = fv0(lc, id, "inset");
+  t = n.hastext ? true -> tsize(lc, id) | false -> rzero();
+  base = rmax(ms, radd(t, rmuli(ins, 2)));
+  n.kind == tb("Box") and hasp(n, "height") ? true -> n.props.height | false -> base
+measureh(fuel:N, lc:LC, id:N, w:R) : R = (fuel ? 0 -> rzero() | m -> place(m - 1, lc, emptyls(), id, rzero(), rzero(), w).h)
+rhalf(x:R) : R = rdivi(x, 2)
+alignoff(al:Bs, room:R) : R = al == tb("center") ? true -> rhalf(room) | false -> (al == tb("end") ? true -> room | false -> rzero())
+place(fuel:N, lc:LC, s0:LS, id:N, x:R, y:R, w:R) : LH =
+  fuel ? 0 -> {ls: s0, h: rzero()} | m ->
+  (n = lc.a.nodes[id]; k = n.kind; p = n.props;
+   k == tb("with") ? true -> (r = place(m - 1, lc, s0, n.kids[0], x, y, w); {ls: addrect(r.ls, id, x, y, w, r.h), h: r.h}) | false ->
+   (k == tb("switch") ? true ->
+      (r = fold({ls: s0, h: rzero(), first: true}, n.cases, (q, c) -> (z = place(m - 1, lc, q.ls, c.node, x, y, w); {ls: z.ls, h: (q.first ? true -> z.h | false -> rmax(q.h, z.h)), first: false}));
+       {ls: addrect(r.ls, id, x, y, w, r.h), h: r.h}) | false ->
+   (k == tb("fit") ? true ->
+      (i = fitcase(lc, n); s1 = addsig(s0, tb("fit,") ++ num(id) ++ [44] ++ num(i));
+       r = place(m - 1, lc, s1, n.cases[i].node, x, y, w); {ls: addrect(r.ls, id, x, y, w, r.h), h: r.h}) | false ->
+   (k == tb("Text") ? true -> placetext(lc, s0, id, x, y, w) | false ->
+   (has(controls(), k) or k == tb("Box") ? true ->
+      (nat = natural(m - 1, lc, id);
+       s1 = rlt(w, nat) ? true -> addprob(addsig(s0, tb("tight,") ++ num(id)), id, "overflow", label(n) ++ tb(" needs ") ++ fmtu(nat) ++ tb(" but gets ") ++ fmtu(w) ++ tb("; controls are never cut"),
+                                          tb("make room: overflow: wrap on its row, a shorter label, or a fit case")) | false -> addsig(s0, tb("ok,") ++ num(id));
+       h = ownh(lc, id); {ls: addrect(s1, id, x, y, w, h), h: h}) | false ->
+   (ins = p.inset; gap = p.gap; kids = nonov(lc.a, n);
+    w2 = hasp(n, "width") ? true -> rmin(w, p.width) | false -> w;
+    iw = rsub(w2, rmuli(ins, 2));
+    al = hasp(n, "align") ? true -> p.align | false -> (k == tb("row") ? true -> tb("center") | false -> tb("stretch"));
+    k == tb("column") or k == tb("stack") ? true -> placecol(m - 1, lc, s0, id, x, y, w2, iw, al) | false ->
+    (k == tb("grid") ? true -> placegrid(m - 1, lc, s0, id, x, y, w2, iw) | false -> placerow(m - 1, lc, s0, id, x, y, w2, iw, al))))))))
+placetext(lc:LC, s0:LS, id:N, x:R, y:R, w:R) : LH =
+  n = lc.a.nodes[id]; nat = textw(lc, id); t = tsize(lc, id); ov = n.props.overflow;
+  r = rlt(w, nat) ? true ->
+        (ov == tb("wrap") ? true ->
+           (wr = wrapt(lc, id, w); s1 = addsig(s0, tb("wrap,") ++ num(id) ++ [44] ++ joinb([num(b) | b <- wr.br], [58]));
+            wws = wordws(lc, id); lword = len(wws) > 0 ? true -> rmaxs(wws) | false -> rzero();
+            {s: (rlt(w, lword) ? true -> addprob(s1, id, "overflow", label(n) ++ tb(": one word is ") ++ fmtu(lword) ++ tb(" wide but the space is ") ++ fmtu(w), nob()) | false -> s1), lines: wr.lines}) | false ->
+         (ov == tb("clip") or ov == tb("ellipsis") ? true -> {s: addclip(addsig(s0, tb("cut,") ++ num(id)), id), lines: 1} | false ->
+          {s: addprob(addclip(addsig(s0, tb("cut,") ++ num(id)), id), id, "overflow", label(n) ++ tb(" is ") ++ fmtu(nat) ++ tb(" wide but gets ") ++ fmtu(w) ++ tb("; say what happens"),
+                      tb("overflow: wrap  (or ellipsis, clip)")), lines: 1})) | false -> {s: addsig(s0, tb("fits,") ++ num(id)), lines: 1};
+  h = rdivi(rmuli(t, r.lines * 9 - 2), 7);
+  {ls: addrect(addlines(r.s, id, r.lines), id, x, y, w, h), h: h}
+flowkinds() : Seq[Bs] = [tb("row"), tb("column"), tb("grid"), tb("stack"), tb("switch"), tb("fit"), tb("with")]
+placecol(fuel:N, lc:LC, s0:LS, id:N, x:R, y:R, w:R, iw:R, al:Bs) : LH =
+  fuel ? 0 -> {ls: s0, h: rzero()} | m ->
+  (n = lc.a.nodes[id]; p = n.props; ins = p.inset; gap = p.gap; col = n.kind == tb("column");
+   r = fold({ls: s0, cy: radd(y, ins), hs: no_R()}, nonov(lc.a, n), (q, c) ->
+         (cw = al == tb("stretch") or has(flowkinds(), lc.a.nodes[c].kind) ? true -> iw | false -> rmin(natural(m - 1, lc, c), iw);
+          cx = radd(radd(x, ins), alignoff(al, rsub(iw, cw)));
+          z = place(m - 1, lc, q.ls, c, cx, (col ? true -> q.cy | false -> radd(y, ins)), cw);
+          {ls: z.ls, cy: (col ? true -> radd(radd(q.cy, z.h), gap) | false -> q.cy), hs: q.hs ++ [z.h]}));
+   h0 = radd((col ? true -> radd(rsum(r.hs), rmuli(gap, len(r.hs) - 1)) | false -> rmaxs(r.hs)), rmuli(ins, 2));
+   hh = hasp(n, "height");
+   s1 = hh and rlt(p.height, h0) and p.overflow != tb("clip") and p.overflow != tb("scroll") ?
+          true -> addprob(r.ls, id, "overflow", n.kind ++ tb(" content is ") ++ fmtu(h0) ++ tb(" tall but height is ") ++ fmtu(p.height), tb("overflow: scroll")) | false -> r.ls;
+   h = hh ? true -> p.height | false -> h0;
+   {ls: addrect(s1, id, x, y, w, h), h: h})
+placegrid(fuel:N, lc:LC, s0:LS, id:N, x:R, y:R, w:R, iw:R) : LH =
+  fuel ? 0 -> {ls: s0, h: rzero()} | m ->
+  (n = lc.a.nodes[id]; p = n.props; ins = p.inset; gap = p.gap; kids = nonov(lc.a, n); cols = mx(1, p.cols) as N;
+   cw = rdivi(rsub(iw, rmuli(gap, cols - 1)), cols);
+   nrows = (len(kids) + cols - 1) // cols;
+   r = fold({ls: s0, cy: radd(y, ins)}, 0..nrows - 1, (q, ri0) ->
+         (row = slice(kids, ri0 * cols, ri0 * cols + cols);
+          z = fold({ls: q.ls, hs: no_R()}, 0..len(row) - 1, (qq, j) ->
+                (pl = place(m - 1, lc, qq.ls, row[j], radd(radd(x, ins), rmuli(radd(cw, gap), j)), q.cy, cw); {ls: pl.ls, hs: qq.hs ++ [pl.h]}));
+          {ls: z.ls, cy: radd(radd(q.cy, rmaxs(z.hs)), gap)}));
+   h = nrows > 0 ? true -> radd(rsub(rsub(r.cy, gap), y), ins) | false -> rmuli(ins, 2);
+   {ls: addrect(r.ls, id, x, y, w, h), h: h})
+growof(a:App, c:N) : I = (n = a.nodes[c]; hasp(n, "grow") ? true -> n.props.grow | false -> (n.kind == tb("Slider") ? true -> 1 | false -> 0))
+placerow(fuel:N, lc:LC, s0:LS, id:N, x:R, y:R, w:R, iw:R, al:Bs) : LH =
+  fuel ? 0 -> {ls: s0, h: rzero()} | m ->
+  (n = lc.a.nodes[id]; p = n.props; ins = p.inset; gap = p.gap; kids = nonov(lc.a, n); ov = p.overflow;
+   ws = [natural(m - 1, lc, c) | c <- kids];
+   total = radd(rsum(ws), rmuli(gap, len(ws) - 1));
+   over = rlt(iw, total);
+   lines = over and ov == tb("wrap") ?
+     true -> (g = fold({ls: no_SN(), cur: non(), used: rzero()}, 0..len(ws) - 1, (q, i) ->
+                     (need1 = radd(radd(q.used, (len(q.cur) > 0 ? true -> gap | false -> rzero())), ws[i]);
+                      len(q.cur) > 0 and rlt(iw, need1) ? true -> {ls: q.ls ++ [q.cur], cur: [i], used: ws[i]} | false -> {ls: q.ls, cur: q.cur ++ [i], used: need1}));
+              g.ls ++ [g.cur]) | false -> [[i | i <- 0..len(kids) - 1]];
+   s1 = not over ? true -> addsig(s0, tb("rfit,") ++ num(id)) | false ->
+        (ov == tb("wrap") ? true -> addsig(s0, tb("rwrap,") ++ num(id) ++ [44] ++ joinb([num(len(l)) | l <- lines], [58])) | false ->
+         (ov == tb("clip") or ov == tb("scroll") ? true -> addsig(s0, tb("rcut,") ++ num(id)) | false ->
+          addprob(addsig(s0, tb("rcut,") ++ num(id)), id, "overflow", tb("row needs ") ++ fmtu(radd(total, rmuli(ins, 2))) ++ tb(" but gets ") ++ fmtu(w) ++ tb("; say what happens"), tb("overflow: wrap  (or clip, scroll)"))));
+   right = radd(radd(x, ins), iw);
+   r = fold({ls: s1, cy: radd(y, ins)}, lines, (q, line) ->
+         (lw = radd(rsum([ws[i] | i <- line]), rmuli(gap, len(line) - 1));
+          tg = sum([growof(lc.a, kids[i]) | i <- line]);
+          extra = rmax(rzero(), rsub(iw, lw));
+          cws = [radd(ws[i], (tg > 0 ? true -> rdivi(rmuli(extra, growof(lc.a, kids[i])), tg) | false -> rzero())) | i <- line];
+          hs = [measureh(m - 1, lc, kids[line[j]], cws[j]) | j <- 0..len(line) - 1];
+          lh = rmaxs(hs);
+          z = fold({ls: q.ls, cx: radd(x, ins)}, 0..len(line) - 1, (qq, j) ->
+                (kid = kids[line[j]]; cw = cws[j];
+                 dy = alignoff(al, rsub(lh, hs[j]));
+                 pl = place(m - 1, lc, qq.ls, kid, qq.cx, radd(q.cy, dy), cw);
+                 cut = (ov == tb("clip") or len(ov) < 1) and rlt(right, radd(qq.cx, cw));
+                 s2 = cut ? true -> addclip(pl.ls, kid) | false -> pl.ls;
+                 s3 = cut and has(controls(), lc.a.nodes[kid].kind) and ov == tb("clip") ?
+                        true -> addprob(s2, kid, "clip", tb("overflow: clip cuts ") ++ label(lc.a.nodes[kid]) ++ tb("; controls are never cut"), tb("overflow: wrap")) | false -> s2;
+                 {ls: s3, cx: radd(radd(qq.cx, cw), gap)}));
+          {ls: z.ls, cy: radd(radd(q.cy, lh), gap)}));
+   h = radd(rsub(rsub(r.cy, gap), y), ins);
+   {ls: addrect(r.ls, id, x, y, w, h), h: h})
+# One layout: every node's rectangle (the last one placed), decisions and problems (layout.py Layout).
+Lay = {rect:Seq[Rect], has:Seq[B], sig:Bs, probs:Seq[Prob], clipped:Seq[N], lines:Seq[NL], ch:R}
+scrolls(a:App, id:N) : B = (top = topof(a, id); a.nodes[top].props.overflow == tb("scroll"))
+topof(a:App, id:N) : N = until(i -> a.nodes[i].kind != tb("with"), i -> a.nodes[i].kids[0], id, len(a.nodes) + 1)
+overlays(a:App) : Seq[N] = [i | i <- 0..len(a.nodes) - 1, a.nodes[i].kind == tb("Overlay")]
+layout(a:App, es:Seq[E], w:R, fs:R) : Lay =
+  lc = {a: a, es: es, w: w, fs: fs}; fuel = 4 * len(a.nodes) + 8; hh = a.th;
+  r = place(fuel, lc, emptyls(), 0, rzero(), rzero(), w);
+  top = topof(a, 0);
+  tops = [x | x <- r.ls.rects, x.id == top];
+  need len(tops) > 0 !Oob; tr = tops[(len(tops) - 1) as N];
+  s1 = rlt(r.h, hh) ? true -> addrect(r.ls, top, tr.x, tr.y, tr.w, hh) | false -> r.ls;
+  s2 = rlt(hh, r.h) and not scrolls(a, 0) ?
+         true -> addprob(s1, 0, "overflow", tb("the screen content is ") ++ fmtu(r.h) ++ tb(" tall but the screen is ") ++ fmtu(hh) ++ tb("; give the top container overflow: scroll"), tb("overflow: scroll")) | false -> s1;
+  s3 = fold(s2, overlays(a), (s, o) ->
+         (c = a.nodes[o].kids[0];
+          nw = rmin(natural(fuel, lc, c), w); oh = measureh(fuel, lc, c, nw);
+          ox = rhalf(rsub(w, nw)); oy = rmax(rzero(), rhalf(rsub(hh, oh)));
+          place(fuel, lc, addrect(s, o, ox, oy, nw, oh), c, ox, oy, nw).ls));
+  last = [(ks = [x | x <- s3.rects, x.id == i]; len(ks) > 0 ? true -> ks[(len(ks) - 1) as N] | false -> {id: i, x: rzero(), y: rzero(), w: rzero(), h: rzero()}) | i <- 0..len(a.nodes) - 1];
+  {rect: last, has: [len([1 | x <- s3.rects, x.id == i]) > 0 | i <- 0..len(a.nodes) - 1], sig: s3.sig, probs: s3.probs, clipped: s3.clipped, lines: s3.lines, ch: r.h}
+
+# ============================================================== checks (check.py)
+Err = {no:N, kind:Bs, el:Bs, msg:Bs, fix:Bs, data:Seq[KV]}
+no_Err() : Seq[Err] = [{no: 0, kind: nob(), el: nob(), msg: nob(), fix: nob(), data: no_KV()} | k <- [0], k > 0]
+no_KV() : Seq[KV] = [{k: nob(), v: nob()} | k <- [0], k > 0]
+Item = {check:Bs, outcome:Bs, detail:Bs}
+mkerr(n:Node, kind:Text, msg:Bs, fix:Bs, data:Seq[KV]) : Err = {no: n.no, kind: tb(kind), el: label(n), msg: msg, fix: fix, data: data}
+where(a:App, n:Node) : Bs = a.path ++ [58] ++ num(n.no)
+outcome(bad:B) : Bs = bad ? true -> tb("Invalid") | false -> tb("Proven")
+# Smallest and largest value of an expression from the declared ranges (screen.py rng).
+Rng = {ok:B, lo:I, hi:I, why:Bs}
+rgood(lo:I, hi:I) : Rng = {ok: true, lo: lo, hi: hi, why: nob()}
+rbad(w:Text) : Rng = {ok: false, lo: 0, hi: 0, why: tb(w)}
+rng(fuel:N, a:App, ex:Seq[AEx], e:N) : Rng =
+  fuel ? 0 -> rbad("too deep") | m ->
+  (x = ex[e]; k = x.k;
+   k == tb("int") ? true -> rgood(x.n, x.n) | false ->
+   (k == tb("var") ? true -> (s = getsv(a, x.s); rgood(s.lo, s.hi)) | false ->
+   (k == tb("sys") ? true -> rgood(0, syshi(x.s)) | false ->
+   (has([tb("cmp"), tb("and"), tb("or"), tb("not")], k) ? true -> rgood(0, 1) | false ->
+   (p = rng(m - 1, a, ex, x.kids[0]); q = rng(m - 1, a, ex, x.kids[1]);
+    not p.ok ? true -> p | false -> (not q.ok ? true -> q | false ->
+    (k == tb("mm") ? true -> (x.op == tb("min") ? true -> rgood(mn(p.lo, q.lo), mn(p.hi, q.hi)) | false -> rgood(mx(p.lo, q.lo), mx(p.hi, q.hi))) | false ->
+    (op = x.op;
+     op == tb("+") ? true -> rgood(p.lo + q.lo, p.hi + q.hi) | false ->
+     (op == tb("-") ? true -> rgood(p.lo - q.hi, p.hi - q.lo) | false ->
+     (op == tb("*") ? true -> (ps = [p.lo * q.lo, p.lo * q.hi, p.hi * q.lo, p.hi * q.hi]; rgood(fold(ps[0], ps, (s, v) -> mn(s, v)), fold(ps[0], ps, (s, v) -> mx(s, v)))) | false ->
+     (q.lo <= 0 ? true -> rbad("division by a value that can be 0 or less") | false ->
+     (p.lo < 0 ? true -> rbad("division of a value that can be negative") | false ->
+      (op == tb("//") ? true -> rgood(p.lo // q.hi, p.hi // q.lo) | false -> rgood(0, mn(p.hi, q.hi - 1)))))))))))))))
+show(fuel:N, ex:Seq[AEx], e:N) : Bs =
+  fuel ? 0 -> nob() | m ->
+  (x = ex[e]; k = x.k;
+   k == tb("int") ? true -> num(x.n) | false ->
+   (k == tb("var") or k == tb("sys") ? true -> x.s | false ->
+   (k == tb("mm") ? true -> x.op ++ tb("(") ++ show(m - 1, ex, x.kids[0]) ++ tb(", ") ++ show(m - 1, ex, x.kids[1]) ++ tb(")") | false ->
+   (k == tb("not") ? true -> tb("not ") ++ show(m - 1, ex, x.kids[0]) | false ->
+   (k == tb("and") or k == tb("or") ? true -> show(m - 1, ex, x.kids[0]) ++ [32] ++ k ++ [32] ++ show(m - 1, ex, x.kids[1]) | false ->
+    show(m - 1, ex, x.kids[0]) ++ [32] ++ x.op ++ [32] ++ show(m - 1, ex, x.kids[1]))))))
+shw(n:Node, e:N) : Bs = show(len(n.ex) + 1, n.ex, e)
+bound(a:App, n:Node, e:N) : Rng = rng(len(n.ex) + 1, a, n.ex, e)
+jints(xs:Seq[I], d:N) : Bs = jarr([num(x) | x <- xs], d)
+checkhandlers(a:App) : {items:Seq[Item], errs:Seq[Err]} =
+  errs = [x | n <- a.nodes, x <-
+           [(r = bound(a, n, st.e); s = getsv(a, st.v);
+             not r.ok ? true -> mkerr(n, "range", st.v ++ tb(" = ") ++ shw(n, st.e) ++ tb(": ") ++ r.why, nob(), no_KV()) | false ->
+             (lo = r.lo < s.lo ? true -> tb("max(") ++ shw(n, st.e) ++ tb(", ") ++ num(s.lo) ++ tb(")") | false -> shw(n, st.e);
+              fix = st.v ++ tb(" = ") ++ (r.hi > s.hi ? true -> tb("min(") ++ lo ++ tb(", ") ++ num(s.hi) ++ tb(")") | false -> lo);
+              mkerr(n, "range", st.v ++ tb(" = ") ++ shw(n, st.e) ++ tb(" can reach ") ++ num(r.lo < s.lo ? true -> r.lo | false -> r.hi) ++ tb(", outside ") ++ st.v ++ tb("'s range ") ++ num(s.lo) ++ tb("..") ++ num(s.hi),
+                    fix, [{k: tb("counterexample"), v: jints([r.lo, r.hi], 3)}])))
+            | st <- n.props.on, (r = bound(a, n, st.e); s = getsv(a, st.v); not r.ok or r.lo < s.lo or r.hi > s.hi)] ++
+           [mkerr(n, "range", n.kind ++ tb(" value ") ++ n.props.value ++ tb(" must be 0..1"), nob(), no_KV()) | z <- [0],
+            (n.kind == tb("Checkbox") or n.kind == tb("Switch")) and hasp(n, "value"), (s = getsv(a, n.props.value); s.lo != 0 or s.hi != 1)] ++
+           [mkerr(n, "range", tb("Slider needs value: <state>"), nob(), no_KV()) | z <- [0], n.kind == tb("Slider"), not hasp(n, "value")] ++
+           [(r = bound(a, n, n.props.fillex);
+             not r.ok ? true -> mkerr(n, "range", tb("fill: ") ++ r.why, nob(), no_KV()) | false ->
+             (sc1 = scaleof(a.theme, n.props.fillsc);
+              mkerr(n, "range", shw(n, n.props.fillex) ++ tb(" can be ") ++ num(r.lo) ++ tb("..") ++ num(r.hi) ++ tb(", outside scale ") ++ sc1.name ++ [32] ++ num(sc1.lo) ++ tb("..") ++ num(sc1.hi), nob(), no_KV())))
+            | z <- [0], len(n.props.fillsc) > 0, (r = bound(a, n, n.props.fillex); sc1 = scaleof(a.theme, n.props.fillsc); not r.ok or r.lo < sc1.lo or r.hi > sc1.hi)]];
+  {items: [{check: tb("state ranges"), outcome: outcome(len(errs) > 0), detail: tb("every assignment stays inside its declared range")}], errs: errs}
+scaleof(th:Theme, nm:Bs) : Scale = (ks = [s | s <- th.scales, s.name == nm]; ks[0])
+checklabels(a:App) : {items:Seq[Item], errs:Seq[Err]} =
+  errs = [mkerr(n, "label", n.kind ++ tb(" has no label"), tb("add a text \"…\" or a11y: \"…\""), no_KV()) | n <- a.nodes, has(controls(), n.kind), not n.hastext, len(n.props.a11y) < 1];
+  {items: [{check: tb("labels"), outcome: outcome(len(errs) > 0), detail: tb("every control has a label")}], errs: errs}
+parents(ns:Seq[Node]) : Seq[I] =
+  [(ps = [j | j <- 0..len(ns) - 1, len([1 | k <- ns[j].kids, k == i]) > 0 or len([1 | c <- ns[j].cases, c.node == i]) > 0]; len(ps) < 1 ? true -> 0 - 1 | false -> ps[0]) | i <- 0..len(ns) - 1]
+ancestors(par:Seq[I], id:N) : Seq[N] =
+  until(xs -> par[lastn(xs)] < 0, xs -> xs ++ [par[lastn(xs)] as N], [id], len(par) + 1)
+# The modes a node can be drawn in: from the nearest with-mode block at or above it.
+modesof(a:App, par:Seq[I], id:N) : Seq[N] =
+  ws = [i | i <- ancestors(par, id), a.nodes[i].kind == tb("with")];
+  len(ws) < 1 ? true -> [m | m <- 0..len(a.theme.modes) - 1] | false ->
+  (w = a.nodes[ws[0]]; w.mstatic ? true -> [modeidx(a.theme, w.mode)] | false -> [m | m <- 0..len(a.theme.modes) - 1])
+BG = {none:B, rgb:Rgb}
+# The fill behind a node: the nearest styled container above it that paints one.
+bgof(a:App, es:Seq[E], par:Seq[I], id:N, mode:N) : BG =
+  chain = [i | i <- slice(ancestors(par, id), 1, len(par) + 1), es[i].has, iscontainer(a.nodes[i].kind)];
+  fills = [f | i <- chain, f <- [resf(a.theme, es[i].sname, es[i].combos[0], tb("rest"), mode, "fill")], f.k != tb("none")];
+  len(fills) < 1 ? true -> {none: true, rgb: ([] : Rgb)} | false -> {none: false, rgb: fills[0].rgb}
+combotext(c:Seq[AV]) : Bs = joinb([x.a ++ tb(": ") ++ x.v | x <- c], tb(", "))
+combojson(c:Seq[AV], d:N) : Bs = jobj([{k: x.a, v: jstr(x.v)} | x <- c], d)
+Pair = {what:Bs, fg:Rgb, bg:BG, scale:B, thr:N}
+needtext(n:N) : Bs = n == 45 ? true -> tb("4.5") | false -> tb("3.0")
+scalecases(a:App, n:Node, mode:N) : Seq[{v:I, c:Rgb}] =
+  r = bound(a, n, n.props.fillex); sc1 = scaleof(a.theme, n.props.fillsc);
+  ca = tokval(a.path, a.theme, tb("color"), sc1.a, sc1.no, mode).rgb; cb = tokval(a.path, a.theme, tb("color"), sc1.b, sc1.no, mode).rgb;
+  [{v: v, c: mixt(ca, cb, v - sc1.lo, sc1.hi - sc1.lo)} | v <- r.lo..r.hi]
+checkcontrast(a:App, es:Seq[E], par:Seq[I]) : {items:Seq[Item], errs:Seq[Err]} =
+  th = a.theme;
+  rows = [{n: n, e: e, mode: mode, combo: combo, state: state, pairs: ps}
+          | i <- 0..len(a.nodes) - 1, n <- [a.nodes[i]], e <- [es[i]], e.has, not iscontainer(n.kind), mode <- modesof(a, par, i),
+            parent <- [bgof(a, es, par, i, mode)], combo <- e.combos, state <- e.states,
+            not (state == tb("disabled") or (state == tb("loading") and getsta(findstyle(th.styles, e.sname).states, tb("loading")).frm == tb("disabled"))),
+            r <- [res(th, e.sname, combo, state, mode)],
+            ps <- [(fill = r[fidx(tb("fill"))]; ink = r[fidx(tb("ink"))]; mark = r[fidx(tb("mark"))];
+                    own = fill.k != tb("none") ? true -> {none: false, rgb: fill.rgb} | false -> parent;
+                    tog = has([tb("Checkbox"), tb("Switch"), tb("Slider")], n.kind);
+                    large = not rlt(r[fidx(tb("text"))].n, ri(24));
+                    [{what: tb("text"), fg: ink.rgb, bg: (tog ? true -> parent | false -> own), scale: len(n.props.fillsc) > 0, thr: (large ? true -> 30 | false -> 45)} | z <- [0], n.hastext] ++
+                    [{what: tb("mark"), fg: mark.rgb, bg: {none: false, rgb: fill.rgb}, scale: false, thr: 30} | z <- [0], mark.k != tb("none"), fill.k != tb("none")])]];
+  checks = [{row: rw, p: p, v: c.v, hasv: c.hasv, bg: c.c}
+            | rw <- rows, p <- rw.pairs, not (p.bg.none and not p.scale),
+              c <- (p.scale ? true -> [{v: s.v, hasv: true, c: s.c} | s <- scalecases(a, rw.n, rw.mode)] | false -> [{v: 0, hasv: false, c: p.bg.rgb}])];
+  errs = [x | rw <- rows, p <- rw.pairs, x <-
+           (p.bg.none and not p.scale ? true -> [mkerr(rw.n, "contrast", label(rw.n) ++ tb(" has no background in mode ") ++ th.modes[rw.mode] ++ tb(": give a container a fill"), nob(), no_KV())] | false ->
+            [(ratio = contrast(p.fg, c.c); md = th.modes[rw.mode];
+              mkerr(rw.n, "contrast", label(rw.n) ++ tb(": ") ++ p.what ++ [32] ++ hexs(p.fg) ++ tb(" on ") ++ hexs(c.c) ++ tb(" is ") ++ ratio2(ratio) ++ tb(":1, needs ") ++ needtext(p.thr) ++ tb(":1 (") ++
+                    rw.e.sname ++ tb("(") ++ combotext(rw.combo) ++ tb(") state ") ++ rw.state ++ tb(" mode ") ++ md ++ (c.hasv ? true -> tb(" at value ") ++ num(c.v) | false -> nob()) ++ tb(")"),
+                    tb("change a color token or the ") ++ rw.state ++ tb(" look of ") ++ rw.e.sname,
+                    [{k: tb("style"), v: jstr(rw.e.sname)}, {k: tb("combo"), v: combojson(rw.combo, 3)}, {k: tb("state"), v: jstr(rw.state)}, {k: tb("mode"), v: jstr(md)}, {k: tb("ratio"), v: ratiorepr(ratio)}]))
+             | c <- (p.scale ? true -> [{v: s.v, hasv: true, c: s.c} | s <- scalecases(a, rw.n, rw.mode)] | false -> [{v: 0, hasv: false, c: p.bg.rgb}]),
+               contrast(p.fg, c.c) * 10 < p.thr * sc()])];
+  {items: [{check: tb("contrast"), outcome: outcome(len(errs) > 0), detail: num(len(checks)) ++ tb(" ink/background pairs over every mode, variant and state")}], errs: errs}
+lastn(xs:Seq[N]) : N = (need len(xs) > 0 !Oob; xs[(len(xs) - 1) as N])
+# --- the width proof (check.py check_layout)
+coexist(pa:Seq[PathStep], pb:Seq[PathStep]) =
+  clash = [1 | x <- pa, y <- pb, x.id == y.id, x.c != y.c];
+  ova = len([1 | x <- pa, x.c < 0]) > 0; ovb = len([1 | x <- pb, x.c < 0]) > 0;
+  len(clash) < 1 and ova == ovb
+WL = {w:I, l:Lay}
+no_WL() : Seq[WL] = [{w: 0, l: {rect: no_Rect(), has: [true | k <- [0], k > 0], sig: nob(), probs: no_Prob(), clipped: non(), lines: no_NL(), ch: rzero()}} | k <- [0], k > 0]
+Cache = {ws:Seq[WL]}
+lget(c:Cache, w:I) : Lay = (ks = [x.l | x <- c.ws, x.w == w]; ks[0])
+lhas(c:Cache, w:I) = len([1 | x <- c.ws, x.w == w]) > 0
+lput(a:App, es:Seq[E], fs:R, c:Cache, w:I) : Cache = lhas(c, w) ? true -> c | false -> {ws: c.ws ++ [{w: w, l: layout(a, es, ri(w), fs)}]}
+Iv = {a:I, b:I}
+no_Iv() : Seq[Iv] = [{a: 0, b: 0} | k <- [0], k > 0]
+# Bisection: intervals of whole widths with one set of decisions (in the order check.py finds them).
+splitw(a:App, es:Seq[E], fs:R, lo:I, hi:I) : {c:Cache, ivs:Seq[Iv]} =
+  r = until(s -> len(s.todo) < 1, s ->
+        (t = s.todo[0]; rest = slice(s.todo, 1, len(s.todo));
+         c1 = lput(a, es, fs, lput(a, es, fs, s.c, t.a), t.b);
+         lget(c1, t.a).sig == lget(c1, t.b).sig ? true -> {c: c1, todo: rest, ivs: s.ivs ++ [t]} | false ->
+         (t.b - t.a == 1 ? true -> {c: c1, todo: rest, ivs: s.ivs ++ [{a: t.a, b: t.a}, {a: t.b, b: t.b}]} | false ->
+          (m = (t.a + t.b) // 2; {c: c1, todo: [{a: t.a, b: m}, {a: m, b: t.b}] ++ rest, ivs: s.ivs}))),
+        {c: {ws: no_WL()}, todo: [{a: lo, b: hi}], ivs: no_Iv()}, 100000);
+  {c: r.c, ivs: r.ivs}
+ivless(x:Iv, y:Iv) = x.a < y.a or (x.a == y.a and x.b < y.b)
+sortiv(xs:Seq[Iv]) : Seq[Iv] =
+  u = [xs[i] | i <- 0..len(xs) - 1, len([j | j <- 0..i - 1, xs[j].a == xs[i].a and xs[j].b == xs[i].b]) == 0];
+  [u[i] | k <- 0..len(u) - 1, i <- 0..len(u) - 1, len([1 | y <- u, ivless(y, u[i])]) == k]
+mergeiv(c:Cache, ivs:Seq[Iv]) : Seq[Iv] =
+  fold(no_Iv(), sortiv(ivs), (m, x) ->
+    (len(m) > 0 ? false -> [x] | true ->
+     (l = m[len(m) - 1]; init = slice(m, 0, len(m) - 1);
+      l.b >= x.a - 1 and lget(c, l.a).sig == lget(c, x.a).sig ? true -> init ++ [{a: l.a, b: mx(x.b, l.b)}] | false ->
+      (l.b >= x.b ? true -> m | false -> m ++ [x]))))
+Sep = {l:R, r:R, ab:R, be:R}
+sepof(p:Rect, q:Rect) : Sep = {l: rsub(q.x, radd(p.x, p.w)), r: rsub(p.x, radd(q.x, q.w)), ab: rsub(q.y, radd(p.y, p.h)), be: rsub(p.y, radd(q.y, q.h))}
+seps(s:Sep) : Seq[R] = [s.l, s.r, s.ab, s.be]
+apart(s:Sep) = len([1 | v <- seps(s), not rlt(v, rzero())]) > 0
+LState = {c:Cache, errs:Seq[Err], rep:Seq[Bs]}
+fsjson(fs:R) : Bs = rfloat(fs)
+checklayout(a:App, es:Seq[E], ps:Seq[Seq[PathStep]], prior:Seq[Err]) : {items:Seq[Item], errs:Seq[Err], passes:N} =
+  lo = rfloor(a.wlo); hi = rfloor(a.whi);
+  ctrls = [i | i <- 0..len(a.nodes) - 1, has(controls(), a.nodes[i].kind)];
+  pairs = [{p: ctrls[i], q: ctrls[j]} | i <- 0..len(ctrls) - 1, j <- i + 1..len(ctrls) - 1, coexist(ps[ctrls[i]], ps[ctrls[j]])];
+  tap = ri(48);
+  r = fold({errs: no_Err(), rep: nos(), passes: 0, ivs: 0}, a.fonts, (acc, fs) ->
+        (sp = splitw(a, es, fs, lo, hi); ivs = mergeiv(sp.c, sp.ivs); fst = rfloat(fs);
+         st = fold({c: sp.c, errs: acc.errs, rep: acc.rep}, ivs, (s, iv) ->
+                (s1 = fold(s, (iv.a == iv.b ? true -> [iv.a] | false -> [iv.a, iv.b]), (q, w) ->
+                        (lay = lget(q.c, w);
+                         q1 = fold(q, lay.probs, (z, pr) ->
+                                (key = num(pr.id) ++ [44] ++ pr.kind ++ [44] ++ fst;
+                                 has(z.rep, key) ? true -> z | false ->
+                                 {c: z.c, errs: z.errs ++ [mkerrb(a.nodes[pr.id], pr.kind, pr.msg ++ atw(w, fst), pr.fix, [{k: tb("width"), v: num(w)}, {k: tb("font_scale"), v: fsjson(fs)}])], rep: z.rep ++ [key]}));
+                         fold(q1, ctrls, (z, ci) ->
+                           (key = num(ci) ++ tb(",tap,") ++ fst; rc = lay.rect[ci];
+                            not lay.has[ci] or has(z.rep, key) or not (rlt(rc.w, tap) or rlt(rc.h, tap)) ? true -> z | false ->
+                            {c: z.c, errs: z.errs ++ [mkerr(a.nodes[ci], "tap", label(a.nodes[ci]) ++ tb(" is ") ++ fmtu(rc.w) ++ tb(" x ") ++ fmtu(rc.h) ++ tb("; touch targets are at least 48u x 48u") ++ atw(w, fst),
+                                                            tb("use a style with min_size: size.tap"), [{k: tb("width"), v: num(w)}])], rep: z.rep ++ [key]}))));
+                 fold(s1, pairs, (z, pq) ->
+                   (key = num(pq.p) ++ [44] ++ num(pq.q) ++ tb(",overlap,") ++ fst;
+                    la = lget(z.c, iv.a); lb = lget(z.c, iv.b);
+                    skip = has(z.rep, key) or not (la.has[pq.p] and la.has[pq.q] and lb.has[pq.p] and lb.has[pq.q]);
+                    skip ? true -> z | false ->
+                    (sa = sepof(la.rect[pq.p], la.rect[pq.q]); sb = sepof(lb.rect[pq.p], lb.rect[pq.q]);
+                     both = [1 | i <- 0..3, not rlt(seps(sa)[i], rzero()), not rlt(seps(sb)[i], rzero())];
+                     len(both) > 0 ? true -> z | false ->
+                     (u = until(y -> y.done, y ->
+                       (w = y.w; c2 = lput(a, es, fs, y.c, w); s0 = (l = lget(c2, w); sepof(l.rect[pq.p], l.rect[pq.q]));
+                        not apart(s0) ?
+                          true -> (ov = fold(rneg(seps(s0)[0]), seps(s0), (m, v) -> rmin(m, rneg(v)));
+                                   p = a.nodes[pq.p]; q = a.nodes[pq.q];
+                                   {c: c2, errs: y.errs ++ [mkerr(p, "overlap", label(p) ++ tb(" (") ++ where(a, p) ++ tb(") and ") ++ label(q) ++ tb(" (") ++ where(a, q) ++ tb(") overlap by ") ++ fmtu(ov) ++
+                                                                tb(" at width ") ++ num(w) ++ tb("u, font scale ") ++ fst, tb("separate them: a row or column instead of a stack, or a gap"),
+                                                                [{k: tb("width"), v: num(w)}, {k: tb("other"), v: jstr(where(a, q))}])], rep: y.rep ++ [key], w: w, done: true}) | false ->
+                          {c: c2, errs: y.errs, rep: y.rep, w: w + 1, done: w + 1 > iv.b}),
+                       {c: z.c, errs: z.errs, rep: z.rep, w: iv.a, done: false}, 100000); {c: u.c, errs: u.errs, rep: u.rep}))))));
+         {errs: st.errs, rep: st.rep, passes: acc.passes + len(st.c.ws), ivs: acc.ivs + len(ivs)}));
+  kinds2 = [tb("overflow"), tb("clip"), tb("tap"), tb("overlap")];
+  bad = len([1 | e <- prior ++ r.errs, has(kinds2, e.kind)]) > 0;
+  {items: [{check: tb("layout"), outcome: outcome(bad), detail: tb("every whole width ") ++ num(lo) ++ tb("u..") ++ num(hi) ++ tb("u at font scale ") ++ joinb([rfloat(x) | x <- a.fonts], tb(", ")) ++
+            tb(": ") ++ num(r.ivs) ++ tb(" intervals, ") ++ num(r.passes) ++ tb(" layout passes instead of ") ++ num((hi - lo + 1) * len(a.fonts))}], errs: r.errs, passes: r.passes}
+rneg(x:R) : R = {n: 0 - x.n, d: x.d}
+atw(w:I, fst:Bs) : Bs = tb(" (at width ") ++ num(w) ++ tb("u, font scale ") ++ fst ++ tb(")")
+mkerrb(n:Node, kind:Bs, msg:Bs, fix:Bs, data:Seq[KV]) : Err = {no: n.no, kind: kind, el: label(n), msg: msg, fix: fix, data: data}
+# ============================================================== report (axui.py)
+usessys(a:App) = len([1 | n <- a.nodes, n.hastext, p <- n.text, p.var, issys(p.s)]) > 0
+sysitem(a:App) : Item =
+  usessys(a) ? true -> {check: tb("system values"), outcome: tb("Conditional"), detail: tb("fps, draw_us, hz and shown are capped to their shown digits at run time")}
+             | false -> {check: tb("system values"), outcome: tb("Proven"), detail: nob()}
+# Unused theme parts: styles no default or element names, tokens nothing refers to.
+unusedtheme(a:App, es:Seq[E]) : Seq[Bs] =
+  th = a.theme;
+  us = [d.sname | d <- th.defaults] ++ [e.sname | e <- es, e.has];
+  ut = [x.a ++ [46] ++ x.b | x <- th.ex, x.k == tb("ref")] ++ [t.dur | t <- th.trans] ++ [t.red | t <- th.trans] ++
+       [tb("color.") ++ s.a | s <- th.scales] ++ [tb("color.") ++ s.b | s <- th.scales] ++ a.usedtok;
+  tcats = fold(nos(), th.tokens, (z, t) -> has(z, t.cat) ? true -> z | false -> z ++ [t.cat]);
+  [s.name | s <- th.styles, not has(us, s.name)] ++
+  [t.cat ++ [46] ++ t.name | c <- tcats, t <- th.tokens, t.cat == c, not has(ut, t.cat ++ [46] ++ t.name)]
+# Variable names an app expression reads, in order, once each.
+namesof(fuel:N, ex:Seq[AEx], e:N) : Seq[Bs] =
+  fuel ? 0 -> nos() | m -> (x = ex[e]; (x.k == tb("var") ? true -> [x.s] | false -> nos()) ++ [v | k <- x.kids, v <- namesof(m - 1, ex, k)])
+nms(n:Node, e:N) : Seq[Bs] = uniq(namesof(len(n.ex) + 1, n.ex, e))
+uniq(xs:Seq[Bs]) : Seq[Bs] = fold(nos(), xs, (z, x) -> has(z, x) ? true -> z | false -> z ++ [x])
+Use = {v:Bs, id:N, prop:Bs, work:Bs}
+invalidation(a:App, es:Seq[E]) : Seq[Use] =
+  per = [u | i <- 0..len(a.nodes) - 1, n <- [a.nodes[i]], e <- [es[i]], u <-
+          [{v: n.subject, id: i as N, prop: tb("shown case"), work: tb("structure: draw the other case (its space is reserved)")} | z <- [0], n.kind == tb("switch")] ++
+          [{v: n.mode, id: i as N, prop: tb("mode"), work: tb("paint: colors only, every element below")} | z <- [0], n.kind == tb("with"), not n.mstatic] ++
+          [{v: v, id: i as N, prop: tb("overlay open"), work: tb("structure: overlay drawn on top, touches go to it")} | z <- [0], n.kind == tb("Overlay"), v <- nms(n, n.props.open)] ++
+          [{v: p.s, id: i as N, prop: tb("text value"), work: tb("paint: digits in reserved room")} | z <- [0], n.hastext, p <- n.text, p.var, not issys(p.s)] ++
+          [{v: v, id: i as N, prop: tb("axis ") ++ g.a, work: tb("paint: style row changes, size fixed")} | z <- [0], e.has, g <- e.args, not g.stat, v <- nms(n, g.subj)] ++
+          [{v: v, id: i as N, prop: tb("state enabled"), work: tb("paint: style row changes")} | z <- [0], hasp(n, "enabled"), v <- nms(n, n.props.enabled)] ++
+          [{v: v, id: i as N, prop: tb("state loading"), work: tb("paint: style row changes")} | z <- [0], hasp(n, "loading"), v <- nms(n, n.props.loading)] ++
+          [{v: n.props.value, id: i as N, prop: tb("slider value"), work: tb("paint: bar length")} | z <- [0], hasp(n, "value"), n.kind == tb("Slider")] ++
+          [{v: v, id: i as N, prop: tb("scale fill"), work: tb("paint: one color")} | z <- [0], len(n.props.fillsc) > 0, v <- nms(n, n.props.fillex)] ++
+          [{v: v, id: i as N, prop: tb("event handler"), work: tb("nothing visible")} | st <- n.props.on, v <- nms(n, st.e)]];
+  red = [{v: v, id: 0, prop: tb("reduced motion"), work: tb("animation timing only")} | z <- [0], a.hasred, v <- uniq([x.s | x <- a.rex, x.k == tb("var")])];
+  all = per ++ red;
+  vs = uniq([u.v | u <- all]);
+  [u | v <- vs, u <- all, u.v == v]
+padto(s:Bs, w:N) : Bs = s ++ [32 | k <- 1..w, k > len(s)]
+erritem(a:App, e:Err) : Bs = a.path ++ [58] ++ num(e.no) ++ tb(": ") ++ e.kind ++ tb(": ") ++ e.msg ++ (len(e.fix) > 0 ? true -> tb("\n  fix: ") ++ e.fix | false -> nob())
+errobj(a:App, e:Err) : Bs =
+  jobj([{k: tb("file"), v: jstr(a.path)}, {k: tb("line"), v: num(e.no)}, {k: tb("kind"), v: jstr(e.kind)}, {k: tb("element"), v: jstr(e.el)}, {k: tb("message"), v: jstr(e.msg)}] ++
+       [{k: tb("fix"), v: jstr(e.fix)} | z <- [0], len(e.fix) > 0] ++ e.data, 2)
+itemobj(i:Item) : Bs = jobj([{k: tb("check"), v: jstr(i.check)}, {k: tb("outcome"), v: jstr(i.outcome)}, {k: tb("detail"), v: jstr(i.detail)}], 2)
+Rep = {items:Seq[Item], errs:Seq[Err], es:Seq[E]}
+compileapp(a0:App) : {a:App, r:Rep} =
+  ps = [mkelem(a0, n) | n <- a0.nodes];
+  a = withroot(a0, [p.n | p <- ps], nos());
+  es = [p.e | p <- ps]; par = parents(a.nodes); pth = nodepaths(a.nodes);
+  h = checkhandlers(a); l = checklabels(a); c = checkcontrast(a, es, par);
+  y = checklayout(a, es, pth, h.errs ++ l.errs ++ c.errs);
+  {a: a, r: {items: h.items ++ l.items ++ c.items ++ y.items ++ [sysitem(a)], errs: h.errs ++ l.errs ++ c.errs ++ y.errs, es: es}}
+reporttext(a:App, r:Rep) : Bs =
+  th = a.theme; un = unusedtheme(a, r.es); inv = invalidation(a, r.es);
+  vs = uniq([u.v | u <- inv]);
+  tb("checks for ") ++ a.name ++ tb(" with theme ") ++ th.name ++ [35] ++ slice(th.ident, 0, 16) ++ [10] ++
+  catb([tb("  ") ++ padto(i.outcome, 12) ++ [32] ++ i.check ++ tb(": ") ++ i.detail ++ [10] | i <- r.items]) ++
+  (len(un) > 0 ? true -> tb("  unused in theme: ") ++ joinb(un, tb(", ")) ++ [10] | false -> nob()) ++
+  tb("\ninvalidation (what each state change costs)\n") ++
+  catb([tb("  ") ++ v ++ tb(":\n") ++ catb([tb("    ") ++ where(a, a.nodes[u.id]) ++ [32] ++ label(a.nodes[u.id]) ++ tb(": ") ++ u.prop ++ tb(" -> ") ++ u.work ++ [10] | u <- inv, u.v == v]) | v <- vs])
+reportjson(a:App, r:Rep) : Bs =
+  jobj([{k: tb("ok"), v: (len(r.errs) > 0 ? true -> tb("false") | false -> tb("true"))}, {k: tb("checks"), v: jarr([itemobj(i) | i <- r.items], 1)},
+        {k: tb("errors"), v: jarr([errobj(a, e) | e <- r.errs], 1)}], 0)
+# ============================================================== native emitter (emit.py)
+pxr(u:R) : I = rfloor(rdivi(u, 2))
+ns(i:I) : Bs = num(i)
+Ovl = {id:N, conds:Seq[Bs], mode:Bs}
+no_Ovl() : Seq[Ovl] = [{id: 0, conds: nos(), mode: nob()} | k <- [0], k > 0]
+Tch = {id:N, conds:Seq[Bs]}
+no_Tch() : Seq[Tch] = [{id: 0, conds: nos()} | k <- [0], k > 0]
+St = {fns:Seq[Bs], rows:Seq[Seq[N]], keys:Seq[Bs], keyrow:Seq[N], el:I, drawn:I, off:I, glyphs:I, scales:Seq[Bs], ovl:Seq[Ovl]}
+no_SN2() : Seq[Seq[N]] = [non() | k <- [0], k > 0]
+st0() : St = {fns: nos(), rows: no_SN2(), keys: nos(), keyrow: non(), el: 0, drawn: 0, off: 0, glyphs: 0, scales: nos(), ovl: no_Ovl()}
+addfn(s:St, f:Bs) : St = {fns: s.fns ++ [f], rows: s.rows, keys: s.keys, keyrow: s.keyrow, el: s.el, drawn: s.drawn, off: s.off, glyphs: s.glyphs, scales: s.scales, ovl: s.ovl}
+addovl(s:St, o:Ovl) : St = {fns: s.fns, rows: s.rows, keys: s.keys, keyrow: s.keyrow, el: s.el, drawn: s.drawn, off: s.off, glyphs: s.glyphs, scales: s.scales, ovl: s.ovl ++ [o]}
+addglyphs(s:St, g:I) : St = {fns: s.fns, rows: s.rows, keys: s.keys, keyrow: s.keyrow, el: s.el, drawn: s.drawn, off: s.off, glyphs: s.glyphs + g, scales: s.scales, ovl: s.ovl}
+addscale(s:St, sc:Bs) : St = {fns: s.fns, rows: s.rows, keys: s.keys, keyrow: s.keyrow, el: s.el, drawn: s.drawn, off: s.off, glyphs: s.glyphs, scales: (has(s.scales, sc) ? true -> s.scales | false -> s.scales ++ [sc]), ovl: s.ovl}
+addstats(s:St, el:I, dr:I, off:I) : St = {fns: s.fns, rows: s.rows, keys: s.keys, keyrow: s.keyrow, el: s.el + el, drawn: s.drawn + dr, off: s.off + off, glyphs: s.glyphs, scales: s.scales, ovl: s.ovl}
+Em = {a:App, es:Seq[E], lay:Lay, fw:I, fh:I, chars:Bs, paths:Seq[Seq[PathStep]]}
+cval(v:FV) : N = v.k == tb("none") ? true -> 0 | false -> native(v.rgb)
+efields() : Seq[Bs] = [tb("fill"), tb("ink"), tb("ring"), tb("mark")]
+# One row per distinct look over all modes; the same look shares a row.
+RowR = {s:St, r:N}
+rowof(em:Em, s:St, sname:Bs, combo:Seq[AV], state:Bs) : RowR =
+  key = sname ++ [124] ++ joinb([c.a ++ [61] ++ c.v | c <- combo], [44]) ++ [124] ++ state;
+  ks = [i | i <- 0..len(s.keys) - 1, s.keys[i] == key];
+  len(ks) > 0 ? true -> {s: s, r: s.keyrow[ks[0]]} | false ->
+  (th = em.a.theme;
+   content = [cval(r[fidx(f)]) | m <- 0..len(th.modes) - 1, r <- [res(th, sname, combo, state, m)], f <- efields()];
+   rhit = [i | i <- 0..len(s.rows) - 1, s.rows[i] == content];
+   rid = len(rhit) > 0 ? true -> rhit[0] | false -> len(s.rows);
+   rows2 = len(rhit) > 0 ? true -> s.rows | false -> s.rows ++ [content];
+   {s: {fns: s.fns, rows: rows2, keys: s.keys ++ [key], keyrow: s.keyrow ++ [rid as N], el: s.el, drawn: s.drawn, off: s.off, glyphs: s.glyphs, scales: s.scales, ovl: s.ovl}, r: rid as N})
+slotof(a:App, v:Bs) : N = getsv(a, v).slot
+sysslot(n:Bs) : N = n == tb("fps") ? true -> 4 | false -> (n == tb("draw_us") ? true -> 5 | false -> (n == tb("hz") ? true -> 14 | false -> 13))
+sysval(n:Bs) : Bs = tb("min2(native_get(") ++ ns(sysslot(n)) ++ tb("),") ++ ns(syshi(n)) ++ tb(")")
+gex(fuel:N, a:App, ex:Seq[AEx], e:N) : Bs =
+  fuel ? 0 -> nob() | m ->
+  (x = ex[e]; k = x.k;
+   k == tb("int") ? true -> ns(x.n) | false ->
+   (k == tb("var") ? true -> tb("native_get(") ++ ns(slotof(a, x.s)) ++ tb(")") | false ->
+   (k == tb("sys") ? true -> sysval(x.s) | false ->
+   (k == tb("mm") ? true -> x.op ++ tb("2(") ++ gex(m - 1, a, ex, x.kids[0]) ++ [44] ++ gex(m - 1, a, ex, x.kids[1]) ++ tb(")") | false ->
+   (k == tb("not") ? true -> tb("(1-(") ++ gex(m - 1, a, ex, x.kids[0]) ++ tb("))") | false ->
+   (k == tb("and") or k == tb("or") ? true -> tb("((") ++ gex(m - 1, a, ex, x.kids[0]) ++ tb(") ") ++ k ++ tb(" (") ++ gex(m - 1, a, ex, x.kids[1]) ++ tb("))") | false ->
+   (k == tb("cmp") ? true -> tb("((") ++ gex(m - 1, a, ex, x.kids[0]) ++ tb(") ") ++ x.op ++ tb(" (") ++ gex(m - 1, a, ex, x.kids[1]) ++ tb("))") | false ->
+    tb("(") ++ gex(m - 1, a, ex, x.kids[0]) ++ [32] ++ x.op ++ [32] ++ gex(m - 1, a, ex, x.kids[1]) ++ tb(")"))))))))
+nex(a:App, n:Node, e:N) : Bs = gex(len(n.ex) + 1, a, n.ex, e)
+nbool(a:App, n:Node, e:N) : Bs = (k = n.ex[e].k; has([tb("int"), tb("var"), tb("sys"), tb("bin"), tb("mm"), tb("not")], k) ? true -> tb("((") ++ nex(a, n, e) ++ tb(") == 1)") | false -> nex(a, n, e))
+lns(xs:Seq[Bs]) : Bs = joinb(xs, [10])
+prelude(em:Em) : Seq[Bs] =
+  fh = ns(em.fh); cs = em.chars;
+  arms = joinb([ns(i + 1) ++ tb(" -> ") ++ ns(glyphmask(cs[i])) | i <- 0..len(cs) - 1, glyphmask(cs[i]) > 0], tb(" |\n    "));
+  z = ns(idx([[c] | c <- cs], tb("0")) + 1);
+  [tb("# Generated by ui/axui from ") ++ em.a.path ++ tb(" — do not edit; edit the .axu and its theme."),
+   tb("min2(a:I,b:I) = a < b ? true -> a | false -> b"),
+   tb("max2(a:I,b:I) = a > b ? true -> a | false -> b"),
+   tb("glyph(c:I) =\n  c ?\n    ") ++ arms ++ tb(" |\n    _ -> 0"),
+   lns([tb("draw_glyph(c:I,x:I,y:I,s:I,col:I) ="), tb("  yy = y-native_get(7);"), tb("  yy < 0 or yy+7*s > ") ++ fh ++ tb(" ? true -> 0 | false -> ("),
+        tb("    mask = glyph(c);"), tb("    fold(0,0..34,(_,i) -> ("), tb("      band(shr(mask,i),1) == 1 ?"), tb("        true -> native_fill(x+(i%5)*s,yy+(i//5)*s,s,s,col) |"),
+        tb("        false -> 0"), tb("    ))"), tb("  )")]),
+   lns([tb("dtext(p:I,x:I,y:I,s:I,col:I) ="), tb("  fold(0,0..9,(_,i) -> ("), tb("    ch = band(shr(p,6*i),63);"), tb("    ch > 0 ? true -> draw_glyph(ch,x+i*6*s,y,s,col) | false -> 0"), tb("  ))")]),
+   tb("p10(e:I) =\n  e ?\n    0 -> 1 |\n    1 -> 10 |\n    2 -> 100 |\n    3 -> 1000 |\n    4 -> 10000 |\n    5 -> 100000 |\n    _ -> 1000000"),
+   lns([tb("dnum(n:I,x:I,y:I,s:I,col:I) ="), tb("  k = n < 10 ? true -> 1 | false -> (n < 100 ? true -> 2 | false -> (n < 1000 ? true -> 3 | false -> (n < 10000 ? true -> 4 | false -> (n < 100000 ? true -> 5 | false -> 6))));"),
+        tb("  fold(0,0..k-1,(_,i) -> draw_glyph(") ++ z ++ tb("+(n//p10(k-1-i))%10,x+i*6*s,y,s,col))")]),
+   lns([tb("ease(k:I,c:I) ="), tb("  c ?"), tb("    0 -> k |"), tb("    1 -> 256-(256-k)*(256-k)//256 |"), tb("    2 -> k*k//256 |"), tb("    _ -> (k < 128 ? true -> k*k//128 | false -> 256-(256-k)*(256-k)//128)")]),
+   lns([tb("mixc(a:I,b:I,t:I) ="), tb("  u = 256-t;"), tb("  r = (band(a,255)*u+band(b,255)*t)//256;"), tb("  g = (band(shr(a,8),255)*u+band(shr(b,8),255)*t)//256;"),
+        tb("  bl = (band(shr(a,16),255)*u+band(shr(b,16),255)*t)//256;"), tb("  4278190080+bl*65536+g*256+r")]),
+   tb("anim(a:I,b:I,t:I) = a == 0 or b == 0 or t >= 256 ? true -> b | false -> mixc(a,b,t)"),
+   lns([tb("press_t(id:I,dur:I,curve:I) ="), tb("  e = native_ms()-native_get(0+1);"), tb("  native_get(0) == id and e < dur ? true -> ease(e*256//dur,curve) | false -> 256")]),
+   tb("inside(x:I,y:I,x0:I,y0:I,w:I,h:I) = x >= x0 and y >= y0 and x < x0+w and y < y0+h"),
+   tb("bump() = native_set(6,native_get(6)+1)"),
+   lns([tb("rectc(x:I,y:I,w:I,h:I,col:I) ="), tb("  yy = y-native_get(7);"), tb("  y0 = max2(yy,0);"), tb("  y1 = min2(yy+h,") ++ fh ++ tb(");"),
+        tb("  col == 0 or y1 <= y0 or w <= 0 ? true -> 0 | false -> native_fill(x,y0,w,y1-y0,col)")]),
+   lns([tb("outline(x:I,y:I,w:I,h:I,col:I) ="), tb("  col == 0 ? true -> 0 | false -> ("), tb("    a = rectc(x,y,w,1,col);"), tb("    b = rectc(x,y+h-1,w,1,col);"),
+        tb("    c = rectc(x,y,1,h,col);"), tb("    d = rectc(x+w-1,y,1,h,col);"), tb("    0"), tb("  )")])]
+pack(em:Em, s:Bs) : I = fold(0, 0..len(s) - 1, (v, i) -> s[i] == 32 ? true -> v | false -> v + (idx([[c] | c <- em.chars], [s[i]]) + 1) * pw(64, i as N))
+isq(n:I) : I = n < 1 ? true -> 0 | false -> until(x -> x * x <= n and (x + 1) * (x + 1) > n, x -> (x + n // x) // 2, n, 200)
+rectcall(x:I, y:I, w:I, h:I, col:Text) : Bs = tb("rectc(") ++ joinb([ns(x), ns(y), ns(w), ns(h)], [44]) ++ [44] ++ tb(col) ++ tb(")")
+rounded(x:I, y:I, w:I, h:I, r0:I, col:Text) : Seq[Bs] =
+  r = mn(r0, mn(w // 2, h // 2));
+  w <= 0 or h <= 0 ? true -> nos() | false ->
+  (r <= 0 ? true -> [rectcall(x, y, w, h, col)] | false ->
+   [c | i <- 0..r - 1, d <- [r - (isq(4 * r * r - (2 * r - 2 * i - 1) * (2 * r - 2 * i - 1)) + 1) // 2], c <- [rectcall(x + d, y + i, w - 2 * d, 1, col), rectcall(x + d, y + h - 1 - i, w - 2 * d, 1, col)]] ++
+   [rectcall(x, y + r, w, h - 2 * r, col)])
+# Text runs: words (k 0), spaces (k 1) and numbers (k 2), c characters wide.
+TI = {k:N, v:Bs, c:I}
+textitems(a:App, n:Node) : Seq[TI] =
+  [t | p <- n.text, t <-
+    (p.var ? true -> [{k: 2, v: p.s, c: len(num(varhi(a, p.s)))}] | false ->
+     (ws = splitb(p.s, 32); [x | i <- 0..len(ws) - 1, x <- [{k: 1, v: nob(), c: 1} | z <- [0], i > 0] ++ [{k: 0, v: ws[i], c: len(ws[i])} | z <- [0], len(ws[i]) > 0]]))]
+Run = {line:I, col:I, k:N, v:Bs, c:I}
+no_Run() : Seq[Run] = [{line: 0, col: 0, k: 0, v: nob(), c: 0} | k <- [0], k > 0]
+placetxt(a:App, n:Node, wpx:R, s:I) : Seq[Run] =
+  items = textitems(a, n); advx = 6 * s;
+  md = n.kind == tb("Text") ? true -> n.props.overflow | false -> nob();
+  total = sum([t.c | t <- items]);
+  md == tb("wrap") and rlt(wpx, ri(total * advx - s)) ?
+    true -> fold({out: no_Run(), line: 0, cur: 0}, items, (z, t) ->
+              (t.k == 1 ? true -> z | false ->
+               (st1 = z.cur + (z.cur > 0 ? true -> 1 | false -> 0);
+                brk = z.cur > 0 and rlt(wpx, ri((st1 + t.c) * advx - s));
+                ln = brk ? true -> z.line + 1 | false -> z.line; stt = brk ? true -> 0 | false -> st1;
+                {out: z.out ++ [{line: ln, col: stt, k: t.k, v: t.v, c: t.c}], line: ln, cur: stt + t.c}))).out | false ->
+    (pl = fold({out: no_Run(), col: 0}, items, (z, t) -> {out: (t.k == 1 ? true -> z.out | false -> z.out ++ [{line: 0, col: z.col, k: t.k, v: t.v, c: t.c}]), col: z.col + t.c});
+     maxc = rfloor(rdivi(radd(wpx, ri(s)), advx));
+     total <= maxc ? true -> pl.out | false ->
+     (keep = maxc - (md == tb("ellipsis") ? true -> 3 | false -> 0);
+      cut = [x | r <- pl.out, x <- (r.col + r.c <= keep ? true -> [r] | false ->
+                  [{line: r.line, col: r.col, k: r.k, v: slice(r.v, 0, (keep - r.col) as N), c: keep - r.col} | z <- [0], r.k == 0, r.col < keep])];
+      cut ++ [{line: 0, col: keep, k: 0, v: tb("..."), c: 3} | z <- [0], md == tb("ellipsis")]))
+TC = {s:St, calls:Seq[Bs]}
+tscale(e:E) : I = rfloor(rdivi(e.f[fidx(tb("text"))].n, 14))
+textcalls(em:Em, s0:St, i:N, x:I, y:I, wpx:I, col:Text, center:B, hpx:I, hash:B, wlim:R) : TC =
+  a = em.a; n = a.nodes[i]; s = tscale(em.es[i]);
+  runs = placetxt(a, n, wlim, s);
+  lines = len(runs) > 0 ? true -> fold(0, runs, (m, r) -> mx(m, r.line)) + 1 | false -> 1;
+  width = len(runs) > 0 ? true -> fold(0 - 1000000, runs, (m, r) -> mx(m, (r.col + r.c) * 6 * s - s)) | false -> 0;
+  ox = x + (center ? true -> (wpx - width) // 2 | false -> 0);
+  oy = y + (hash ? true -> (hpx - lines * 7 * s) // 2 | false -> 0);
+  calls = [c | r <- runs, gx <- [ox + r.col * 6 * s], gy <- [oy + r.line * 9 * s], c <-
+            (r.k == 0 ? true -> [tb("dtext(") ++ ns(pack(em, slice(r.v, j, mn(len(r.v), j + 10)))) ++ [44] ++ ns(gx + j * 6 * s) ++ [44] ++ ns(gy) ++ [44] ++ ns(s) ++ [44] ++ tb(col) ++ tb(")") | j0 <- 0..(len(r.v) + 9) // 10 - 1, j <- [j0 * 10]]
+             | false -> [tb("dnum(") ++ (issys(r.v) ? true -> sysval(r.v) | false -> tb("native_get(") ++ ns(slotof(a, r.v)) ++ tb(")")) ++ [44] ++ ns(gx) ++ [44] ++ ns(gy) ++ [44] ++ ns(s) ++ [44] ++ tb(col) ++ tb(")")])];
+  g = sum([(len(r.v) + 9) // 10 | r <- runs, r.k == 0]);
+  {s: addglyphs(s0, g), calls: calls}
+reach(st:Style, e:E, ax:Axis) : Seq[Bs] = [v | v <- ax.vals, has([cvof(c, ax.a) | c <- e.combos], v)]
+CI = {ci:I, radix:I, combo:Seq[AV]}
+combolist(st:Style, e:E) : Seq[CI] =
+  fold([{ci: 0, radix: 1, combo: no_AV()}], st.axes, (acc, ax) -> (r = reach(st, e, ax); [{ci: p.ci + i * p.radix, radix: p.radix * len(r), combo: p.combo ++ [{a: ax.a, v: r[i]}]} | p <- acc, i <- 0..len(r) - 1]))
+patext(p:Pat) : Bs = p.any ? true -> tb("_") | false -> num(p.n)
+comboexpr(a:App, n:Node, st:Style, e:E) : Bs =
+  r = fold({parts: nos(), radix: 1}, st.axes, (z, ax) ->
+        (rc = reach(st, e, ax); gs = argof(e, ax.a);
+         part = [tb("(") ++ nex(a, n, g.subj) ++ tb(" ? ") ++ joinb([patext(g.pats[j]) ++ tb(" -> ") ++ ns(idx(rc, g.vals[j])) | j <- 0..len(g.pats) - 1] ++
+                                                              [tb("_ -> 0") | k <- [0], len([1 | p <- g.pats, p.any]) < 1], tb(" | ")) ++ tb(")*") ++ ns(z.radix)
+                 | g <- gs, not g.stat, len(rc) > 1];
+         {parts: z.parts ++ part, radix: z.radix * len(rc)}));
+  len(r.parts) > 0 ? true -> joinb(r.parts, tb(" + ")) | false -> tb("0")
+stateexpr(a:App, n:Node, e:E) : Bs =
+  e1 = hasp(n, "loading") and has(e.states, tb("loading")) ? true -> tb("(") ++ nbool(a, n, n.props.loading) ++ tb(" ? true -> ") ++ ns(idx(e.states, tb("loading"))) ++ tb(" | false -> 0)") | false -> tb("0");
+  hasp(n, "enabled") and has(e.states, tb("disabled")) ? true -> tb("(") ++ nbool(a, n, n.props.enabled) ++ tb(" ? true -> ") ++ e1 ++ tb(" | false -> ") ++ ns(idx(e.states, tb("disabled"))) ++ tb(")") | false -> e1
+TR = {d:I, r:I, c:I}
+transof(a:App, e:E) : TR =
+  th = a.theme; st = findstyle(th.styles, e.sname);
+  ts = [t | t <- th.trans, t.sname == e.sname, t.state == tb("pressed")] ++ [t | t <- th.trans, len(st.base) > 0, t.sname == st.base, t.state == tb("pressed")];
+  len(ts) < 1 ? true -> {d: 0, r: 0, c: 0} | false ->
+  (t = ts[0]; d = tokval(a.path, th, tb("motion"), slice(t.dur, 7, len(t.dur)), t.no, 0);
+   r = t.red == tb("instant") ? true -> 0 | false -> rfloor(tokval(a.path, th, tb("motion"), slice(t.red, 7, len(t.red)), t.no, 0).n);
+   {d: rfloor(d.n), r: r, c: idx(curves(), d.s)})
+redroot(a:App) : N = (need len(a.rex) > 0 !Oob; (len(a.rex) - 1) as N)
+redbool(a:App) : Bs = (k = a.rex[redroot(a)].k; x = gex(len(a.rex) + 1, a, a.rex, redroot(a)); has([tb("int"), tb("var"), tb("sys"), tb("bin"), tb("mm"), tb("not")], k) ? true -> tb("((") ++ x ++ tb(") == 1)") | false -> x)
+EL = {s:St, call:Bs, ok:B}
+istog(k:Bs) = k == tb("Checkbox") or k == tb("Switch") or k == tb("Slider")
+element(em:Em, s0:St, i:N, mode:Bs) : EL =
+  a = em.a; n = a.nodes[i]; e = em.es[i]; lay = em.lay;
+  not lay.has[i] ? true -> {s: s0, call: nob(), ok: false} | false ->
+  (rc = lay.rect[i]; X = pxr(rc.x); Y = pxr(rc.y); Wd = pxr(radd(rc.x, rc.w)) - X; Hd = pxr(radd(rc.y, rc.h)) - Y;
+   below = Y + Hd > em.fh ? true -> 1 | false -> 0;
+   outside = X < 0 or Y < 0 or X + Wd > em.fw or Wd <= 0 or Hd <= 0;
+   outside ? true -> {s: addstats(s0, 1, 0, below + 1), call: nob(), ok: false} | false ->
+   (s1 = addstats(s0, 1, 1, below);
+    not e.has ? true -> {s: s1, call: nob(), ok: false} | false ->
+    (th = a.theme; st = findstyle(th.styles, e.sname); id = ns(i);
+     arms = fold({s: s1, arms: nos()}, [{ci: c.ci, combo: c.combo, si: si} | c <- combolist(st, e), si <- 0..len(e.states) - 1], (z, q) ->
+              (rr = rowof(em, z.s, e.sname, q.combo, e.states[q.si]); {s: rr.s, arms: z.arms ++ [ns(q.ci * 8 + q.si) ++ tb(" -> ") ++ ns(rr.r)]}));
+     s2 = addfn(arms.s, tb("row") ++ id ++ tb("(c:I,s:I) =\n  c*8+s ?\n    ") ++ joinb(arms.arms, tb(" |\n    ")) ++ tb(" |\n    _ -> 0"));
+     body0 = [tb("m = ") ++ mode, tb("c = ") ++ comboexpr(a, n, st, e), tb("s = ") ++ stateexpr(a, n, e), tb("rr = row") ++ id ++ tb("(c,s)")];
+     fl = efields();
+     body1 = has(e.states, tb("pressed")) ?
+       true -> (tr = transof(a, e); d = a.hasred ? true -> tb("(") ++ redbool(a) ++ tb(" ? true -> ") ++ ns(tr.r) ++ tb(" | false -> ") ++ ns(tr.d) ++ tb(")") | false -> ns(tr.d);
+                body0 ++ [tb("pr = row") ++ id ++ tb("(c,") ++ ns(idx(e.states, tb("pressed"))) ++ tb(")"), tb("t = s == 0 ? true -> press_t(") ++ ns(i + 1) ++ [44] ++ d ++ [44] ++ ns(tr.c) ++ tb(") | false -> 256")] ++
+                [fl[k] ++ tb(" = anim(tbl(pr,") ++ ns(k * 4) ++ tb("+m),tbl(rr,") ++ ns(k * 4) ++ tb("+m),t)") | k <- 0..3]) |
+       false -> body0 ++ [fl[k] ++ tb(" = tbl(rr,") ++ ns(k * 4) ++ tb("+m)") | k <- 0..3];
+     f = e.f; k = n.kind; cr = f[fidx(tb("corner"))];
+     rpx = cr.k == tb("round") ? true -> mn(Wd, Hd) // 2 | false -> pxr(cr.n);
+     hast = n.hastext and len(n.text) > 0;
+     sz = hast or istog(k) ? true -> tscale(e) | false -> 1; b = 7 * sz;
+     wl = rdivi(rc.w, 2);
+     g = (has([tb("column"), tb("row"), tb("grid"), tb("stack")], k) ? true -> {s: s2, calls: rounded(X, Y, Wd, Hd, rpx, "fill"), body: body1} | false ->
+          (k == tb("Text") ? true -> (t = textcalls(em, s2, i, X, Y, Wd, "ink", false, 0, false, wl); {s: t.s, calls: t.calls, body: body1}) | false ->
+          (k == tb("Button") ? true ->
+             (t = textcalls(em, s2, i, X, Y, Wd, "ink", true, Hd, true, ri(Wd));
+              sp = [tb("s == ") ++ ns(idx(e.states, tb("loading"))) ++ tb(" ? true -> rectc(") ++ ns(X + Wd // 2 - 6) ++ tb("+(native_ms()//150)%3*5,") ++ ns(Y + Hd - 4) ++ tb(",3,2,ink) | false -> 0")
+                    | z <- [0], has(e.states, tb("loading")), hasp(n, "loading")];
+              {s: t.s, calls: rounded(X, Y, Wd, Hd, rpx, "fill") ++ [tb("outline(") ++ joinb([ns(X), ns(Y), ns(Wd), ns(Hd)], [44]) ++ tb(",ring)")] ++ t.calls ++ sp, body: body1}) | false ->
+          (k == tb("Checkbox") or k == tb("Switch") ? true ->
+             (yb = Y + (Hd - b) // 2; v = tb("native_get(") ++ ns(slotof(a, n.props.value)) ++ tb(")");
+              cb = k == tb("Checkbox");
+              box = cb ? true -> rounded(X, yb, b, b, rpx, "fill") ++ [rectcall(X + 2, yb + 2, b - 4, b - 4, "mark")]
+                       | false -> rounded(X, yb, 2 * b, b, b // 2, "fill") ++ [tb("rectc(") ++ ns(X + 1) ++ tb("+(") ++ v ++ tb(")*") ++ ns(b) ++ [44] ++ ns(yb + 1) ++ [44] ++ ns(b - 2) ++ [44] ++ ns(b - 2) ++ tb(",mark)")];
+              lx = cb ? true -> X + b + b // 2 | false -> X + 2 * b + b // 2;
+              rg = [tb("outline(") ++ joinb([ns(X), ns(Y), ns(Wd), ns(Hd)], [44]) ++ tb(",ring)")];
+              t = hast ? true -> textcalls(em, s2, i, lx, Y, Wd - (lx - X), "ink", false, Hd, true, ri(Wd - (lx - X))) | false -> {s: s2, calls: nos()};
+              {s: t.s, calls: box ++ rg ++ t.calls, body: body1}) | false ->
+          (k == tb("Slider") ? true ->
+             (sv = getsv(a, n.props.value); tk = mx(4, b // 2); ty = Y + (Hd - tk) // 2;
+              {s: s2, calls: rounded(X, ty, Wd, tk, rpx, "fill") ++
+                             [tb("rectc(") ++ ns(X) ++ [44] ++ ns(ty) ++ tb(",(native_get(") ++ ns(sv.slot) ++ tb(")-") ++ ns(sv.lo) ++ tb(")*") ++ ns(Wd) ++ tb("//") ++ ns(mx(1, sv.hi - sv.lo)) ++ [44] ++ ns(tk) ++ tb(",mark)"),
+                              tb("outline(") ++ joinb([ns(X), ns(Y), ns(Wd), ns(Hd)], [44]) ++ tb(",ring)")], body: body1}) | false ->
+          (k == tb("Box") ? true ->
+             (sc1 = len(n.props.fillsc) > 0;
+              s3 = sc1 ? true -> addscale(s2, n.props.fillsc) | false -> s2;
+              t = hast ? true -> textcalls(em, s3, i, X, Y, Wd, "ink", true, Hd, true, ri(Wd)) | false -> {s: s3, calls: nos()};
+              {s: t.s, calls: rounded(X, Y, Wd, Hd, rpx, (sc1 ? true -> "fill2" | false -> "fill")) ++ t.calls,
+               body: body1 ++ [tb("fill2 = scale_") ++ n.props.fillsc ++ tb("(") ++ nex(a, n, n.props.fillex) ++ tb(",m)") | z <- [0], sc1]}) | false ->
+           {s: s2, calls: nos(), body: body1}))))));
+     f2 = len(n.props.fillsc) > 0 and k == tb("Box");
+     prm = tb("m:I,s:I,fill:I,ink:I,ring:I,mark:I") ++ (f2 ? true -> tb(",fill2:I") | false -> nob());
+     arg = tb("m,s,fill,ink,ring,mark") ++ (f2 ? true -> tb(",fill2") | false -> nob());
+     nch = mx(1, (len(g.calls) + 23) // 24);
+     chunks = [tb("d") ++ id ++ [95] ++ ns(j) ++ tb("(") ++ prm ++ tb(") =\n  ") ++
+               joinb([tb("q") ++ ns(q - j * 24) ++ tb(" = ") ++ g.calls[q] | q <- j * 24..mn(len(g.calls), j * 24 + 24) - 1] ++ [tb("0")], tb(";\n  ")) | j <- 0..nch - 1];
+     s4 = fold(g.s, chunks, (z, c) -> addfn(z, c));
+     names = [tb("d") ++ id ++ [95] ++ ns(j) ++ tb("(") ++ arg ++ tb(")") | j <- 0..nch - 1];
+     s5 = addfn(s4, tb("d") ++ id ++ tb("() =\n  ") ++ joinb(g.body ++ [tb("z") ++ ns(j) ++ tb(" = ") ++ names[j] | j <- 0..nch - 1] ++ [tb("0")], tb(";\n  ")));
+     {s: s5, call: tb("d") ++ id ++ tb("()"), ok: true})))
+WR = {s:St, out:Seq[Bs], t:Seq[Tch]}
+walk(fuel:N, em:Em, s0:St, i:N, conds:Seq[Bs], mode:Bs, t0:Seq[Tch]) : WR =
+  fuel ? 0 -> {s: s0, out: nos(), t: t0} | m ->
+  (a = em.a; n = a.nodes[i]; k = n.kind;
+   k == tb("with") ?
+     true -> (md = n.mstatic ? true -> ns(modeidx(a.theme, n.mode)) | false -> tb("native_get(") ++ ns(slotof(a, n.mode)) ++ tb(")");
+              fold({s: s0, out: nos(), t: t0}, n.kids, (z, c) -> (w = walk(m - 1, em, z.s, c, conds, md, z.t); {s: w.s, out: z.out ++ w.out, t: w.t}))) | false ->
+   (k == tb("switch") ?
+     true -> (slot = tb("native_get(") ++ ns(slotof(a, n.subject)) ++ tb(")");
+              vals = [c.iv | c <- n.cases, not c.any];
+              fold({s: s0, out: nos(), t: t0}, n.cases, (z, c) ->
+                (cond = c.any ? true -> (len(vals) > 0 ? true -> joinb([slot ++ tb(" != ") ++ ns(v) | v <- vals], tb(" and ")) | false -> tb("true")) | false -> slot ++ tb(" == ") ++ ns(c.iv);
+                 w = walk(m - 1, em, z.s, c.node, conds ++ [cond], mode, z.t);
+                 len(w.out) < 1 ? true -> {s: w.s, out: z.out, t: w.t} | false ->
+                 (fname = tb("case") ++ ns(i) ++ [95] ++ ns(len(w.s.fns));
+                  s2 = addfn(w.s, fname ++ tb("() =\n  ") ++ joinb([tb("w") ++ ns(j) ++ tb(" = ") ++ w.out[j] | j <- 0..len(w.out) - 1], tb(";\n  ")) ++ tb(";\n  0"));
+                  {s: s2, out: z.out ++ [tb("(") ++ cond ++ tb(") ? true -> ") ++ fname ++ tb("() | false -> 0")], t: w.t})))) | false ->
+   (k == tb("fit") ?
+     true -> (lc = {a: a, es: em.es, w: a.tw, fs: ri(1)}; ci = fitcase(lc, n); walk(m - 1, em, s0, n.cases[ci].node, conds, mode, t0)) | false ->
+   (k == tb("Overlay") ? true -> {s: addovl(s0, {id: i, conds: conds, mode: mode}), out: nos(), t: t0} | false ->
+    (el = element(em, s0, i, mode);
+     t1 = has(controls(), k) and em.lay.has[i] and el.ok ? true -> t0 ++ [{id: i, conds: conds}] | false -> t0;
+     fold({s: el.s, out: (el.ok ? true -> [el.call] | false -> nos()), t: t1}, n.kids, (z, c) ->
+       (a.nodes[c].kind == tb("Overlay") ? true -> {s: addovl(z.s, {id: c, conds: conds, mode: mode}), out: z.out, t: z.t} | false ->
+        (w = walk(m - 1, em, z.s, c, conds, mode, z.t); {s: w.s, out: z.out ++ w.out, t: w.t}))))))))
+rxywh(em:Em, i:N) : {x:I, y:I, w:I, h:I} =
+  rc = em.lay.rect[i]; X = pxr(rc.x); Y = pxr(rc.y);
+  {x: X, y: Y, w: pxr(radd(rc.x, rc.w)) - X, h: pxr(radd(rc.y, rc.h)) - Y}
+insidec(g:{x:I, y:I, w:I, h:I}) : Bs = tb("inside(x,y,") ++ joinb([ns(g.x), ns(g.y), ns(g.w), ns(g.h)], [44]) ++ tb(")")
+slideset(sv:SV, X:I, Wd:I, xs:Text) : Bs =
+  ns(sv.lo) ++ tb("+((") ++ tb(xs) ++ tb("-") ++ ns(X) ++ tb(")*") ++ ns(sv.hi - sv.lo) ++ tb("+") ++ ns(mx(1, Wd - 1) // 2) ++ tb(")//") ++ ns(mx(1, Wd - 1))
+handler(em:Em, s0:St, tc:Tch) : {s:St, h:Bs} =
+  a = em.a; i = tc.id; n = a.nodes[i]; g = rxywh(em, i);
+  st1 = [tb("native_set(") ++ ns(sl) ++ tb(",1-native_get(") ++ ns(sl) ++ tb("))") | z <- [0], n.kind == tb("Checkbox") or n.kind == tb("Switch"), sl <- [slotof(a, n.props.value)]] ++
+        [(sv = getsv(a, n.props.value); tb("native_set(") ++ ns(sv.slot) ++ tb(",min2(") ++ ns(sv.hi) ++ tb(",max2(") ++ ns(sv.lo) ++ [44] ++ slideset(sv, g.x, g.w, "x") ++ tb(")))")) | z <- [0], n.kind == tb("Slider")] ++
+        [tb("native_set(") ++ ns(slotof(a, st.v)) ++ [44] ++ nex(a, n, st.e) ++ tb(")") | st <- n.props.on];
+  en = hasp(n, "enabled") ? true -> nbool(a, n, n.props.enabled) | false -> tb("true");
+  act = joinb([tb("p = native_set(0,") ++ ns(i + 1) ++ tb(")"), tb("t = native_set(1,native_ms())")] ++ [tb("a") ++ ns(j) ++ tb(" = ") ++ st1[j] | j <- 0..len(st1) - 1] ++ [tb("1")], tb(";\n    "));
+  s1 = addfn(s0, tb("act") ++ ns(i) ++ tb("(x:I) =\n  ") ++ en ++ tb(" ? true -> (\n    ") ++ act ++ tb("\n  ) | false -> 0"));
+  cond = joinb([tb("(") ++ c ++ tb(")") | c <- tc.conds ++ [insidec(g)]], tb(" and "));
+  {s: s1, h: cond ++ tb(" ? true -> act") ++ ns(i) ++ tb("(x) | false -> 0")}
+chainx(items:Seq[{c:Bs, v:Bs}], last:Bs) : Bs = fold(last, reverse(items), (z, it) -> tb("(") ++ it.c ++ tb(") ? true -> ") ++ it.v ++ tb(" | false -> (") ++ z ++ tb(")"))
+reverse(xs:Seq[{c:Bs, v:Bs}]) : Seq[{c:Bs, v:Bs}] = [xs[(len(xs) - 1 - i) as N] | i <- 0..len(xs) - 1]
+GB = {fns:Seq[Bs], items:Seq[{c:Bs, v:Bs}], ids:Seq[N]}
+grabs(em:Em, lst:Seq[Tch]) : GB =
+  a = em.a;
+  fold({fns: nos(), items: no_CV(), ids: non()}, [t | t <- lst, a.nodes[t.id].kind == tb("Slider")], (z, t) ->
+    (n = a.nodes[t.id]; g = rxywh(em, t.id); sv = getsv(a, n.props.value);
+     en = [nbool(a, n, n.props.enabled) | q <- [0], hasp(n, "enabled")];
+     c = joinb([tb("(") ++ x ++ tb(")") | x <- t.conds ++ en ++ [insidec(g)]], tb(" and "));
+     f = tb("slide") ++ ns(t.id) ++ tb("(x:I) =\n  xc = min2(") ++ ns(g.x + g.w - 1) ++ tb(",max2(") ++ ns(g.x) ++ tb(",x));\n  native_set(") ++ ns(sv.slot) ++ tb(",min2(") ++ ns(sv.hi) ++ [44] ++ slideset(sv, g.x, g.w, "xc") ++ tb("))");
+     {fns: z.fns ++ [f], items: z.items ++ [{c: c, v: ns(t.id + 1)}], ids: z.ids ++ [t.id + 1]}))
+no_CV() : Seq[{c:Bs, v:Bs}] = [{c: nob(), v: nob()} | k <- [0], k > 0]
+drag(em:Em, touches:Seq[Tch], ovt:Seq[Tch], anyopen:Bs) : Seq[Bs] =
+  a = em.a;
+  top = fold(15, a.state, (z, s) -> mx(z, s.slot));
+  need ok(top < 26, a.path, 1, tb("drag needs native slots 26..31; this app has ") ++ ns(len(a.state)) ++ tb(" state values, at most 10 fit"), nob()) !Ui;
+  maxoff = mx(0, pxr(em.lay.ch) - em.fh);
+  sws = [i | i <- 0..len(a.nodes) - 1, a.nodes[i].kind == tb("switch"), em.lay.has[i], len([1 | p <- em.paths[i], p.c >= 0, p.id != 0]) < 1];
+  maxexpr = len(sws) < 1 or maxoff == 0 ? true -> ns(maxoff) | false ->
+    (sw = a.nodes[sws[0]]; sh = em.lay.rect[sws[0]].h;
+     arms = [(c.any ? true -> tb("_") | false -> ns(c.iv)) ++ tb(" -> ") ++ ns(mx(0, pxr(rsub(em.lay.ch, rsub(sh, em.lay.rect[c.node].h))) - em.fh)) | c <- sw.cases] ++
+            [tb("_ -> ") ++ ns(maxoff) | z <- [0], len([1 | c <- sw.cases, c.any]) < 1];
+     tb("(native_get(") ++ ns(slotof(a, sw.subject)) ++ tb(") ? ") ++ joinb(arms, tb(" | ")) ++ tb(")"));
+  b = grabs(em, touches); o = grabs(em, ovt);
+  arms2 = [ns(i) ++ tb(" -> slide") ++ ns(i - 1) ++ tb("(x)") | i <- b.ids ++ o.ids];
+  b.fns ++ o.fns ++
+  [tb("grab_base(x:I,y:I) = ") ++ chainx(b.items, (maxoff > 0 ? true -> tb("100000") | false -> tb("0"))),
+   tb("grab_over(x:I,y:I) = ") ++ chainx(o.items, tb("0")),
+   lns([tb("grab(x:I,y:I,g:I) ="), tb("  a = native_set(31,g);"), tb("  b = native_set(27,0);"), tb("  c = native_set(29,y);"), tb("  d = native_set(28,native_get(26));"),
+        tb("  hit = (") ++ anyopen ++ tb(") ? true -> grab_over(x,y) | false -> grab_base(x,y+native_get(26));"), tb("  native_set(30,hit)")]),
+   lns([tb("drag(c:I,x:I,y:I) ="), tb("  dy = y-native_get(29);"), tb("  m = dy > 6 or dy < 0-6 ? true -> native_set(27,1) | false -> 0;"), tb("  c ?"),
+        tb("    ") ++ joinb(arms2 ++ [tb("100000 -> native_set(26,min2(") ++ maxexpr ++ tb(",max2(0,native_get(28)-dy)))"), tb("_ -> 0")], tb(" | "))]),
+   tb("clamp_scroll() = native_set(26,min2(native_get(26),") ++ maxexpr ++ tb("))"),
+   lns([tb("ui_move(x:I,y:I,g:I) ="), tb("  s = native_get(31) != g ? true -> grab(x,y,g) | false -> 0;"), tb("  c = native_get(30);"), tb("  d = c == 0 ? true -> 0 | false -> drag(c,x,y);"),
+        tb("  b = bump();"), tb("  0")])]
+SQ = {fns:Seq[Bs], calls:Seq[Bs]}
+seqfns(name:Text, items:Seq[Bs], params:Text) : SQ =
+  nch = mx(1, (len(items) + 39) // 40); ps = splitb(tb(params), 44);
+  {fns: [tb(name) ++ [95] ++ ns(j) ++ tb("(") ++ joinb([p ++ tb(":I") | p <- ps, len(p) > 0], [44]) ++ tb(") =\n  ") ++
+          joinb([tb("h") ++ ns(q - j * 40) ++ tb(" = ") ++ items[q] | q <- j * 40..mn(len(items), j * 40 + 40) - 1] ++ [tb("0")], tb(";\n  ")) | j <- 0..nch - 1],
+   calls: [tb(name) ++ [95] ++ ns(j) ++ tb("(") ++ tb(params) ++ tb(")") | j <- 0..nch - 1]}
+replb(s:Bs, k:Bs, r:Bs) : Bs =
+  (until(z -> z.i >= len(s), z -> (starts(slice(s, z.i, len(s)), k) ? true -> {out: z.out ++ r, i: z.i + len(k)} | false -> {out: z.out ++ [s[z.i]], i: z.i + 1}), {out: nob(), i: 0}, len(s) + 1)).out
+clearcolor(th:Theme) : N =
+  has(stylenames(th.styles), tb("screen")) ? true -> cval(resf(th, tb("screen"), combos(findstyle(th.styles, tb("screen")))[0], tb("rest"), 0, "fill")) | false -> 4278190080
+OvR = {s:St, draw:Seq[Bs], touch:Seq[Tch], open:Seq[Bs]}
+emitapp(a:App, es:Seq[E]) : {src:Bs, s:St, em:Em} =
+  em = {a: a, es: es, lay: layout(a, es, a.tw, ri(1)), fw: pxr(a.tw), fh: pxr(a.th), chars: glyphchars(), paths: nodepaths(a.nodes)};
+  w0 = walk(len(a.nodes) + 2, em, st0(), 0, nos(), tb("0"), no_Tch());
+  ov = until(z -> z.k >= len(z.r.s.ovl), z ->
+         (o = z.r.s.ovl[z.k]; on = a.nodes[o.id];
+          w = walk(len(a.nodes) + 2, em, z.r.s, on.kids[0], o.conds, o.mode, no_Tch());
+          op = nbool(a, on, on.props.open);
+          s2 = len(w.out) > 0 ? true -> addfn(w.s, tb("ovd") ++ ns(o.id) ++ tb("() =\n  ") ++ joinb([tb("w") ++ ns(j) ++ tb(" = ") ++ w.out[j] | j <- 0..len(w.out) - 1], tb(";\n  ")) ++ tb(";\n  0")) | false -> w.s;
+          {k: z.k + 1, r: {s: s2, draw: z.r.draw ++ [op ++ tb(" ? true -> ovd") ++ ns(o.id) ++ tb("() | false -> 0") | q <- [0], len(w.out) > 0],
+                           touch: z.r.touch ++ [{id: t.id, conds: t.conds ++ [op]} | t <- w.t], open: z.r.open ++ [op]}}),
+         {k: 0, r: {s: w0.s, draw: nos(), touch: no_Tch(), open: nos()}}, len(a.nodes) + 1).r;
+  th = a.theme; nm = len(th.modes);
+  tarms = [ns(r) ++ tb(" -> (k ? ") ++ joinb([ns(fi * 4 + mi) ++ tb(" -> ") ++ ns(ov.s.rows[r][mi * 4 + fi]) | fi <- 0..3, mi <- 0..nm - 1], tb(" | ")) ++ tb(" | _ -> 0)") | r <- 0..len(ov.s.rows) - 1];
+  tbl = tb("tbl(r:I,k:I) =\n  r ?\n    ") ++ joinb(tarms, tb(" |\n    ")) ++ tb(" |\n    _ -> 0");
+  scs = [(sc1 = scaleof(th, name);
+          tb("scale_") ++ name ++ tb("(v:I,m:I) =\n  v*4+m ?\n    ") ++
+          joinb([ns(v * 4 + mi) ++ tb(" -> ") ++ ns(native(mixt(tokval(a.path, th, tb("color"), sc1.a, sc1.no, mi).rgb, tokval(a.path, th, tb("color"), sc1.b, sc1.no, mi).rgb, v - sc1.lo, sc1.hi - sc1.lo)))
+                 | v <- sc1.lo..sc1.hi, mi <- 0..nm - 1], tb(" |\n    ")) ++ tb(" |\n    _ -> 0"))
+         | name <- sortb(ov.s.scales)];
+  hb = fold({s: ov.s, hs: nos()}, w0.t, (z, t) -> (h = handler(em, z.s, t); {s: h.s, hs: z.hs ++ [h.h]}));
+  ho = fold({s: hb.s, hs: nos()}, ov.touch, (z, t) -> (h = handler(em, z.s, t); {s: h.s, hs: z.hs ++ [h.h]}));
+  sb = seqfns("draw_base", w0.out, ""); so = seqfns("draw_over", ov.draw, "");
+  tbs = seqfns("touch_base", hb.hs, "x,y"); tos = seqfns("touch_over", ho.hs, "x,y");
+  anyopen = len(ov.open) > 0 ? true -> joinb([tb("(") ++ o ++ tb(")") | o <- ov.open], tb(" or ")) | false -> tb("false");
+  nb = len(sb.calls);
+  drawall = tb("draw_all() =\n  ") ++ joinb([tb("bg = native_clear(") ++ ns(clearcolor(th)) ++ tb(")"), tb("o0 = clamp_scroll()"), tb("o1 = native_set(7,native_get(26))")] ++
+              [tb("v") ++ ns(j) ++ tb(" = ") ++ sb.calls[j] | j <- 0..nb - 1] ++ [tb("o2 = native_set(7,0)")] ++ [tb("w") ++ ns(j) ++ tb(" = ") ++ so.calls[j] | j <- 0..len(so.calls) - 1] ++ [tb("0")], tb(";\n  "));
+  inits = [tb("i") ++ ns(s.slot) ++ tb(" = native_set(") ++ ns(s.slot) ++ [44] ++ ns(s.init) ++ tb(")") | s <- a.state];
+  uiinit = tb("ui_init() =\n  ") ++ joinb(inits ++ [tb("v = native_set(6,1)"), tb("g = native_set(31,0-1)"), tb("a = native_set(11,0-1)"), tb("b = native_set(12,0-1)"), tb("c = native_set(15,0-1)"), tb("0")], tb(";\n  "));
+  uitouch = tb("ui_touch(x:I,y:I) =\n  ") ++ joinb([tb("o = ") ++ anyopen ++ tb(" ? true -> 1 | false -> 0"), tb("y2 = y+native_get(26)"), tb("skip = native_get(27) == 1"),
+              tb("h = skip ? true -> native_set(27,0) | false -> (o == 1 ? true -> (") ++ joinb([tb("t") ++ ns(j) ++ tb(" = ") ++ tos.calls[j] | j <- 0..len(tos.calls) - 1], tb("; ")) ++ tb("; 0) | false -> (") ++
+                joinb([tb("t") ++ ns(j) ++ tb(" = ") ++ replb(tbs.calls[j], tb("(x,y)"), tb("(x,y2)")) | j <- 0..len(tbs.calls) - 1], tb("; ")) ++ tb("; 0))"),
+              tb("b = bump()"), tb("0")], tb(";\n  "));
+  maxdur = fold(0, w0.t ++ ov.touch, (z, t) -> mx(z, transof(a, es[t.id]).d));
+  loading = [nbool(a, n, n.props.loading) | n <- a.nodes, hasp(n, "loading")];
+  busy = joinb([tb("(native_get(0) != 0 and now-native_get(1) < ") ++ ns(maxdur) ++ tb(")")] ++ [tb("(") ++ l ++ tb(")") | l <- loading], tb(" or "));
+  frame = lns([tb("ui_frame() ="), tb("  now = native_ms();"), tb("  fr = native_get(2)+1;"), tb("  a = native_set(2,fr);"), tb("  b = native_get(3) == 0 ? true -> native_set(3,now) | false -> 0;"),
+               tb("  el = now-native_get(3);"), tb("  c = el >= 1000 ? true -> ("), tb("    x1 = native_set(4,fr*1000//el);"), tb("    x2 = native_set(2,0);"), tb("    x3 = native_set(3,now);"),
+               tb("    x4 = bump();"), tb("    0"), tb("  ) | false -> 0;"), tb("  busy = ") ++ busy ++ tb(" ? true -> 1 | false -> 0;"), tb("  f = native_frame();"), tb("  ver = native_get(6);"),
+               tb("  todo = busy == 1 or drawn(f) != ver;"), tb("  d = todo ? true -> ("), tb("    y1 = draw_all();"), tb("    y2 = set_drawn(f,busy == 1 ? true -> 0-1 | false -> ver);"), tb("    0"), tb("  ) | false -> 0;"), tb("  0")]);
+  prog = prelude(em) ++ [tbl] ++ scs ++ ho.s.fns ++ sb.fns ++ so.fns ++ tbs.fns ++ tos.fns ++ [drawall] ++ drag(em, w0.t, ov.touch, anyopen) ++ [uiinit, uitouch,
+          tb("drawn(f:I) = f ? 0 -> native_get(11) | 1 -> native_get(12) | _ -> native_get(15)"),
+          tb("set_drawn(f:I,v:I) = f ? 0 -> native_set(11,v) | 1 -> native_set(12,v) | _ -> native_set(15,v)"), frame];
+  {src: joinb(prog, [10]) ++ [10], s: ho.s, em: em}
+emitreport(a:App, s:St, em:Em) : Bs =
+  lns([tb("ui report for ") ++ a.name ++ tb(" (native target ") ++ ns(em.fw) ++ tb("x") ++ ns(em.fh) ++ tb(" px = ") ++ fmtu(a.tw) ++ tb(" x ") ++ fmtu(a.th) ++ tb(")"),
+       tb("  nodes ") ++ ns(len(a.nodes)) ++ tb("   elements drawn ") ++ ns(s.drawn) ++ tb("   beyond the first screen ") ++ ns(s.off),
+       tb("  style uses ") ++ ns(len(s.keys)) ++ tb(" (style x variant x state)   distinct rows ") ++ ns(len(s.rows)) ++ tb("   modes ") ++ ns(len(a.theme.modes)),
+       tb("  style table ") ++ ns(len(s.rows) * len(a.theme.modes) * 16) ++ tb(" bytes of colors   glyph runs ") ++ ns(s.glyphs),
+       tb("  state values ") ++ ns(len(a.state)) ++ tb(" of 16 slots   allocations per idle frame 0   idle frames redraw nothing")])
+# ============================================================== static HTML target (html_target.py)
+# Python's f"{float(x):.8g}" for the small non-negative values used here.
+g8(x:R) : Bs =
+  x.d == 1 ? true -> num(x.n) | false ->
+  (ip = x.n // x.d; k = ip == 0 ? true -> 0 | false -> len(num(ip));
+   lead = ip == 0 ? true -> len(until(z -> (x.n * pw(10, len(z) as N)) // x.d > 0, z -> z ++ [0], non(), 40)) - 1 | false -> 0;
+   e = 8 - k + lead; v = rnd(x.n * pw(10, e as N), x.d); s = num(v);
+   full = ip == 0 ? true -> tb("0.") ++ [48 | z <- 1..lead] ++ s | false -> slice(s, 0, k as N) ++ [46] ++ slice(s, k as N, len(s));
+   t = until(z -> len(z) < 1 or z[len(z) - 1] != 48, z -> slice(z, 0, len(z) - 1), full, 40);
+   len(t) > 0 and t[len(t) - 1] == 46 ? true -> slice(t, 0, len(t) - 1) | false -> t)
+hpx(x:R) : Bs = g8(x) ++ tb("px")
+hcolor(v:FV) : Bs = v.k == tb("none") ? true -> tb("transparent") | false -> hexs(v.rgb)
+hesc(s:Bs) : Bs = catb([(c == 38 ? true -> tb("&amp;") | false -> (c == 60 ? true -> tb("&lt;") | false -> (c == 62 ? true -> tb("&gt;") | false ->
+                        (c == 34 ? true -> tb("&quot;") | false -> (c == 39 ? true -> tb("&#x27;") | false -> [c]))))) | c <- s])
+HR = {html:Bs, rules:Seq[Bs]}
+hfail(a:App, n:Node, msg:Text) : B = ok(false, a.path, n.no, tb(msg), nob())
+hnode(fuel:N, a:App, es:Seq[E], i:N, mode:N) : HR =
+  fuel ? 0 -> {html: nob(), rules: nos()} | m ->
+  (n = a.nodes[i]; k = n.kind;
+   k == tb("with") and n.mstatic ? true -> hnode(m - 1, a, es, n.kids[0], modeidx(a.theme, n.mode)) | false ->
+   (k == tb("fit") ? true -> (subs = [hnode(m - 1, a, es, c.node, mode) | c <- n.cases]; hrof(fold(hinit(), 0..len(n.cases) - 1, (z, ci) -> fitstep(a, i, z, ci, subs[ci])))) | false ->
+   (need has([tb("column"), tb("grid"), tb("Text")], k) or hfailb(a, n, tb("HTML static target does not support ") ++ k) !Ui;
+    hnode2(m - 1, a, es, i, mode))))
+fitstep(a:App, i:N, z:HF, ci:N, sub:HR) : HF =
+  (n = a.nodes[i]; c = n.cases[ci]; ident = tb("fit-") ++ num(i) ++ [45] ++ num(ci);
+  v = c.any ? true -> mkval("range") | false -> tokval(a.path, a.theme, tb("width"), c.v, n.no, 0);
+  need (c.any or (v.n.d == 1 and (v.open or v.hi.d == 1))) or hfail(a, n, "HTML fit requires whole-unit width boundaries") !Ui;
+  q = tb("(width >= ") ++ hpx(v.n) ++ tb(")") ++ (v.open ? true -> nob() | false -> tb(" and (width < ") ++ hpx(radd(v.hi, ri(1))) ++ tb(")"));
+  own = c.any ? true -> [[35] ++ ident ++ tb("{display:block}")] | false -> [tb("@media ") ++ q ++ tb("{#") ++ ident ++ tb("{display:block}}")];
+  {html: z.html ++ tb("<div id=\"") ++ ident ++ tb("\" class=\"fit-case\">") ++ sub.html ++ tb("</div>"),
+   rules: z.rules ++ sub.rules ++ own ++ [hide(p, ident) | p <- z.prior],
+   prior: z.prior ++ [q | y <- [0], not c.any]})
+hrof(z:HF) : HR = {html: z.html, rules: z.rules}
+hfailb(a:App, n:Node, msg:Bs) : B = ok(false, a.path, n.no, msg, nob())
+hnode2(fuel:N, a:App, es:Seq[E], i:N, mode:N) : HR =
+  fuel ? 0 -> {html: nob(), rules: nos()} | m ->
+  (n = a.nodes[i]; k = n.kind; e = es[i]; th = a.theme;
+   allowed = k == tb("column") ? true -> [tb("gap"), tb("inset"), tb("overflow")] | false -> (k == tb("grid") ? true -> [tb("gap"), tb("inset"), tb("cols")] | false -> [tb("overflow")]);
+   need len([1 | x <- n.props.keys, not has(allowed, x)]) < 1 or hfail(a, n, "HTML static target does not support these layout properties") !Ui;
+   ov = n.props.overflow;
+   okov = len(ov) < 1 or (k == tb("column") and ov == tb("scroll")) or (k == tb("Text") and ov == tb("wrap"));
+   need okov or hfail(a, n, "HTML static target does not support this overflow rule") !Ui;
+   need not e.has or len([1 | g <- e.args, not g.stat]) < 1 or hfail(a, n, "HTML static target requires static style axes") !Ui;
+   css0 = e.has ? true ->
+     (f = res(th, e.sname, e.combos[0], tb("rest"), mode); cr = f[fidx(tb("corner"))];
+      [tb("background:") ++ hcolor(f[fidx(tb("fill"))]), tb("color:") ++ hcolor(f[fidx(tb("ink"))]), tb("font-size:") ++ hpx(f[fidx(tb("text"))].n),
+       tb("border-radius:") ++ (cr.k == tb("round") ? true -> tb("9999px") | false -> hpx(cr.n))]) | false -> nos();
+   k == tb("Text") ?
+     true -> (need len([1 | p <- n.text, p.var]) < 1 or hfail(a, n, "HTML static target requires literal text") !Ui;
+              css = css0 ++ [tb("margin:0"), tb("min-width:0"), tb("white-space:") ++ (ov == tb("wrap") ? true -> tb("pre-wrap") | false -> tb("pre"))];
+              {html: tb("<p style=\"") ++ hesc(joinb(css, [59])) ++ tb("\">") ++ hesc(catb([p.s | p <- n.text])) ++ tb("</p>"), rules: nos()}) | false ->
+     (css = css0 ++ [tb("gap:") ++ hpx(hasp(n, "gap") ? true -> n.props.gap | false -> rzero()), tb("padding:") ++ hpx(hasp(n, "inset") ? true -> n.props.inset | false -> rzero())] ++
+            (k == tb("grid") ? true -> [tb("display:grid"), tb("grid-template-columns:repeat(") ++ num(hasp(n, "cols") ? true -> n.props.cols | false -> 1) ++ tb(",minmax(0,1fr))"), tb("align-items:start")]
+                             | false -> [tb("display:flex"), tb("flex-direction:column")]) ++
+            [tb("overflow:auto") | z <- [0], ov == tb("scroll")];
+      subs = [hnode(m - 1, a, es, c, mode) | c <- n.kids];
+      {html: tb("<div style=\"") ++ hesc(joinb(css, [59])) ++ tb("\">") ++ catb([s.html | s <- subs]) ++ tb("</div>"), rules: [r | s <- subs, r <- s.rules]}))
+renderhtml(a:App, es:Seq[E]) : Bs =
+  need ok(len(a.state) < 1 and not a.hasred, a.path, 1, tb("HTML static target does not support state or motion"), nob()) !Ui;
+  b = hnode(len(a.nodes) + 2, a, es, 0, 0);
+  tb("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>") ++ hesc(a.name) ++
+  tb("</title><style>*{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif}main{max-width:100%;margin:auto}p{line-height:1.3}.fit-case{display:none}") ++ catb(b.rules) ++
+  tb("</style></head><body><main>") ++ b.html ++ tb("</main></body></html>\n")
+hide(p:Bs, ident:Bs) : Bs = tb("@media ") ++ p ++ tb("{#") ++ ident ++ tb("{display:none}}")
+HF = {html:Bs, rules:Seq[Bs], prior:Seq[Bs]}
+hinit() : HF = {html: nob(), rules: nos(), prior: nos()}
+# ============================================================== command line
+flag(f:Text) = has(argsv(), tb(f))
+apparg() : Seq[Bs] =
+  xs = argsv(); vals = [tb("-o"), tb("--path"), tb("--theme"), tb("--explain"), tb("--uses"), tb("--target")];
+  [xs[i] | i <- 0..len(xs) - 1, not starts(xs[i], tb("-")), i == 0 or not has(vals, xs[(i - 1) as N])]
+runapp(path:Bs) : B =
+  c = compileapp(loadapp(path)); a = c.a; r = c.r;
+  html = optval("--target") == [tb("html")];
+  good = len(r.errs) < 1;
+  em = [emitapp(a, r.es) | k <- [0], good and not html];
+  src = good ? true -> (html ? true -> renderhtml(a, r.es) | false -> em[0].src) | false -> nob();
+  outs = optval("-o");
+  w = good and len(outs) > 0 ? true -> (need mkdirs(outs[0]) !Ui; >File[txt(outs[0])] txt(src); true) | false -> true;
+  flag("--json") ? true -> (>Out txt(reportjson(a, r)) ++ "\n"; good) | false ->
+  (out = catb([erritem(a, e) ++ [10] | e <- r.errs]) ++ (flag("--report") ? true -> reporttext(a, r) ++ (len(em) > 0 ? true -> [10] ++ emitreport(a, em[0].s, em[0].em) ++ [10] | false -> nob()) | false -> nob());
+   >Out txt(out);
+   good)
+mkdirs(p:Bs) : B =
+  sl = [i | i <- 1..len(p) - 1, p[i] == 47];
+  fold(true, sl, (z, i) -> (d = slice(p, 0, i); isdir(d) ? true -> z | false -> (make_dir(txt(d)) ? u -> z | !Io -> false)))
+isdir(d:Bs) : B = (sl = [i | i <- 0..len(d) - 1, d[i] == 47]; par = len(sl) > 0 ? true -> (sl[len(sl) - 1] == 0 ? true -> tb("/") | false -> slice(d, 0, sl[len(sl) - 1])) | false -> tb("."); b = len(sl) > 0 ? true -> slice(d, sl[len(sl) - 1] + 1, len(d)) | false -> d; has(dirlist(par), b ++ [47]))
+optval(f:Text) : Seq[Bs] =
+  xs = argsv(); k = tb(f); k2 = k ++ [61];
+  [xs[i + 1] | i <- 0..len(xs) - 2, xs[i] == k] ++ [slice(xs[i], len(k2), len(xs[i])) | i <- 0..len(xs) - 1, starts(xs[i], k2)]
+decnum(s:Bs) : N = fold(0, s, (z, c) -> z * 10 + ((c >= 48 and c <= 57) ? true -> (c - 48) as N | false -> 0))
+argtext(g:Arg) : Bs = g.a ++ tb(": ") ++ (g.stat ? true -> g.v | false -> tb("runtime"))
+# --explain LINE: the flattened look of each styled element on that line, per variant, state and mode.
+explaintext(a0:App, no:N) : Bs =
+  ps = [mkelem(a0, n) | n <- a0.nodes]; a = withroot(a0, [p.n | p <- ps], nos()); th = a.theme;
+  hits = [i | i <- 0..len(a.nodes) - 1, a.nodes[i].no == no, ps[i].e.has, len(ps[i].e.sname) > 0];
+  len(hits) < 1 or no < 1 ? true -> tb("no styled element on line ") ++ num(no) ++ [10] | false ->
+  catb([(n = a.nodes[i]; e = ps[i].e; st = findstyle(th.styles, e.sname);
+               where(a, n) ++ tb(": ") ++ label(n) ++ tb(" uses ") ++ e.sname ++ tb(" (") ++ (n.hasstyle ? true -> tb("its own style") | false -> tb("the theme default for ") ++ n.kind) ++ tb(")") ++
+               (len(st.base) > 0 ? true -> tb(" extends ") ++ st.base | false -> nob()) ++ [10] ++
+               catb([tb("  ") ++ e.sname ++ tb("(") ++ combotext(c) ++ tb(") ") ++ padto(s, 8) ++ [32] ++ padto(th.modes[m], 9) ++ [32] ++ flattext(res(th, e.sname, c, s, m)) ++ [10]
+                     | c <- e.combos, s <- e.states, m <- 0..len(th.modes) - 1]))
+              | i <- hits])
+explain(a0:App, no:N) : B = (t = explaintext(a0, no); >Out txt(t); not starts(t, tb("no styled element")))
+# --uses STYLE: every element that uses the style, with its axis values.
+usestext(a0:App, s:Bs) : Bs =
+  ps = [mkelem(a0, n) | n <- a0.nodes]; a = withroot(a0, [p.n | p <- ps], nos());
+  catb([where(a, a.nodes[i]) ++ tb(": ") ++ label(a.nodes[i]) ++ tb("  ") ++ s ++ tb("(") ++ joinb([argtext(g) | g <- ps[i].e.args], tb(", ")) ++ tb(")") ++ [10]
+                 | i <- 0..len(a.nodes) - 1, ps[i].e.has, ps[i].e.sname == s])
+uses(a0:App, s:Bs) : B = (>Out txt(usestext(a0, s)); true)
+themecmd(full:Bs) : B =
+  th = loadtheme(findtheme(full, tb("<command line>"), 0, themeroots()), full);
+  >Out txt(themeindex(th)) ++ "\n"; true

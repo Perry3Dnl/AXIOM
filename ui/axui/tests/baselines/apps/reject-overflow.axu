@@ -1,0 +1,7 @@
+app t.app
+theme => axiom.theme#bdb702cbe140a3c8
+state
+screen
+  column theme.screen
+    column theme.screen overflow: wrap
+      Text "A"

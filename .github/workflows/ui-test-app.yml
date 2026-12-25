@@ -27,14 +27,18 @@ jobs:
     # A 'device'-labelled PR runs its own focused job (android-device.yml) instead.
     if: github.event_name == 'pull_request' && github.event.action != 'labeled' && !contains(github.event.pull_request.labels.*.name, 'device')
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
+      - name: Build the UI compiler (axui, written in EXONOMS)
+        run: |
+          sudo apt-get install -y --no-install-recommends qemu-user
+          sh ui/axui/build.sh
       - name: UI compiler checks, then the emitted ARM64 code in Unicorn
         run: |
           python3 -m pip install unicorn==2.1.2 pillow==11.3.0
           timeout 600 python3 -m unittest discover -s ui/axui/tests -v
-          python3 ui/axui/axui.py ui/apps/perry/ui_test.axu --report -o build/ui_test.axc | tee ui-test-report.txt
+          qemu-aarch64 ui/axui/build/axui ui/apps/perry/ui_test.axu --report -o build/ui_test.axc | tee ui-test-report.txt
           python3 core/native/android/direct.py --engine build/ui_test.axc --frame 180x320 -o build/libaxiom_native.so
           python3 ui/axui/tests/native_run.py ui/apps/perry/ui_test.axu ui-test-unicorn
   app:
@@ -44,11 +48,15 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+      - name: Build the UI compiler (axui, written in EXONOMS)
+        run: |
+          sudo apt-get install -y --no-install-recommends qemu-user
+          sh ui/axui/build.sh
       - name: UI compiler checks, then the emitted ARM64 code in Unicorn
         run: |
           python3 -m pip install unicorn==2.1.2 pillow==11.3.0
           timeout 600 python3 -m unittest discover -s ui/axui/tests -v
-          python3 ui/axui/axui.py ui/apps/perry/ui_test.axu --report -o build/ui_test.axc | tee ui-test-report.txt
+          qemu-aarch64 ui/axui/build/axui ui/apps/perry/ui_test.axu --report -o build/ui_test.axc | tee ui-test-report.txt
           python3 core/native/android/direct.py --engine build/ui_test.axc --frame 180x320 -o build/libaxiom_native.so
           python3 ui/axui/tests/native_run.py ui/apps/perry/ui_test.axu ui-test-unicorn
       - uses: android-actions/setup-android@v4

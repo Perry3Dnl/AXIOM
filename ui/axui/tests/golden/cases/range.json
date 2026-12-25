@@ -1,0 +1,44 @@
+{
+ "ok": false,
+ "checks": [
+  {
+   "check": "state ranges",
+   "outcome": "Invalid",
+   "detail": "every assignment stays inside its declared range"
+  },
+  {
+   "check": "labels",
+   "outcome": "Proven",
+   "detail": "every control has a label"
+  },
+  {
+   "check": "contrast",
+   "outcome": "Proven",
+   "detail": "9 ink/background pairs over every mode, variant and state"
+  },
+  {
+   "check": "layout",
+   "outcome": "Proven",
+   "detail": "every whole width 320u..1440u at font scale 1.0: 1 intervals, 2 layout passes instead of 1121"
+  },
+  {
+   "check": "system values",
+   "outcome": "Proven",
+   "detail": ""
+  }
+ ],
+ "errors": [
+  {
+   "file": "ui/axui/tests/cases/range.axu",
+   "line": 7,
+   "kind": "range",
+   "element": "Button \"UP\"",
+   "message": "n = n + 1 can reach 10, outside n's range 0..9",
+   "fix": "n = min(n + 1, 9)",
+   "counterexample": [
+    1,
+    10
+   ]
+  }
+ ]
+}

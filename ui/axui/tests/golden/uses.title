@@ -1,0 +1,3 @@
+ui/apps/perry/ui_test.axu:26: Text "AXIOM UI"  title()
+ui/apps/perry/ui_test.axu:37: Text "TITLE 28T"  title()
+ui/apps/perry/ui_test.axu:130: Text "DIALOG"  title()
