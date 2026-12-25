@@ -1,0 +1,8 @@
+# The command line of axui (ui/axui/axui.axc); ui/axui/build.sh compiles the two files together.
+main =
+  t = optval("--theme"); p = apparg(); ex = optval("--explain"); us = optval("--uses");
+  len(t) > 0 ? true -> (need themecmd(t[0]) !Ui; 0) | false ->
+  (need ok(len(p) > 0, tb("<command line>"), 0, tb("give an app file or --theme"), nob()) !Ui;
+   len(ex) > 0 ? true -> (need explain(loadapp(p[0]), decnum(ex[0])) !Ui; 0) | false ->
+   (len(us) > 0 ? true -> (need uses(loadapp(p[0]), us[0]) !Ui; 0) | false ->
+    (need runapp(p[0]) !Ui; 0)))

@@ -16,8 +16,9 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # ARM64: the UI compiler (axui, written in EXONOMS) is an ARM64 executable.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - run: sh core/native/windows/build-demo.sh AXIOM-Windows-Demo.zip

@@ -15,7 +15,7 @@ $app "$root/ui/apps/buoyancy/particles.axc" --source-prefix "$root/core/physics/
     --buffer-words 147456 --frame 512x896 --touch-events --fps-cap 60 \
     --title "AXIOM Buoyancy Lab" -o "$dir/AXIOM Buoyancy Lab.exe"
 $app "$root/ui/platforms/android-native/lab.axc" --title "AXIOM Lab" -o "$dir/AXIOM Lab.exe"
-python3 "$root/ui/axui/axui.py" "$root/ui/apps/perry/ui_test.axu" -o "$tmp/ui_test.axc" >/dev/null
+sh "$root/ui/axui/build.sh" --run ui/apps/perry/ui_test.axu -o "$tmp/ui_test.axc" >/dev/null
 $app "$tmp/ui_test.axc" --frame 180x320 --title "AXIOM UI Test" -o "$dir/AXIOM UI Test.exe"
 cp "$root/core/native/windows/DEMO-README.txt" "$dir/README.txt"
 rm -f "$out"

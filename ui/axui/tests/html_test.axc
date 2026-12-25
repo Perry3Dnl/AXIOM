@@ -1,0 +1,19 @@
+# The static HTML target: the web demo and an escaped text must be, byte for byte, the retained
+# baselines (ui/axui/tests/baselines), and five apps the target cannot show must stop with the
+# pinned messages of baselines/rejections.txt.
+#with ui/axui/axui.axc
+#timeout 600
+#> PASS demo.html
+#> PASS escaped_text.html
+#> ui/axui/tests/baselines/apps/reject-state-motion.axu:1: HTML static target does not support state or motion
+#> ui/axui/tests/baselines/apps/reject-kind.axu:6: HTML static target does not support row
+#> ui/axui/tests/baselines/apps/reject-overflow.axu:6: HTML static target does not support this overflow rule
+#> ui/axui/tests/baselines/apps/reject-props.axu:6: HTML static target does not support these layout properties
+#> ui/axui/tests/baselines/apps/reject-text.axu:6: HTML static target requires literal text
+pagehtml(p:Text) : Bs = (c = compileapp(loadapp(tb(p))); need len(c.r.errs) < 1 !Ui; renderhtml(c.a, c.r.es))
+same(name:Text, got:Bs) : N = (>Out (got == tb(@File["ui/axui/tests/baselines/" ++ name]) ? true -> "PASS " | false -> "FAIL ") ++ name ++ "\n"; 1)
+refused(name:Text) : N = (pagehtml("ui/axui/tests/baselines/apps/" ++ name ++ ".axu") ? h -> (>Out "FAIL " ++ name ++ " was rendered\n"; 0) | !Ui -> 1)
+main =
+  a = same("demo.html", pagehtml("ui/apps/web/demo.axu")) + same("escaped_text.html", pagehtml("ui/axui/tests/baselines/apps/escaped_text.axu"));
+  b = fold(0, ["reject-state-motion", "reject-kind", "reject-overflow", "reject-props", "reject-text"], (z, n) -> z + refused(n));
+  0

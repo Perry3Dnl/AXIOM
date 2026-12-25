@@ -1,0 +1,6 @@
+app t.app
+theme => axiom.theme#bdb702cbe140a3c8
+state
+screen
+  column theme.screen
+    Text "F{fps}"

@@ -1,0 +1,15 @@
+checks for t.app with theme axiom.theme#bdb702cbe140a3c8
+  Proven       state ranges: every assignment stays inside its declared range
+  Proven       labels: every control has a label
+  Proven       contrast: 27 ink/background pairs over every mode, variant and state
+  Proven       layout: every whole width 320u..1440u at font scale 1.0: 2 intervals, 13 layout passes instead of 1121
+  Proven       system values: 
+  unused in theme: screen, title, link, space.none, space.xs, space.xl, size.knob, radius.none, font.ui, width.compact, width.regular, width.wide
+
+invalidation (what each state change costs)
+
+ui report for t.app (native target 180x320 px = 360u x 640u)
+  nodes 5   elements drawn 5   beyond the first screen 0
+  style uses 5 (style x variant x state)   distinct rows 4   modes 3
+  style table 192 bytes of colors   glyph runs 6
+  state values 1 of 16 slots   allocations per idle frame 0   idle frames redraw nothing

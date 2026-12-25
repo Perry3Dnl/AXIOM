@@ -1,0 +1,39 @@
+# axui on small apps that each break one check (ui/axui/tests/cases): the error lines, the report
+# and the JSON must be, byte for byte, what the Python compiler it replaces wrote
+# (ui/axui/tests/golden/cases). The cases a check finds print PASS lines; the cases that stop while
+# loading print their message, as the command line does.
+#with ui/axui/axui.axc
+#timeout 900
+#> PASS range text
+#> PASS range json
+#> PASS label text
+#> PASS label json
+#> PASS overflow text
+#> PASS overflow json
+#> PASS wrap text
+#> PASS wrap json
+#> PASS overlap text
+#> PASS overlap json
+#> PASS mixed text
+#> PASS mixed json
+#> PASS text text
+#> PASS text json
+#> ui/axui/tests/cases/look.axu:7: ink cannot be set on an element: the look comes from the theme
+#>   fix: add a variant to the style in axiom.theme
+#> ui/axui/tests/cases/unknown.axu:7: no style buton in theme axiom.theme. Did you mean: button?
+#> ui/axui/tests/cases/badpin.axu:2: theme axiom.theme pin does not match: the theme changed
+#>   fix: theme => axiom.theme#bdb702cbe140a3c8
+gold(n:Text) : Bs = tb(@File["ui/axui/tests/golden/cases/" ++ n])
+same(name:Text, got:Bs, want:Bs) : N = (>Out (got == want ? true -> "PASS " | false -> "FAIL ") ++ name ++ "\n"; 1)
+# What the command line prints with --report: the error lines, the checks and, when nothing failed, the resource report.
+clitext(c:{a:App, r:Rep}) : Bs =
+  e = [emitapp(c.a, c.r.es) | k <- [0], len(c.r.errs) < 1];
+  catb([erritem(c.a, x) ++ [10] | x <- c.r.errs]) ++ reporttext(c.a, c.r) ++ catb([[10] ++ emitreport(c.a, x.s, x.em) ++ [10] | x <- e])
+checked(name:Text) : N =
+  c = compileapp(loadapp(tb("ui/axui/tests/cases/" ++ name ++ ".axu")));
+  same(name ++ " text", clitext(c), gold(name ++ ".out")) + same(name ++ " json", reportjson(c.a, c.r) ++ [10], gold(name ++ ".json"))
+stops(name:Text) : N = (compileapp(loadapp(tb("ui/axui/tests/cases/" ++ name ++ ".axu"))) ? a -> (>Out "FAIL " ++ name ++ " loaded\n"; 0) | !Ui -> 1)
+main =
+  n = fold(0, ["range", "label", "overflow", "wrap", "overlap", "mixed", "text"], (z, c) -> z + checked(c));
+  m = fold(0, ["look", "unknown", "badpin"], (z, c) -> z + stops(c));
+  0

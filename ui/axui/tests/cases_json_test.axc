@@ -1,0 +1,43 @@
+# The cases that stop while loading, with --json: the error as the JSON object the command line prints.
+#with ui/axui/axui.axc
+#arg --json
+#timeout 300
+#> {
+#>  "ok": false,
+#>  "errors": [
+#>   {
+#>    "file": "ui/axui/tests/cases/look.axu",
+#>    "line": 7,
+#>    "kind": "error",
+#>    "message": "ink cannot be set on an element: the look comes from the theme",
+#>    "fix": "add a variant to the style in axiom.theme"
+#>   }
+#>  ]
+#> }
+#> {
+#>  "ok": false,
+#>  "errors": [
+#>   {
+#>    "file": "ui/axui/tests/cases/unknown.axu",
+#>    "line": 7,
+#>    "kind": "error",
+#>    "message": "no style buton in theme axiom.theme. Did you mean: button?"
+#>   }
+#>  ]
+#> }
+#> {
+#>  "ok": false,
+#>  "errors": [
+#>   {
+#>    "file": "ui/axui/tests/cases/badpin.axu",
+#>    "line": 2,
+#>    "kind": "error",
+#>    "message": "theme axiom.theme pin does not match: the theme changed",
+#>    "fix": "theme => axiom.theme#bdb702cbe140a3c8"
+#>   }
+#>  ]
+#> }
+stops(name:Text) : N = (compileapp(loadapp(tb("ui/axui/tests/cases/" ++ name ++ ".axu"))) ? a -> (>Out "FAIL " ++ name ++ " loaded\n"; 0) | !Ui -> 1)
+main =
+  m = fold(0, ["look", "unknown", "badpin"], (z, c) -> z + stops(c));
+  0

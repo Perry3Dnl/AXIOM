@@ -1,0 +1,24 @@
+# axui on the UI test app and the web demo: every output must be, byte for byte, what the Python
+# compiler it replaces wrote (saved in ui/axui/tests/golden): the report, the JSON, the native
+# program, the HTML page, --explain for every line, --uses and the theme index.
+#with ui/axui/axui.axc
+#timeout 1200
+gold(n:Text) : Bs = tb(@File["ui/axui/tests/golden/" ++ n])
+same(name:Text, got:Bs, want:Bs) : N = (>Out (got == want ? true -> "PASS " | false -> "FAIL ") ++ name ++ "\n"; 1)
+fulltext(a:App, r:Rep, s:St, em:Em) : Bs = catb([erritem(a, e) ++ [10] | e <- r.errs]) ++ reporttext(a, r) ++ [10] ++ emitreport(a, s, em) ++ [10]
+main =
+  u0 = loadapp(tb("ui/apps/perry/ui_test.axu"));
+  u = compileapp(u0); ue = emitapp(u.a, u.r.es);
+  a1 = same("ui_test report", fulltext(u.a, u.r, ue.s, ue.em), gold("ui_test.report"));
+  a2 = same("ui_test json", reportjson(u.a, u.r) ++ [10], gold("ui_test.json"));
+  a3 = same("ui_test native program", ue.src, gold("ui_test.program"));
+  a4 = same("ui_test --explain 1..132", catb([explaintext(u0, l) | l <- 1..132]), gold("explain.all"));
+  a5 = fold(0, ["button", "link", "screen", "card", "body", "title"], (z, s) -> z + same("ui_test --uses " ++ s, usestext(u0, tb(s)), gold("uses." ++ s)));
+  a6 = same("--theme axiom.theme", themeindex(loadtheme(findtheme(tb("axiom.theme"), tb("<command line>"), 0, [tb("ui/themes")]), tb("axiom.theme"))) ++ [10], gold("theme.index"));
+  d0 = loadapp(tb("ui/apps/web/demo.axu"));
+  d = compileapp(d0); de = emitapp(d.a, d.r.es);
+  b1 = same("demo report", fulltext(d.a, d.r, de.s, de.em), gold("demo.report"));
+  b2 = same("demo json", reportjson(d.a, d.r) ++ [10], gold("demo.json"));
+  b3 = same("demo native program", de.src, gold("demo.program"));
+  b4 = same("demo html", renderhtml(d.a, d.r.es), gold("demo.html"));
+  0

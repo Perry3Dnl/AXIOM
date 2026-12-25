@@ -1,0 +1,17 @@
+build/axui-themes/t10.overflow.axu:7: overflow: row needs 442u but gets 320u; say what happens (at width 320u, font scale 1.0)
+  fix: overflow: wrap  (or clip, scroll)
+build/axui-themes/t10.overflow.axu:8: tap: Button "FIRST ONE" is 138u x 46u; touch targets are at least 48u x 48u (at width 320u, font scale 1.0)
+  fix: use a style with min_size: size.tap
+build/axui-themes/t10.overflow.axu:9: tap: Button "SECOND ONE" is 150u x 46u; touch targets are at least 48u x 48u (at width 320u, font scale 1.0)
+  fix: use a style with min_size: size.tap
+build/axui-themes/t10.overflow.axu:10: tap: Button "THIRD ONE" is 138u x 46u; touch targets are at least 48u x 48u (at width 320u, font scale 1.0)
+  fix: use a style with min_size: size.tap
+checks for t.app with theme test.theme#6b87f1ac875d1357
+  Proven       state ranges: every assignment stays inside its declared range
+  Proven       labels: every control has a label
+  Proven       contrast: 27 ink/background pairs over every mode, variant and state
+  Invalid      layout: every whole width 320u..1440u at font scale 1.0: 2 intervals, 13 layout passes instead of 1121
+  Proven       system values: 
+  unused in theme: screen, title, link, space.none, space.xs, space.xl, size.knob, radius.none, font.ui, width.compact, width.regular, width.wide
+
+invalidation (what each state change costs)
