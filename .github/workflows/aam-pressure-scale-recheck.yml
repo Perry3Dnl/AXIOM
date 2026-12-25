@@ -8,11 +8,8 @@ on:
       - 'core/physics/spatial/scale2d.axc'
       - 'core/physics/spatial/pressure_motion2d.axc'
       - 'core/physics/spatial/pressure2d.axc'
-      - 'core/physics/spatial/test_scale2d.py'
       - 'core/physics/spatial/physical_scene2d.axc'
-      - 'core/physics/spatial/test_physical_scene2d.py'
       - 'core/physics/spatial/physical_motion2d.axc'
-      - 'core/physics/spatial/test_physical_motion2d.py'
       - 'tools/check/**'
       - 'core/physics/spatial/tests/**'
       - 'core/physics/spatial/physical_traction2d.axc'
@@ -32,15 +29,6 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install test dependencies
         run: python3 -m pip install unicorn==2.1.2 pillow==11.3.0
-      - name: Verify all 8192 particles
-        run: python3 core/physics/spatial/test_scale2d.py
-
-      - name: Verify volume-derived physical scenes
-        run: python3 core/physics/spatial/test_physical_scene2d.py
-
-      - name: Verify physical variable diameter motion
-        run: python3 core/physics/spatial/test_physical_motion2d.py
-
       - name: AXIOM-authored native checks
         run: make -C tools/check native
 

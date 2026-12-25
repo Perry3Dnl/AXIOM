@@ -1,0 +1,95 @@
+vt => axiom.test#fffa9012b3381fdb >Out
+#with core/physics/spatial/pressure2d.axc
+#with core/physics/spatial/scale2d.axc
+#with core/physics/spatial/pressure_motion2d.axc
+#timeout 600
+# 8192 hard disks (scale2d.axc, pressure_motion2d.axc) against an independent certificate written
+# here: particles sorted by x, and for each move in the tick's order (forward or reverse) every disk
+# near it, at its position at that moment, stays at least 64 away along the whole straight segment
+# (closest point multiplied out, exact integers); moves stay in the box 32..8160 and within 16 per
+# axis; the rigid samples (ids 8000 and up) never move; the moved count is right. Eight pattern
+# steps must move more than half the mobile disks on average. Then eight pressure ticks against an
+# independent impulse ledger: each pair at squared distance 4096..5775 pushes with the truncated
+# pressure of its two materials (gas below id 2048, water, rigid), the ledger sums to zero, and the
+# moves are certified the same way. (Moved from core/physics/spatial/test_scale2d.py, which ran the
+# Android direct compiler's code in an emulator.)
+
+V = {x:I, y:I}
+absi(v:I) : I = v < 0 ? true -> 0 - v | false -> v
+pos() : Seq[V] = [{x: native_load(i), y: native_load(8192 + i)} | i <- 0..8191]
+lower(xs:Seq[I], v:I) : N =
+  r = until(s -> s.lo >= s.hi, s -> (m = (s.lo + s.hi) // 2; xs[m] < v ? true -> {lo: m + 1, hi: s.hi} | false -> {lo: s.lo, hi: m}), {lo: 0, hi: len(xs)}, 64);
+  r.lo
+upper(xs:Seq[I], v:I) : N =
+  r = until(s -> s.lo >= s.hi, s -> (m = (s.lo + s.hi) // 2; xs[m] <= v ? true -> {lo: m + 1, hi: s.hi} | false -> {lo: s.lo, hi: m}), {lo: 0, hi: len(xs)}, 64);
+  r.lo
+Sorted = {order:Seq[N], xs:Seq[I]}
+byx(ps:Seq[V]) : Sorted = (o = sort(i -> ps[i].x, [i | i <- 0..len(ps) - 1]); {order: o, xs: [ps[i].x | i <- o]})
+# The indexes j != i whose x is within w of x (by the sorted order).
+around(s:Sorted, i:N, x:I, w:I) : Seq[N] = [j | k <- lower(s.xs, x - w)..upper(s.xs, x + w) - 1, j <- [s.order[k as N]], j != i]
+clear(p:V, q:V, o:V) : B =
+  rx = p.x - o.x; ry = p.y - o.y; sx = q.x - o.x; sy = q.y - o.y;
+  vx = sx - rx; vy = sy - ry; v2 = vx * vx + vy * vy; dot = rx * vx + ry * vy;
+  rx * rx + ry * ry >= 4096 and sx * sx + sy * sy >= 4096 and (v2 == 0 or dot <= 0 - v2 or dot >= 0 or (rx * rx + ry * ry) * v2 - dot * dot >= 4096 * v2)
+atpos(old:Seq[V], new:Seq[V], reverse:B, j:N, i:N) : V = (reverse ? true -> j > i | false -> j < i) ? true -> new[j] | false -> old[j]
+# The moves that break the certificate (0 when the tick is certified).
+certify(old:Seq[V], new:Seq[V], reverse:B) : N =
+  s = byx(old);
+  len([i | i <- 0..8191, p <- [old[i]], q <- [new[i]],
+           not (q.x >= 32 and q.x <= 8160 and q.y >= 32 and q.y <= 8160 and absi(q.x - p.x) <= 16 and absi(q.y - p.y) <= 16 and
+                len([j | j <- around(s, i, p.x, 96), o <- [atpos(old, new, reverse, j, i)], absi(o.y - p.y) < 80, absi(o.x - p.x) < 80, not clear(p, q, o)]) == 0)])
+changed(a:Seq[V], b:Seq[V]) : N = len([i | i <- 0..len(a) - 1, a[i] != b[i]])
+rigid(ps:Seq[V]) : Seq[V] = [ps[i] | i <- 8000..8191]
+# Eight pattern steps: [moved count wrong, certificate errors, rigid moved, refused steps that moved], total moved.
+St = {bad:Seq[I], total:I, old:Seq[V]}
+steps() : St =
+  z = sc_scene();
+  p0 = pos();
+  fold({bad: [0, 0, 0, 0], total: 0, old: p0}, [t | t <- 0..7], (s, t) ->
+    (a = sc_pattern(t);
+     mv = sc_step();
+     new = pos();
+     ok = mv >= 0;
+     {bad: [s.bad[0] + (not ok or mv == changed(s.old, new) ? true -> 0 | false -> 1),
+            s.bad[1] + (ok ? true -> certify(s.old, new, t % 2 == 1) | false -> 0),
+            s.bad[2] + (rigid(new) == rigid(p0) ? true -> 0 | false -> 1),
+            s.bad[3] + (ok or new == s.old ? true -> 0 | false -> 1)],
+      total: s.total + (ok ? true -> mv | false -> 0), old: new}))
+mat(i:N) : I = i < 2048 ? true -> 0 | false -> (i >= 8000 ? true -> 2 | false -> 1)
+pressure(m:I, a:I) : I = m == 1 ? true -> 2200000000 * (5776 - a) // 5776 | false -> (m == 0 ? true -> 101325 * (5776 - a) // a | false -> 0)
+truncq(n:I, d:I) : I = n < 0 ? true -> 0 - ((0 - n) // d) | false -> n // d
+# What one tick adds to particle i's momentum: every pair in range pushes along its offset.
+push(ps:Seq[V], s:Sorted, i:N) : V =
+  p = ps[i]; mi = mat(i);
+  fold({x: 0, y: 0}, [j | j <- around(s, i, p.x, 76)], (acc, j) ->
+    (dx = p.x - ps[j].x; dy = p.y - ps[j].y; a = dx * dx + dy * dy; mj = mat(j);
+     a < 4096 or a >= 5776 or (mi == 2 and mj == 2) ? true -> acc | false ->
+     (q = pressure(mi, a) + pressure(mj, a);
+      pr = (mi != 2 and mj != 2 ? true -> q // 2 | false -> q);
+      {x: acc.x + truncq(pr * dx, 1000000000), y: acc.y + truncq(pr * dy, 1000000000)})))
+momenta() : Seq[V] = [{x: native_load(65536 + i), y: native_load(73728 + i)} | i <- 0..8191]
+# Eight pressure ticks: [ledger wrong, ledger not zero, moved count wrong, certificate errors, rigid moved], total moved, any impulse.
+Pt = {bad:Seq[I], total:I, old:Seq[V], led:Seq[V]}
+pticks() : Pt =
+  z = sc_scene(); y = pd_init();
+  p0 = pos();
+  fold({bad: [0, 0, 0, 0, 0], total: 0, old: p0, led: [{x: 0, y: 0} | i <- 0..8191]}, [t | t <- 0..7], (s, t) ->
+    (sx = byx(s.old);
+     led = [{x: s.led[i].x + d.x, y: s.led[i].y + d.y} | i <- 0..8191, d <- [push(s.old, sx, i)]];
+     mv = pd_tick();
+     new = pos();
+     {bad: [s.bad[0] + (momenta() == led ? true -> 0 | false -> 1),
+            s.bad[1] + (fold(0, led, (a, v) -> a + v.x) == 0 and fold(0, led, (a, v) -> a + v.y) == 0 ? true -> 0 | false -> 1),
+            s.bad[2] + (mv == changed(s.old, new) ? true -> 0 | false -> 1),
+            s.bad[3] + certify(s.old, new, t % 2 == 1),
+            s.bad[4] + (rigid(new) == rigid(p0) ? true -> 0 | false -> 1)],
+      total: s.total + mv, old: new, led: led}))
+
+main =
+  a = steps();
+  b = pticks();
+  vt.report("8192 hard disks", [
+    vt.eq_ints("eight pattern steps: moved counts, certificates, rigid samples, refused steps", a.bad, [0, 0, 0, 0]),
+    vt.is_true("more than half of the mobile disks move on average", a.total >= 32000),
+    vt.eq_ints("eight pressure ticks: impulse ledger, zero sum, moved counts, certificates, rigid samples", b.bad, [0, 0, 0, 0, 0]),
+    vt.is_true("pressure moves disks and leaves impulses", b.total > 0 and len([v | v <- b.led, v.x != 0 or v.y != 0]) > 0)])
