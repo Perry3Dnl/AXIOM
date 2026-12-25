@@ -1,0 +1,95 @@
+# Exact dual numbers over exact fractions for first-order differentiation.
+#
+# A value is a + b*eps with eps*eps = 0. The real part a and the eps
+# coefficient b are canonical exact fractions from axiom.fractions (positive
+# denominator, common factors removed); every result is canonical too.
+# Addition, subtraction, multiplication and power are the dual-ring
+# operations. Division is defined exactly when the divisor's real part is
+# nonzero and fails with the named failure !Div0 otherwise; in particular a
+# nonzero eps-only divisor is not invertible. dual_power uses a nonnegative
+# whole-number exponent and returns 1 for exponent 0. dual_poly_value
+# evaluates coefficients in ascending monomial order by Horner's rule; when
+# the coefficients are constants and the argument carries eps coefficient 1,
+# the eps part of the result is the exact derivative at the real part.
+# axiom.polynomial.poly_value is integer-only, so it does not fit Dual.
+#
+# Hardware integer widths bound the representable numerators and
+# denominators; no floating point or rounding is used anywhere.
+f => axiom.fractions#402711c57e1f44f9
+
+export Dual = {real:f.Fraction, eps:f.Fraction}
+
+gcdn(a:N, b:N) : N = b ? 0 -> a | m -> gcdn(m, a % m)
+
+norm(x:f.Fraction) : f.Fraction !Div0 = f.normalize(x.num, x.den as I)
+
+fadd(x:f.Fraction, y:f.Fraction) : f.Fraction !Div0 = (
+  a = norm(x);
+  b = norm(y);
+  g = gcdn(a.den, b.den);
+  bd = b.den // g;
+  ad = a.den // g;
+  f.normalize(a.num * (bd as I) + b.num * (ad as I), (a.den * bd) as I))
+
+fneg(x:f.Fraction) : f.Fraction !Div0 = norm({num:0 - x.num, den:x.den})
+
+fsub(x:f.Fraction, y:f.Fraction) : f.Fraction !Div0 = fadd(x, fneg(y))
+
+fmul(x:f.Fraction, y:f.Fraction) : f.Fraction !Div0 =
+  f.multiply(x.num, x.den as I, y.num, y.den as I)
+
+# (x.num/x.den) / (y.num/y.den), with a canonical result.
+fdiv(x:f.Fraction, y:f.Fraction) : f.Fraction !Div0 = (
+  need y.num != 0 !Div0;
+  need x.den != 0 and y.den != 0 !Div0;
+  f.multiply(x.num, x.den as I, y.den as I, y.num))
+
+zero() : Dual = {real:{num:0, den:1}, eps:{num:0, den:1}}
+one() : Dual = {real:{num:1, den:1}, eps:{num:0, den:1}}
+
+# (real_num/real_den) + (eps_num/eps_den)*eps, normalized.
+export dual(real_num:I, real_den:I, eps_num:I, eps_den:I) : Dual !Div0 = (
+  need real_den != 0 and eps_den != 0 !Div0;
+  {real:f.normalize(real_num, real_den), eps:f.normalize(eps_num, eps_den)})
+
+# A constant dual number r + 0*eps.
+export dual_constant(r:f.Fraction) : Dual !Div0 =
+  {real:norm(r), eps:{num:0, den:1}}
+
+# The dual variable r + eps, used to differentiate at r.
+export dual_variable(r:f.Fraction) : Dual !Div0 =
+  {real:norm(r), eps:{num:1, den:1}}
+
+export dual_add(a:Dual, b:Dual) : Dual !Div0 =
+  {real:fadd(a.real, b.real), eps:fadd(a.eps, b.eps)}
+
+export dual_sub(a:Dual, b:Dual) : Dual !Div0 =
+  {real:fsub(a.real, b.real), eps:fsub(a.eps, b.eps)}
+
+# (a+b*eps)(c+d*eps) = a*c + (a*d+b*c)*eps because eps*eps = 0.
+export dual_mul(a:Dual, b:Dual) : Dual !Div0 =
+  {real:fmul(a.real, b.real),
+   eps:fadd(fmul(a.real, b.eps), fmul(a.eps, b.real))}
+
+# (a+b*eps)/(c+d*eps) = a/c + ((b*c-a*d)/c^2)*eps, defined iff c != 0.
+export dual_div(a:Dual, b:Dual) : Dual !Div0 = (
+  need b.real.den != 0 !Div0;
+  need b.real.num != 0 !Div0;
+  r = fdiv(a.real, b.real);
+  e = fdiv(fsub(a.eps, fmul(r, b.eps)), b.real);
+  {real:r, eps:e})
+
+# a^n for a whole number n >= 0 by square-and-multiply.
+export dual_power(a:Dual, n:N) : Dual !Div0 !Bound = (
+  st = until(t -> t.e == 0, t -> (
+    next = not even(t.e) ? true -> dual_mul(t.acc, t.base) | false -> t.acc;
+    sq = t.e > 1 ? true -> dual_mul(t.base, t.base) | false -> t.base;
+    {e:t.e // 2, base:sq, acc:next}),
+    {e:n, base:a, acc:one()}, bitlen(n) + 1);
+  st.acc)
+
+# Polynomial with ascending exact-fraction coefficients, evaluated by Horner.
+export dual_poly_value(cs:Seq[f.Fraction], x:Dual) : Dual !Oob !Div0 =
+  len(cs) == 0 ? true -> zero() | false ->
+    fold(zero(), 0..len(cs)-1, (acc, i) ->
+      dual_add(dual_mul(acc, x), dual_constant(cs[(len(cs)-1-i) as N])))

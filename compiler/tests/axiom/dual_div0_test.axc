@@ -1,0 +1,13 @@
+t => axiom.test#fffa9012b3381fdb >Out
+d => axiom.dual#5b5116119bebb215
+
+# A zero real part makes a dual divisor non-invertible: named failure !Div0,
+# including when the divisor has a nonzero eps coefficient.
+div0(a:d.Dual, b:d.Dual) : I =
+  d.dual_div(a, b) ? !Div0 -> 1 | v -> 0
+
+main = t.report("axiom.dual division by zero real part", [
+  t.eq_int("(3+0*eps)/(0+1*eps) fails !Div0",
+    div0(d.dual(3, 1, 0, 1), d.dual(0, 1, 1, 1)), 1),
+  t.eq_int("(3+0*eps)/(0+0*eps) fails !Div0",
+    div0(d.dual(3, 1, 0, 1), d.dual(0, 1, 0, 1)), 1)])
