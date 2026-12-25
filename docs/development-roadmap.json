@@ -675,10 +675,13 @@
         {
           "id": "aam.types.006",
           "title": "Quaternions",
-          "status": "research",
+          "status": "implemented",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "compiler/modules/axiom/quaternion.axc: exact Hamilton quaternions over axiom.fractions (add, subtract, multiply, conjugate, norm squared, inverse with !ZeroQuaternion, equality), checked exported contracts and semantic contract in the header.",
+            "compiler/tests/axiom/quaternion_test.axc (22 checks) and quaternion_zero_test.axc pass natively on ARM64 via axiom-test: i*j=k, j*i=-k, i*i=j*j=k*k=-1, q*conj(q)=norm(q) and q*inverse(q)=1 for three rational quaternions, plus the named !ZeroQuaternion failure."
+          ]
         },
         {
           "id": "aam.types.007",

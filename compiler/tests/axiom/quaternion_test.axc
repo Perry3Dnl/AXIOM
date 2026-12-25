@@ -1,0 +1,53 @@
+t => axiom.test#fffa9012b3381fdb >Out
+q => axiom.quaternion#dcde385e43b1a453
+
+# Exact quaternion algebra over axiom.fractions. Three non-trivial quaternions
+# with rational components. The norms 31081/44100, 36493/7056 and 30901/8100
+# follow by hand: squares over the common denominator of the four components.
+scalar(n:I, d:N) = {w:{num:n, den:d}, x:{num:0, den:1}, y:{num:0, den:1}, z:{num:0, den:1}}
+
+# Which failure inverse raises: 1 is the named !ZeroQuaternion.
+inverse_failure(z:q.Quaternion) : I =
+  q.inverse(z) ? !ZeroQuaternion -> 1 | !Div0 -> 2 | !_ -> 3 | v -> 4
+
+main = (
+  q1 = {w:{num:1, den:2}, x:{num:1, den:3}, y:{num:0 - 2, den:5}, z:{num:3, den:7}};
+  q2 = {w:{num:0 - 3, den:2}, x:{num:2, den:7}, y:{num:5, den:3}, z:{num:0 - 1, den:4}};
+  q3 = {w:{num:7, den:5}, x:{num:0 - 4, den:3}, y:{num:1, den:6}, z:{num:2, den:9}};
+  bi = q.from_ints(0, 1, 0, 0);
+  bj = q.from_ints(0, 0, 1, 0);
+  bk = q.from_ints(0, 0, 0, 1);
+  minus_one = q.from_ints(0 - 1, 0, 0, 0);
+  minus_k = q.from_ints(0, 0, 0, 0 - 1);
+  one_q = q.from_ints(1, 0, 0, 0);
+  zero_q = q.from_ints(0, 0, 0, 0);
+  t.report("axiom.quaternion", [
+    t.is_true("i*j = k", q.equal(q.multiply(bi, bj), bk)),
+    t.is_true("j*i = -k", q.equal(q.multiply(bj, bi), minus_k)),
+    t.is_true("i*i = -1", q.equal(q.multiply(bi, bi), minus_one)),
+    t.is_true("j*j = -1", q.equal(q.multiply(bj, bj), minus_one)),
+    t.is_true("k*k = -1", q.equal(q.multiply(bk, bk), minus_one)),
+    t.eq_int("norm(q1).num", q.norm(q1).num, 31081),
+    t.eq_int("norm(q1).den", q.norm(q1).den as I, 44100),
+    t.is_true("q1*conj(q1) = norm(q1)",
+      q.equal(q.multiply(q1, q.conjugate(q1)), scalar(31081, 44100))),
+    t.is_true("q1*inverse(q1) = 1", q.equal(q.multiply(q1, q.inverse(q1)), one_q)),
+    t.is_true("inverse(q1) exact",
+      q.equal(q.inverse(q1),
+        {w:{num:22050, den:31081}, x:{num:0 - 14700, den:31081},
+         y:{num:17640, den:31081}, z:{num:0 - 18900, den:31081}})),
+    t.eq_int("norm(q2).num", q.norm(q2).num, 36493),
+    t.eq_int("norm(q2).den", q.norm(q2).den as I, 7056),
+    t.is_true("q2*conj(q2) = norm(q2)",
+      q.equal(q.multiply(q2, q.conjugate(q2)), scalar(36493, 7056))),
+    t.is_true("q2*inverse(q2) = 1", q.equal(q.multiply(q2, q.inverse(q2)), one_q)),
+    t.eq_int("norm(q3).num", q.norm(q3).num, 30901),
+    t.eq_int("norm(q3).den", q.norm(q3).den as I, 8100),
+    t.is_true("q3*conj(q3) = norm(q3)",
+      q.equal(q.multiply(q3, q.conjugate(q3)), scalar(30901, 8100))),
+    t.is_true("q3*inverse(q3) = 1", q.equal(q.multiply(q3, q.inverse(q3)), one_q)),
+    t.is_true("add then subtract", q.equal(q.subtract(q.add(q1, q2), q2), q1)),
+    t.eq_int("inverse(0) raises !ZeroQuaternion", inverse_failure(zero_q), 1),
+    t.eq_int("inverse(3) raises nothing", inverse_failure(q.from_ints(3, 0, 0, 0)), 4),
+    t.is_true("zero is valid", q.valid(zero_q))])
+)
