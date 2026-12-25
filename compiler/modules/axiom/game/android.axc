@@ -129,6 +129,7 @@ h_ww() = 27
 h_wh() = 28
 h_nv() = 29
 h_bgc() = 30
+h_drawn() = 31
 h_loc() = 40
 # Scratch bytes: 0..255 small answers and attribute lists (32-bit words 0..63), 1024 the source
 # pointer (64-bit word 128) and 1040 its length (32-bit word 260), 1280 the 32 slots (32-bit words
@@ -439,4 +440,7 @@ export show(drew:I) : I !Range >Platform >AppState @AppState @Clock =
    r2 = c1(f_gl_disable(), 3042);
    s2 = c1(f_egl_swap(), hv(h_dpy()));
    t2 = native_set(28, 0 - 1 - s);
+   nd = hv(h_drawn()) + 1;
+   u2 = sethv(h_drawn(), nd);
+   w2 = (nd == 1 or nd % 100 == 0 ? true -> say("drew " ++ num(nd) ++ " frames, scene " ++ num(s) ++ ", " ++ num(hv(h_solid())) ++ " solid vertices") | false -> 0);
    1)

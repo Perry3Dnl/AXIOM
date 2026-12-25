@@ -70,12 +70,14 @@ jobs:
           adb shell input tap 1200 600
           sleep 15
           adb exec-out screencap -p > touched.png
+          adb logcat -d -s axiom:I
+          ls -la first.png touched.png
           adb shell pidof com.exonoms.procrastinate
       - name: Diagnostics
         if: always()
         run: |
           timeout 10 adb logcat -d > logcat.txt || true
-          grep -n "axiom\|DEBUG\|FATAL\|libprocrastinate\|libaxiom" logcat.txt | tail -200 || true
+          grep -n -i "procrastinate\|axiom\|F DEBUG\|FATAL\|has died\|ANR \|NativeActivity" logcat.txt | tail -250 || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
