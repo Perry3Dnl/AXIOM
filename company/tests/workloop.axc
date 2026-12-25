@@ -765,6 +765,40 @@ coolingscenario(cfg:Cfg) : Seq[t.Check] =
    t.is_true("after the probe window the recurring item is offered again", contains(g2.out, "eligible: W-0001")),
    t.is_true("the refused starts wrote no contribution", contains(s3.out, "C-0003"))]
 
+# W-0824: the stop-and-check found ordinary items relaunched into the same no-result spend forever:
+# a session that spent a few cents and ended after two or three minutes with a clean checkpoint is
+# neither a work attempt (S-0057 needs shortmin() minutes of spend or --progress=no) nor a provider
+# refusal, so the no-progress block never saw it and W-0773's cooling covered recurring items only
+# (W-0805: relaunched every two to ten minutes for seven hours, 77 cents; the recurring upkeep
+# W-0054: 54 such sessions for 76 cents). A session that spent money without being a work attempt
+# now counts as wasted, and after wastepatience() wasted sessions the item probes once per coolmin()
+# minutes. Provider refusals still say nothing about an ordinary item (S-0057).
+wastescenario(cfg:Cfg) : Seq[t.Check] =
+  b = x(cfg, ["budget", "--by=owner", "--left=500"]);
+  o = x(cfg, ["objective", "--by=owner", "--title=Run the company", "--outcome=it runs"]);
+  rc1 = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Write the scalar core", "--intent=write the core", "--accept=report", "--cost=10"]);
+  rc2 = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Write the result formatting", "--intent=format results", "--accept=report", "--cost=10"]);
+  s1 = at(cfg, "2026-12-21T16:00Z", ["start", "W-0001", "--by=worker-deployds-1", "--session=d1", "--approach=write the core", "--rules=v4"]);
+  s2 = at(cfg, "2026-12-21T16:02Z", ["start", "W-0002", "--by=worker-claude-1", "--session=c1", "--approach=format", "--rules=v4"]);
+  p1 = at(cfg, "2026-12-21T16:03Z", ["checkpoint", "C-0001", "--by=worker-deployds-1", "--note=read the sources", "--spent=5"]);
+  p2 = at(cfg, "2026-12-21T16:04Z", ["checkpoint", "C-0002", "--by=worker-claude-1", "--note=no credits", "--unavailable=credits"]);
+  s3 = at(cfg, "2026-12-21T16:10Z", ["start", "W-0001", "--by=worker-deployds-2", "--session=d2", "--approach=write the core", "--rules=v4"]);
+  s4 = at(cfg, "2026-12-21T16:12Z", ["start", "W-0002", "--by=worker-claude-2", "--session=c2", "--approach=format", "--rules=v4"]);
+  p3 = at(cfg, "2026-12-21T16:13Z", ["checkpoint", "C-0003", "--by=worker-deployds-2", "--note=read the sources again", "--spent=5"]);
+  p4 = at(cfg, "2026-12-21T16:14Z", ["checkpoint", "C-0004", "--by=worker-claude-2", "--note=no credits again", "--unavailable=credits"]);
+  s5 = at(cfg, "2026-12-21T16:20Z", ["start", "W-0001", "--by=worker-deployds-3", "--session=d3", "--approach=write the core", "--rules=v4"]);
+  s6 = at(cfg, "2026-12-21T16:22Z", ["start", "W-0002", "--by=worker-claude-3", "--session=c3", "--approach=format", "--rules=v4"]);
+  p5 = at(cfg, "2026-12-21T16:23Z", ["checkpoint", "C-0005", "--by=worker-deployds-3", "--note=third short look", "--spent=5"]);
+  p6 = at(cfg, "2026-12-21T16:24Z", ["checkpoint", "C-0006", "--by=worker-claude-3", "--note=third refusal", "--unavailable=credits"]);
+  g1 = at(cfg, "2026-12-21T16:30Z", ["next"]);
+  r1 = at(cfg, "2026-12-21T16:31Z", ["start", "W-0001", "--by=worker-deployds-4", "--session=d4", "--approach=write the core", "--rules=v4"]);
+  g2 = at(cfg, "2026-12-21T17:30Z", ["next"]);
+  [t.is_true("a run of short paid checkpoints cools an ordinary item", contains(g1.out, "cooling: W-0001 3 sessions") and not contains(g1.out, "eligible: W-0001")),
+   t.is_true("provider refusals do not cool an ordinary item (S-0057)", contains(g1.out, "eligible: W-0002") and not contains(g1.out, "cooling: W-0002")),
+   t.is_true("start refuses the cooling ordinary item instead of reserving its cost", r1.exit == 1 and contains(r1.out, "is cooling down: 3 sessions ended without measurable progress")),
+   t.is_true("wasted sessions do not block the item (S-0057 exempts them)", contains(g1.out, "launch: yes")),
+   t.is_true("after the probe window the item is offered again", contains(g2.out, "eligible: W-0001") and contains(g2.out, "eligible: W-0002"))]
+
 # The public page (exonoms.com/company/public/): honest counts and fixed names only. The records
 # below hold money, notes, private titles and worker names; none of it may reach the page.
 publicscenario(cfg:Cfg) : Seq[t.Check] =
@@ -870,6 +904,6 @@ main =
   ccopy = sh(["cp", "-r", "--", ccfg.src, ccfg.root]);
   cwipe = sh(["sh", "-c", "rm -f \"$0\"/records/*/[OWCS]-*.txt && : > \"$0\"/records/history.txt", ccfg.root]);
   need cclean.exit == 0 and ccopy.exit == 0 and cwipe.exit == 0 !Io;
-  t.report("company work loop", checks ++ fresh ++ recurscenario(rcfg) ++ partscenario(pcfg) ++ judgescenario(jcfg) ++ objscenario(ocfg) ++ scorescenario(scfg) ++ inputsscenario(icfg) ++ depscenario(depcfg) ++ hostscenario(hcfg) ++ coolingscenario(ccfg) ++ publicscenario(freshroot({src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-public"})) ++ filescenario(freshroot({src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-files"})) ++ advisescenario(freshroot({src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-advise"})))
+  t.report("company work loop", checks ++ fresh ++ recurscenario(rcfg) ++ partscenario(pcfg) ++ judgescenario(jcfg) ++ objscenario(ocfg) ++ scorescenario(scfg) ++ inputsscenario(icfg) ++ depscenario(depcfg) ++ hostscenario(hcfg) ++ coolingscenario(ccfg) ++ wastescenario(freshroot({src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-waste"})) ++ publicscenario(freshroot({src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-public"})) ++ filescenario(freshroot({src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-files"})) ++ advisescenario(freshroot({src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-advise"})))
 
 
