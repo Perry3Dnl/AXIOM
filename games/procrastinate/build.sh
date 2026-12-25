@@ -3,7 +3,7 @@
 # axs, the EXONOMS compiler written in EXONOMS) and the web host pages. Then serve that folder and
 # open play.html. On a machine that is not ARM64, qemu-aarch64 runs axs1 (apt install qemu-user).
 # With --site=OUT --page=DIR --header=FILE it also fills OUT with the page for a website: site.axc
-# copies the game and the site's page files (DIR: index.html, play.js, game.css) and puts the site
+# copies the game and the site's page files (DIR: index.html, play.js, game.css, manifest.webmanifest, icon-192.png, icon-512.png) and puts the site
 # header (FILE) into index.html.
 set -eu
 site="" page="" header=""
