@@ -5,6 +5,8 @@ m => axiom.game.math#1abfcf65c1344e79
 cabin => procrastinate.cabin#23f5e1f0c88db9b9
 days => procrastinate.days#8591ece49c67a719
 words => procrastinate.words#3e14a8d9c49c5cf4
+log => axiom.game.log#3703ea4ab0737b8a
+store => axiom.game.store#4fb969eda3d970d0 >File @File
 # Procrastinate: the vertical slice. One cabin room: bed, table and the day's note, bookshelf,
 # stove. Walking is free; only actions spend the day's minutes. Each finished thing brings colour
 # and sound back around it. Written entirely in EXONOMS by AI from Perry's design document.
@@ -47,7 +49,9 @@ focal() = 230
 # apart into rounds, 3 a piece goes onto the block, 4 a piece splits), 69 since (ms), 70 its detail;
 # 71 how far the felled pine leans where it came to rest (4096ths), 72 the way it fell (as fall);
 # 73..83 cutting the felled trunk (see cut_here); the garden: 84..87 the plots (0 unworked, 1 dug,
-# 100 + d: sown on day d), 88 cabbages harvested, 89 seeds in the pocket.
+# 100 + d: sown on day d), 88 cabbages harvested, 89 seeds in the pocket, 90 leaves blown in; the save
+# (see "saves"): 91 entries in its log, 92 actions so far, 93 the save file takes the words (1) or
+# not (0: no storage), 94 the check after action N failed when it was loaded: N + 1 (0: none).
 st(i:I) = native_load(i)
 put(i:I, v:I) = native_store(i, v)
 book_loc(i:I) = st(2 + i)
@@ -58,7 +62,11 @@ winter(day:I) = days.winter(day)
 card(day:I) = days.card(st(16), day)
 book_place(i:I) = days.book_place(st(16), i)
 
+# A new game: a new world from the seed, and a new save with no actions in it yet.
 new_game(seed:I) =
+  a = world_from(seed);
+  start_log()
+world_from(seed:I) =
   a = fold(0, 0..511, (z, i) -> put(i, 0));
   b = put(0, 1); c = put(8, 6); d = put(16, seed % 2147483647 + 1);
   e = native_set(0, cabin.start().x); f = native_set(1, cabin.start().z);
@@ -87,7 +95,7 @@ act() =
            4 -> (a = put(11, 0); native_set(6, 1)) |
            2 -> (a = put(11, 0); native_set(6, 1)) |
            3 -> new_game(native_us()) |
-           _ -> do(st(23), st(24))
+           _ -> perform(st(23), st(23) == 10 ? true -> aimed_s() | false -> st(24))
 do(what:I, b:I) =
   what ?
     1 -> (a = put(11, 1); native_set(6, 1)) |
@@ -106,7 +114,8 @@ do(what:I, b:I) =
     7 -> sleep() |
     8 -> (book_loc(b) == 0 ? true -> (fits(5) ? false -> say(5) | true -> (a = spend(5); c = put(2 + b, 1); say(8))) | false -> 0) |
     16 -> take_seeds() | 17 -> tend(b) | 18 -> sweep() |
-    9 -> fell(b) | 10 -> cut_here() | 11 -> take_section(b) | 15 -> clear_crown() | 12 -> at_block() | 13 -> take_half() | 14 -> take_quarters() |
+    19 -> set_season(b) |
+    9 -> fell(b) | 10 -> cut_here(b) | 11 -> take_section(b) | 15 -> clear_crown() | 12 -> at_block() | 13 -> take_half() | 14 -> take_quarters() |
     _ -> 0
 # Sweeping the leaves that blew in: 10 minutes, whatever lies there.
 sweep() = st(90) < 1 ? true -> say(0) | false -> (fits(10) ? false -> say(5) | true -> (a = spend(10); c = put(90, 0); say(18)))
@@ -140,10 +149,9 @@ fell(k:I) =
 pow2(k:I) = fold(1, 0..k, (a, i) -> i < k ? true -> a * 2 | false -> a)
 felled(k:I) = st(60) // pow2(k) % 2 == 1
 arms_full() = st(5) > 0 or st(64) > 0
-# The felled trunk is cut where you aim at it (10 minutes a cut), a section at a time; the first
-# cut drops it flat on the ground. A cut needs 15 cm from the next one; at most 8 cuts.
-cut_here() =
-  sc = aimed_s();
+# The felled trunk is cut where you aim at it, sc mm from the butt (10 minutes a cut), a section at
+# a time; the first cut drops it flat on the ground. A cut needs 15 cm from the next one; at most 8 cuts.
+cut_here(sc:I) =
   n = st(74); ln = trunk_len();
   near_cut = fold(false, 0..n - 1, (f, i) -> f or m.iabs(st(75 + i) - sc) < 150);
   n >= 8 or near_cut or taken(pos_of(sc)) or sc < 150 or sc > ln - 150 ? true -> say(12) | false -> (fits(10) ? false -> say(5) | true -> (
@@ -692,6 +700,94 @@ clipfill(x:I, y:I, w:I, h:I, col:I) =
   x1 > x0 and y1 > y0 ? true -> native_fill(x0, y0, x1 - x0, y1 - y0, col) | false -> 0
 disc(cx:I, cy:I, r:I, col:I) = fold(0, 0 - r..r, (z, dy) -> (ox = m.sqrt_floor(r * r - dy * dy); clipfill(cx - ox, cy + dy, 2 * ox + 1, 1, col)))
 
+# ------------------------------------------------------------------------------ saves: what was done
+# A save is the seed and the list of what the player did (axiom.game.log), not the world. Every
+# rule here is whole-number math on a seeded calendar, so the same actions from the same seed always
+# give exactly the same world: loading starts the world from the seed and does every action again,
+# in order (replay). Each action the player takes is an entry {what, arg}: the thing acted on and
+# its number (a book, a tree, a plot, a season), or for a cut the place along the trunk (mm), so
+# replaying needs neither the view nor the aim. Reading the note and walking are not actions; the
+# clock moves only with actions. After every check_every()-th action the log holds the world's hash,
+# so a replay that comes out different (a rule changed since the save was made) is caught there.
+# The log lives in device file 1 and grows with the game: each action adds its entry (four words)
+# and the place where the player stands, so a game left any time comes back where it was.
+# The same entries are what co-op players will send each other over DHMP (lockstep), see
+# docs/GAME_ENGINE.md "Saves".
+save_file() = 1
+game_id() = 1347571523
+rules() = 1
+check_every() = 8
+# The words that make the world (see the game state words): not what is on the screen (the note,
+# the day's card, a spoken line, the target), the sound, the bloom radii (they grow with the frame
+# time), the animations, or the save's own counters.
+world_word(i:I) = i <= 10 or i == 16 or i == 17 or i == 22 or (i >= 36 and i <= 67) or (i >= 71 and i <= 90)
+world_hash() = log.hash_words([st(i) | i <- 0..90, world_word(i)])
+# Where the player stands and looks (the save head's own words: 1, then x, z, turn, pitch).
+pose() = [1, native_get(0), native_get(1), native_get(2), native_get(3)]
+# The player does something: the action, then its entry in the log (and the save).
+perform(what:I, arg:I) =
+  a = do(what, arg);
+  what >= 2 ? true -> logged(what, arg) | false -> 0
+logged(what:I, arg:I) =
+  n = st(92) + 1;
+  a = put(92, n);
+  b = remember(log.action(n, 0, what, arg));
+  c = log.check_due(n, check_every()) ? true -> remember(log.check_of(n, world_hash())) | false -> 0;
+  st(93) == 1 ? true -> put(93, store.keep_own(save_file(), pose())) | false -> 0
+remember(e:{seq:I, player:I, what:I, arg:I}) =
+  k = st(91);
+  a = put(91, k + 1);
+  st(93) == 1 ? true -> put(93, store.append(save_file(), k, e)) | false -> 0
+start_log() =
+  a = put(91, 0); b = put(92, 0); c = put(94, 0);
+  d = put(93, store.start(save_file(), log.head(game_id(), rules(), st(16), 0, 1, check_every(), pose())));
+  native_set(6, 1)
+# At the start: the saved game when there is one, else a new one.
+load_or_new() =
+  ws = store.read(save_file());
+  log.valid(ws, game_id()) ? true -> load(ws) | false -> new_game(native_us())
+load(ws:Seq[I]) =
+  es = log.entries(ws);
+  a = world_from(log.seed_of(ws) - 1);
+  bad = replay(es);
+  own = log.own_of(ws);
+  b = own[0] == 1 ? true -> (p = native_set(0, own[1]); q = native_set(1, own[2]); r = native_set(2, own[3]); native_set(3, own[4])) | false -> 0;
+  c = put(91, len(es)); d = put(92, log.last_seq(es)); e = put(93, 1); f = put(94, bad);
+  # what the replay left on the screen goes; the day's card shows where the game stands
+  g = put(15, 0); h = put(68, 0); i = put(11, 2); j = put(12, now_ms());
+  bad > 0 ? true -> (>Out "save: the world after action " ++ enc(Dec, bad - 1) ++ " is not the one saved (did a rule change?)\n"; native_set(6, 1)) | false -> native_set(6, 1)
+# Does the actions again, in order, from the world as it is; answers the check that failed first:
+# the action it follows + 1 (0: every check matched).
+replay(es:Seq[{seq:I, player:I, what:I, arg:I}]) =
+  fold(0, es, (bad, e) -> log.is_check(e) ? true -> (bad == 0 and e.arg != world_hash() ? true -> e.seq + 1 | false -> bad)
+                                           | false -> (a = do(e.what, e.arg); bad))
+# For the save tests (key B): a scripted game from seed 4242, day 1's chores, the woodcutting and
+# the garden, a night, a jump to fall, more chores and another night. Each step is [what, arg].
+script() =
+  [[5, 0], [6, 0], [8, 0], [8, 1], [2, 0], [2, 0], [8, 2], [2, 0], [4, 0], [3, 0], [4, 0], [3, 0], [3, 0],
+   [16, 0], [17, 0], [17, 0], [9, 0], [10, 1500], [10, 3000], [11, 0], [11, 1], [12, 0], [12, 0], [13, 0], [12, 0],
+   [12, 0], [14, 0], [7, 0], [17, 1], [17, 1], [19, 2], [5, 0], [6, 0], [18, 0], [4, 0], [3, 0], [3, 0], [7, 0]]
+# Plays the script as the player would (do, then the log's entries) and answers the entries.
+played(seed:I) =
+  a = world_from(seed);
+  r = fold({n: 0, es: [log.check_of(0, 0)]}, script(), (acc, s) -> (
+    b = do(s[0], s[1]); n = acc.n + 1;
+    e = log.action(n, 0, s[0], s[1]);
+    {n: n, es: log.check_due(n, check_every()) ? true -> acc.es ++ [e, log.check_of(n, world_hash())] | false -> acc.es ++ [e]}));
+  [r.es[k as N] | k <- 1..len(r.es) - 1]
+# Case 53: the script's log, as the words of a save file, holds every action and check.
+save_case(c:I) =
+  c ? 53 -> (es = played(4242); ws = log.to_words(game_id(), rules(), st(16), 1, check_every(), pose(), es);
+             log.valid(ws, game_id()) and len(log.actions(log.entries(ws))) == len(script()) and len(es) == len(script()) + len(script()) // check_every()) |
+      # 54: replayed from those words, the world is the one played, every check matches
+      54 -> (es = played(4242); h = world_hash(); ws = log.to_words(game_id(), rules(), st(16), 1, check_every(), pose(), es);
+             a = world_from(log.seed_of(ws) - 1); h0 = world_hash(); bad = replay(log.entries(ws));
+             bad == 0 and world_hash() == h and h != h0) |
+      # 55: one action changed (the tin taken becomes a log from the woodbox): the first check fails
+      _ -> (es = played(4242); a = world_from(4241);
+            bad = replay([k == 0 ? true -> log.action(1, 0, 4, 0) | false -> es[k as N] | k <- 0..len(es) - 1]);
+            bad == check_every() + 1)
+
 # ------------------------------------------------------------------------------ performance tests (key B)
 # Every action and every engine method, timed in the game itself (wherever it runs: the browser, a
 # phone, node in CI). Key B (or ?bench=1 in the page) saves the game, runs each case from a fixed
@@ -699,7 +795,7 @@ disc(cx:I, cy:I, r:I, col:I) = fold(0, 0 - r..r, (z, dy) -> (ox = m.sqrt_floor(r
 # shows the table; the same lines go to the output, ending "bench: P passed, F failed". A case fails
 # when its mean is over its budget, or when an action was refused (it measured the wrong path).
 # Results: word 199 the number of cases, 200 + 3 * c: mean us, budget us, 1 if refused.
-bench_cases() = 52
+bench_cases() = 55
 # Views: x, z, turn, pitch (indoors, wide outdoors, trees, garden, chopping block, pond, door).
 view_of(k:I) = k ? 0 -> [500, 900, 1700, 3896] | 1 -> [0 - 5200, 0 - 8200, 350, 4000] | 2 -> [2000, 0 - 5500, 1300, 3946] | 3 -> [0 - 4200, 0 - 2400, 2048, 3700] |
                    4 -> [3500, 0 - 3500, 3496, 3800] | 5 -> [3400, 600, 600, 3700] | _ -> [0, 0, 2500, 3600]
@@ -728,9 +824,11 @@ case_name(c:I) : Text =
       39 -> "action: sweep the leaves" | 40 -> "action: go to bed" | 41 -> "action: take seeds" | 42 -> "action: dig a plot" |
       43 -> "action: sow" | 44 -> "action: harvest" | 45 -> "action: fell a tree" | 46 -> "action: cut the trunk" |
       47 -> "action: pick up a section" | 48 -> "action: drag the crown away" | 49 -> "action: round onto the block" | 50 -> "action: split a round" |
-      51 -> "action: take a half" | _ -> "action: take quarters"
-case_reps(c:I) = c ? 17 -> 2 | 18 -> 4 | 20 -> 1 | _ -> (c < 18 ? true -> 20 | false -> (c < 31 ? true -> 8 | false -> 4))
-case_budget(c:I) = c < 18 ? true -> method_budget(c) | false -> (c < 21 ? true -> (c ? 18 -> 120000 | 19 -> 15000 | _ -> 300000) | false -> (
+      51 -> "action: take a half" | 52 -> "action: take quarters" |
+      53 -> "save: play and log 38 actions" | 54 -> "save: replay them from the file's words" | _ -> "save: a changed action is caught"
+case_reps(c:I) = c ? 17 -> 2 | 53 -> 2 | 54 -> 2 | 55 -> 2 | 18 -> 4 | 20 -> 1 | _ -> (c < 18 ? true -> 20 | false -> (c < 31 ? true -> 8 | false -> 4))
+case_budget(c:I) = c > 52 ? true -> 150000 | false -> case_budget0(c)
+case_budget0(c:I) = c < 18 ? true -> method_budget(c) | false -> (c < 21 ? true -> (c ? 18 -> 120000 | 19 -> 15000 | _ -> 300000) | false -> (
   c < 31 ? true -> 45000 | false -> (c == 31 or c == 40 ? true -> 25000 | false -> (c == 44 ? true -> 250000 | false -> 150000))))
 method_budget(c:I) = c ? 3 -> 3000 | 4 -> 5000 | 13 -> 5000 | 14 -> 5000 | 15 -> 2000 | 17 -> 10000 | _ -> 1000
 # Where a case starts: phase 0 sets it up (rep i), phase 1 is the timed body, 1 when it did its work.
@@ -762,11 +860,12 @@ aim_at_trunk() =
 case_body(c:I, i:I) =
   x = native_get(0); z = native_get(1); yaw = native_get(2);
   c < 21 ? true -> (method(c, x, z, yaw) >= 0 - 999999999 ? true -> 1 | false -> 0) | false -> (
-    c < 31 ? true -> (f = gpu_draw(); 1) | false -> (
+    c < 31 ? true -> (f = gpu_draw(); 1) | false -> (c > 52 ? true -> (save_case(c) ? true -> 1 | false -> 0) | false -> (
       m0 = st(1); d0 = st(0); n0 = st(11);
-      a = do(action_what(c), 0);
+      w = action_what(c);
+      a = do(w, w == 10 ? true -> aimed_s() | false -> 0);
       f = gpu_draw();
-      st(1) > m0 or st(0) > d0 or st(11) != n0 ? true -> 1 | false -> 0))
+      st(1) > m0 or st(0) > d0 or st(11) != n0 ? true -> 1 | false -> 0)))
 action_what(c:I) = c ? 31 -> 1 | 32 -> 8 | 33 -> 2 | 34 -> 5 | 35 -> 6 | 36 -> 4 | 37 -> 3 | 38 -> 3 | 39 -> 18 | 40 -> 7 |
   41 -> 16 | 42 -> 17 | 43 -> 17 | 44 -> 17 | 45 -> 9 | 46 -> 10 | 47 -> 11 | 48 -> 15 | 49 -> 12 | 50 -> 12 | 51 -> 13 | _ -> 14
 method(c:I, x:I, z:I, yaw:I) =
@@ -803,15 +902,15 @@ draw_bench() =
   n = st(199);
   failed = len([c | c <- 1..n, not bench_ok(c)]);
   h = txt.draw("Performance: " ++ enc(Dec, n - failed) ++ " of " ++ enc(Dec, n) ++ " within budget (tap to close)", 40, 24, 4, failed > 0 ? true -> 4280163016 | false -> 4280839680, 3, fw(), fh());
-  fold(0, 1..n, (z, c) -> (col = (c - 1) // 26; row = (c - 1) % 26;
+  fold(0, 1..n, (z, c) -> (col = (c - 1) // 28; row = (c - 1) % 28;
     t = case_name(c) ++ "  " ++ ms_text(st(200 + 3 * c)) ++ " / " ++ ms_text(st(201 + 3 * c)) ++ (st(202 + 3 * c) == 1 ? true -> " refused" | false -> "");
-    txt.draw(t, 40 + 940 * col, 90 + 37 * row, 3, bench_ok(c) ? true -> 4280839680 | false -> 4280163016, 1, fw(), fh())))
+    txt.draw(t, 40 + 940 * col, 90 + 35 * row, 3, bench_ok(c) ? true -> 4280839680 | false -> 4280163016, 1, fw(), fh())))
 
 # ------------------------------------------------------------------------------ entries
 ui_init() =
   a = gfx.make_tables(tb());
   b = native_set(16, 1);
-  new_game(native_us())
+  load_or_new()
 ui_frame() =
   now = native_us() // 1000;
   dt = m.clamp(now - native_get(5), 0, 100);
@@ -840,7 +939,7 @@ ui_key(k:I, action:I, repeat:I, mods:I) =
   keys = native_get(4);
   action == 0 ? true -> (
     held = b > 0 and bit(keys, b) == 0 ? true -> native_set(4, keys + b) | false -> 0;
-    k >= 49 and k <= 52 and repeat == 0 ? true -> set_season(k - 49) | false -> (k == 66 and repeat == 0 ? true -> bench() | false -> (
+    k >= 49 and k <= 52 and repeat == 0 ? true -> perform(19, k - 49) | false -> (k == 66 and repeat == 0 ? true -> bench() | false -> (
     (k == 69 or k == 11 or k == 2) and repeat == 0 ? true -> act() | false -> (k == 3 and (st(11) == 1 or st(11) == 4) ? true -> (a = put(11, 0); native_set(6, 1)) | false -> 0)))
   ) | false -> (b > 0 and bit(keys, b) == 1 ? true -> native_set(4, keys - b) | false -> 0)
 # Pointer: drag on the left third to walk (a stick), elsewhere to look; a tap acts.
@@ -859,7 +958,7 @@ touch(x:I, y:I, phase:I) =
     1 -> (tap = native_get(12) < 6; u = native_set(6, 1);
           a = native_set(7, 0); b = native_set(13, 0); c = native_set(14, 0);
           sb = bar_hit(native_get(8), native_get(9));
-          tap ? true -> (sb >= 0 ? true -> set_season(sb) | false -> act()) | false -> 0) |
+          tap ? true -> (sb >= 0 ? true -> perform(19, sb) | false -> act()) | false -> 0) |
     _ -> (a = native_set(7, 0); b = native_set(13, 0); native_set(14, 0))
 # Sound: the host asks for n samples at app-buffer word at.
 ui_audio(n:I, at:I) = snd.ambience(n, at, 28, st(25), st(26), st(27))

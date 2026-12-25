@@ -70,18 +70,25 @@ export function browserDevice({ app = 'axiom', scale = () => 1 } = {}) {
   const key = (f) => `axiom-file:${app}:${f}`;
   let storage = null;
   try { storage = typeof localStorage !== 'undefined' ? localStorage : null; } catch { storage = null; }
+  // Files read once are kept decoded (cache), so reading a file word by word costs one decode, not
+  // one per word; every write and delete goes through save/remove below and keeps the cache right.
+  const cache = new Map();
   const load = (f) => {
+    if (cache.has(f)) return cache.get(f);
     const t = storage?.getItem(key(f));
     if (t === null || t === undefined) return null;
     const bytes = Uint8Array.from(atob(t), (ch) => ch.charCodeAt(0));
-    return new BigInt64Array(bytes.buffer);
+    const words = new BigInt64Array(bytes.buffer);
+    cache.set(f, words);
+    return words;
   };
   const save = (f, words) => {
     const bytes = new Uint8Array(words.buffer);
     let s = '';
     for (const b of bytes) s += String.fromCharCode(b);
-    try { storage.setItem(key(f), btoa(s)); return true; } catch { return false; }
+    try { storage.setItem(key(f), btoa(s)); cache.set(f, words); return true; } catch { cache.delete(f); return false; }
   };
+  const remove = (f) => { cache.delete(f); storage.removeItem(key(f)); };
   const files = () => {
     const out = [];
     for (let i = 0; i < (storage?.length ?? 0); i++) {
@@ -139,7 +146,7 @@ export function browserDevice({ app = 'axiom', scale = () => 1 } = {}) {
       }
       case 21: {                                             // device_file_delete(f)
         if (!load(n)) return 0n;
-        storage.removeItem(key(n));
+        remove(n);
         return 1n;
       }
       case 22: return placeOn(n === 1);                      // device_place_on(on)
