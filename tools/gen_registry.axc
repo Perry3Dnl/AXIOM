@@ -288,7 +288,7 @@ gen_c(g:Registry) : Text =
          "/* offers() services: the enum lives in axiom_runtime.h; these fail the build on drift. */"] ++
         ["_Static_assert(" ++ req(b,r,"c_name") ++ " == " ++ num(code(b,r)) ++ ", \"registry: service " ++ name(b,r) ++ "\");" | r <- active(b,g.services)] ++
         ["", "/* App calls (opcode APP): the code is the APP instruction's u operand. */"] ++
-        ["#define AX_APP_" ++ uppercase(name(b,r)) ++ " " ++ num(code(b,r)) ++ "u   /* arity " ++ num(arity(b,r)) ++ " */" | r <- active(b,g.apps)] ++
+        ["#define AX_APP_" ++ uppercase(name(b,r)) ++ " " ++ num(code(b,r)) ++ "u   /* arity " ++ num(arity(b,r)) ++ " */" | r <- active(b,g.apps), has_text(c_apps(), name(b,r))] ++
         ["", "#endif", ""])
 # Lexicographic UTF-8 byte order is also Unicode code point order.
 less(a:Seq[N], b:Seq[N]) =
@@ -420,3 +420,9 @@ main =
   fix = len(args) == 1 and prefix(args[0],"--fixtures=");
   need args == ([] : Seq[Text]) or args == ["--check"] or fix !Parse;
   fix ? true -> (a = bt(args[0]); fixtures(text(slice(a,11,len(a))))) | false -> generate(len(args) > 0)
+# The app calls the C engine (axiom_adapter/axiom_vm2.c) runs. Only these get a define in its header:
+# a new capability is run by axs, so it changes the registry and the JSON tables, never C code.
+c_apps() : Seq[Text] = ["native_get", "native_set", "native_load", "native_store", "native_clear", "native_fill", "native_frame", "native_ms", "native_us",
+  "device_sensor_on", "device_sensor", "device_sensor_state", "device_screen", "device_screen_state", "device_file_size", "device_file_next",
+  "device_file_read", "device_file_write", "device_file_delete", "device_file_state", "device_place_on", "device_place", "device_place_state"]
+has_text(xs:Seq[Text], x:Text) = len([1 | y <- xs, y == x]) > 0
