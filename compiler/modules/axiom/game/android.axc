@@ -6,7 +6,7 @@
 # has none of them, and the WebAssembly target fails every native_c, so only the .so runs this.
 #
 # The game's main drives it (the host cannot call the game, so the game calls the host):
-#   main = (s = until(k -> false, k -> app_step(k), droid.start(), droid.forever()); 0)
+#   main = (s = until(k -> false, k -> app_step(k), droid.start(1920, 1080), droid.forever()); 0)
 #   app_step(k) = (p = droid.poll(); ... ui_gpu/ui_init/ui_touch for p ...; droid.show(ui_frame()))
 # poll waits (sleeping) until there is a window, the app is in front and the card is ready, then
 # answers what happened since the last call; show draws when the app drew something new.
@@ -130,6 +130,8 @@ h_wh() = 28
 h_nv() = 29
 h_bgc() = 30
 h_drawn() = 31
+h_rw() = 32
+h_rh() = 33
 h_loc() = 40
 # Scratch bytes: 0..255 small answers and attribute lists (32-bit words 0..63), 1024 the source
 # pointer (64-bit word 128) and 1040 its length (32-bit word 260), 1280 the 32 slots (32-bit words
@@ -233,6 +235,7 @@ gl_make() =
   bt = texture(0);
   h = c6(f_gl_tex_storage(), 3553, 1, 33339, 1024, 192, 0);
   ft = texture(1);
+  ft2 = fold(0, [10241, 10240], (z, pn) -> c3(f_gl_tex_param(), 3553, pn, 9729));
   k = c5(f_gl_tex_storage(), 3553, 1, 32856, hv(h_fw()), hv(h_fh()));
   l = sethv(h_buftex(), bt); m = sethv(h_frametex(), ft);
   n = c2(f_gl_pixel_store(), 3317, 4);
@@ -244,17 +247,17 @@ gl_make() =
   va = (u = c2(f_gl_gen_arrays(), 1, addr_scratch()); c1(f_gl_bind_array(), get32(0)));
   w = say("graphics ready, scene program " ++ num(sp));
   sethv(h_ready(), 1)
-# The frame size for a window ww x wh: its shape, at most 720 rows (a phone's card draws that many
-# 30 times a second), the width a multiple of 4 and at most 2048.
-frame_h(ww:I, wh:I) = (h0 = (wh < 720 ? true -> wh | false -> 720); w0 = ww * h0 // wh; w0 > 2048 ? true -> 2048 * wh // ww | false -> h0)
-frame_w(ww:I, wh:I) = (ch = frame_h(ww, wh); (ww * ch // wh) // 4 * 4)
+# The size the card draws: the frame's shape, at most 720 rows (a phone's card draws that many 30
+# times a second), the width a multiple of 4. The screen scales it to the window.
+card_h() = (hv(h_fh()) < 720 ? true -> hv(h_fh()) | false -> 720)
+card_w() = (hv(h_fw()) * card_h() // hv(h_fh())) // 4 * 4
 # A window came: its buffers get the frame's size (the screen scales them), then a surface on it.
 surface_make(win:I) =
   ww = c1(f_win_w(), win); wh = c1(f_win_h(), win);
-  cw = frame_w(ww, wh); ch = frame_h(ww, wh);
-  same = hv(h_fw()) == cw and hv(h_fh()) == ch;
-  a = (hv(h_fw()) == 0 ? true -> (b = c2(0, cw, ch); d = sethv(h_fw(), cw); sethv(h_fh(), ch)) | false -> 0);
-  e = c4(f_win_geometry(), win, hv(h_fw()), hv(h_fh()), 0);
+  cw = card_w(); ch = card_h();
+  same = hv(h_rw()) == cw and hv(h_rh()) == ch;
+  a = sethv(h_rw(), cw); b = sethv(h_rh(), ch);
+  e = c4(f_win_geometry(), win, cw, ch, 0);
   s = c4(f_egl_surface(), hv(h_dpy()), hv(h_cfg()), win, 0);
   g = c4(f_egl_current(), hv(h_dpy()), s, s, hv(h_ctx()));
   i = c2(f_egl_interval(), hv(h_dpy()), 1);
@@ -262,7 +265,7 @@ surface_make(win:I) =
   o = (hv(h_ready()) == 0 ? true -> gl_make() | false -> 0);
   p = sethv(h_again(), 1);
   q = sethv(h_size_new(), (same ? true -> 0 | false -> 1));
-  say("window " ++ num(ww) ++ " x " ++ num(wh) ++ ", frame " ++ num(hv(h_fw())) ++ " x " ++ num(hv(h_fh())))
+  say("window " ++ num(ww) ++ " x " ++ num(wh) ++ ", card " ++ num(cw) ++ " x " ++ num(ch) ++ ", frame " ++ num(hv(h_fw())) ++ " x " ++ num(hv(h_fh())))
 surface_drop() =
   d = hv(h_dpy()); s = hv(h_surf());
   s == 0 ? true -> 0 | false ->
@@ -281,8 +284,10 @@ follow() =
 export forever() : N = 1000000000000000
 # True only inside the Android library: there the activity came before the program started.
 export here() : B !Range >Platform = mail(0) != 0
-# Once, on the program's own thread: its looper (for the input queue) and EGL.
-export start() : I !Range >Platform =
+# Once, on the program's own thread: the app's frame (w x h, as the page gives it in a browser), a
+# looper (for the input queue) and EGL.
+export start(w:I, h:I) : I !Range >Platform =
+  f = c2(0, w, h); g = sethv(h_fw(), w); k = sethv(h_fh(), h);
   a = sethv(h_looper(), c1(f_looper_prepare(), 1));
   b = say("EXONOMS host started");
   egl_open()
@@ -327,7 +332,7 @@ export poll() : Poll !Bound !Div0 !Oob !Range >Platform =
   a = sethv(h_size_new(), 0);
   init = hv(h_inited()) == 0;
   b = sethv(h_inited(), 1);
-  {fresh: fresh or init, init: init, w: hv(h_fw()), h: hv(h_fh()), touches: touches()}
+  {fresh: fresh or init, init: init, w: hv(h_rw()), h: hv(h_rh()), touches: touches()}
 
 # ------------------------------------------------------------------ drawing (as gpu.mjs draw)
 v6(at:I, x:I, y:I, u:I, v:I, z:I, face:I) =
@@ -357,7 +362,7 @@ uniforms(p:I, used:I, isscene:B) =
   isscene ? false -> 0 | true ->
   (d = c2(f_gl_uniform1i(), hv(h_loc() + 1), 0);
    e = c2(f_gl_uniform1i(), hv(h_loc() + 2), used);
-   g = c2(f_gl_uniform1i(), hv(h_loc() + 3), hv(h_fh()));
+   g = c2(f_gl_uniform1i(), hv(h_loc() + 3), hv(h_rh()));
    k = fold(0, 0..31, (z, i) -> put32(320 + i, native_get(i)));
    c3(f_gl_uniform1iv(), hv(h_loc() + 4), 32, addr_scratch() + 1280))
 draw_scene(used:I, solid:I, nv:I) =
@@ -417,7 +422,7 @@ export show(drew:I) : I !Range >Platform >AppState @AppState @Clock =
    d = sethv(h_again(), 0);
    d1 = native_set(28, s);
    cw = hv(h_fw()); ch = hv(h_fh());
-   e = c4(f_gl_viewport(), 0, 0, cw, ch);
+   e = c4(f_gl_viewport(), 0, 0, hv(h_rw()), hv(h_rh()));
    g = c1(f_gl_clear(), 16640);
    h = (s > 0 and replay ? true -> scene_pass(hv(h_used()), hv(h_solid()), hv(h_nv()), hv(h_bgc())) | false ->
         (s > 0 ? true ->
