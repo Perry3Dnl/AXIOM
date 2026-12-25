@@ -1,0 +1,45 @@
+t => axiom.test#fffa9012b3381fdb >Out
+q => axiom.quaternion#b79f13823c6b3c1d
+
+# Failure arms separate the named !ZeroQuaternion (1) from !Div0 (2) and from
+# success (4), proving the declared failure rather than only an exit status.
+# Failure arms compile for Linux executables only, so this check lives in the
+# native test directory; quaternion_test.axc stays portable to WebAssembly.
+inverse_arm(a:q.Quaternion) : I =
+  q.inverse(a) ? !ZeroQuaternion -> 1 | !Div0 -> 2 | v -> 4
+
+add_arm(a:q.Quaternion, b:q.Quaternion) : I =
+  q.add(a, b) ? !Div0 -> 2 | v -> 4
+
+subtract_arm(a:q.Quaternion, b:q.Quaternion) : I =
+  q.subtract(a, b) ? !Div0 -> 2 | v -> 4
+
+multiply_arm(a:q.Quaternion, b:q.Quaternion) : I =
+  q.multiply(a, b) ? !Div0 -> 2 | v -> 4
+
+conjugate_arm(a:q.Quaternion) : I =
+  q.conjugate(a) ? !Div0 -> 2 | v -> 4
+
+norm_arm(a:q.Quaternion) : I =
+  q.norm(a) ? !Div0 -> 2 | v -> 4
+
+main = (
+  zero = q.from_ints(0, 0, 0, 0);
+  q1 = {w:{num:1, den:2}, x:{num:1, den:3}, y:{num:0 - 2, den:5}, z:{num:3, den:7}};
+  q2 = {w:{num:0 - 3, den:2}, x:{num:2, den:7}, y:{num:5, den:3}, z:{num:0 - 1, den:4}};
+  # Zero with an unreduced positive denominator: still the zero quaternion.
+  uz = {w:{num:0, den:4}, x:{num:0, den:1}, y:{num:0, den:1}, z:{num:0, den:1}};
+  # A component with den == 0 is not a rational; every operation rejects it.
+  bad = {w:{num:1, den:0}, x:{num:0, den:1}, y:{num:0, den:1}, z:{num:0, den:1}};
+
+  t.report("axiom.quaternion failures", [
+    t.eq_int("inverse(zero) fails !ZeroQuaternion", inverse_arm(zero), 1),
+    t.eq_int("inverse(unreduced zero) fails !ZeroQuaternion", inverse_arm(uz), 1),
+    t.eq_int("inverse of a nonzero quaternion succeeds", inverse_arm(q2), 4),
+    t.eq_int("inverse with den == 0 fails !Div0", inverse_arm(bad), 2),
+    t.eq_int("add rejects den == 0", add_arm(bad, q1), 2),
+    t.eq_int("subtract rejects den == 0", subtract_arm(q1, bad), 2),
+    t.eq_int("multiply rejects den == 0", multiply_arm(q1, bad), 2),
+    t.eq_int("conjugate rejects den == 0", conjugate_arm(bad), 2),
+    t.eq_int("norm rejects den == 0", norm_arm(bad), 2)
+  ]))
