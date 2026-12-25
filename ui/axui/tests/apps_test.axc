@@ -11,7 +11,7 @@ main =
   u = compileapp(u0); ue = emitapp(u.a, u.r.es);
   a1 = same("ui_test report", fulltext(u.a, u.r, ue.s, ue.em), gold("ui_test.report"));
   a2 = same("ui_test json", reportjson(u.a, u.r) ++ [10], gold("ui_test.json"));
-  a3 = same("ui_test native program", ue.src, gold("ui_test.axc"));
+  a3 = same("ui_test native program", ue.src, gold("ui_test.program"));
   a4 = same("ui_test --explain 1..132", catb([explaintext(u0, l) | l <- 1..132]), gold("explain.all"));
   a5 = fold(0, ["button", "link", "screen", "card", "body", "title"], (z, s) -> z + same("ui_test --uses " ++ s, usestext(u0, tb(s)), gold("uses." ++ s)));
   a6 = same("--theme axiom.theme", themeindex(loadtheme(findtheme(tb("axiom.theme"), tb("<command line>"), 0, [tb("ui/themes")]), tb("axiom.theme"))) ++ [10], gold("theme.index"));
@@ -19,6 +19,6 @@ main =
   d = compileapp(d0); de = emitapp(d.a, d.r.es);
   b1 = same("demo report", fulltext(d.a, d.r, de.s, de.em), gold("demo.report"));
   b2 = same("demo json", reportjson(d.a, d.r) ++ [10], gold("demo.json"));
-  b3 = same("demo native program", de.src, gold("demo.axc"));
+  b3 = same("demo native program", de.src, gold("demo.program"));
   b4 = same("demo html", renderhtml(d.a, d.r.es), gold("demo.html"));
   0
