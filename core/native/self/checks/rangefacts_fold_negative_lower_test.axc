@@ -1,0 +1,6 @@
+# checker case (range facts, manual §3): fold over -3..3: the element is not N
+#> line 5:50: index is I and not proven >= 0 (manual 3: needs a fact or as N)
+#>   needs i >= 0; known: s >= 0, i >= -3, i <= 3; not ruled out: i = -1, s = 0
+#exit 1
+f(xs:Seq[N]) = fold(0, 0 - 3..3, (s, i) -> s + xs[i])
+main = >Out (f([5, 7, 11]) ? !Div0 -> "x" | v -> enc(Json, v))

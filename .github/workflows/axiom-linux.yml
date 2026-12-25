@@ -35,7 +35,7 @@ jobs:
           H="$PWD/axiom_adapter/axiom-host"
           for t in run_module_tests test_modules_v2 test_annex test_budget test_context \
                    test_axfacts test_describe test_file_read test_flow test_offers test_prune \
-                   test_rangefacts test_trace native_smoke test_diagnostics; do
+                   test_trace native_smoke test_diagnostics; do
             echo "::group::$t"; env -u DISPLAY python3 "compiler/tests/$t.py" "$H"; echo "::endgroup::"
           done
           python3 compiler/tests/test_lincert.py

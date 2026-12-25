@@ -1,0 +1,6 @@
+# checker case (range facts, manual §3): fold over k..2 with k : I: the index is not proven >= 0
+#> line 5:51: index is I and not proven >= 0 (manual 3: needs a fact or as N)
+#>   needs i >= 0; known: s >= 0, i >= k, i <= 2; not ruled out: i = -1, k = -1, s = 0
+#exit 1
+f(xs:Seq[N], k:I) = fold(0, k..2, (s, i) -> s + xs[i])
+main = >Out (f([1], 0) ? !Div0 -> "x" | v -> enc(Json, v))

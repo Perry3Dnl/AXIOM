@@ -35,7 +35,7 @@ This is checker-only (no opcode, no change to generated code): it removes casts 
 lets the checker prove indexes in range (`fold(0, 0..len(xs) - 1, (s, i) -> s + xs[i])` has no `!Oob`).
 It is sound because a lambda only sees immutable bindings, the same ones a and b are stated in.
 A range bound to a name first, or a named definition passed instead of a lambda, gets no facts (unchanged).
-Tests: `compiler/tests/test_rangefacts.py` (17 checks). Euler 72's solver no longer has the `need`.
+Tests: `compiler/tests/native/rangefacts_test.axc` (6 run-time checks) and 12 checker cases `core/native/self/checks/rangefacts_*_test.axc`. Euler 72's solver no longer has the `need`.
 
 ## Independent verification (`verify_test.axc`, EXONOMS)
 

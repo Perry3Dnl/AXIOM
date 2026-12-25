@@ -1,0 +1,5 @@
+# checker case (range facts, manual §3): fold over 0..len(xs): !Oob stays possible
+#> line 5:30: unreachable arm: the subject cannot fail !Div0 (its failures: ['!Oob'])
+#exit 1
+f(xs:Seq[N]) = fold(0, 0..len(xs), (s, i) -> s + xs[i])
+main = >Out (f([5, 7, 11]) ? !Div0 -> "x" | v -> enc(Json, v))
