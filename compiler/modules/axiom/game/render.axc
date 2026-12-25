@@ -1431,6 +1431,30 @@ shade_flat(fa:I, tl:I, pa:I, wx:I, wy:I, wz:I) =
   sl = gsunlit(pa, px + nx // 8, py + ny // 8, pz + nz // 8);
   lit = gmin(gld(fa + 7) * (1024 - ao) // 1024 + stove + window + gld(fa + 34) * sl // 1024, 1400);
   grgb(gmin(gld(fa + 4) * lit // 1024, 255), gmin(gld(fa + 5) * lit // 1024, 255), gmin(gld(fa + 6) * lit // 1024, 255))
+# The watercolour on snow (see shade_lit), worked out only where snow is drawn.
+gswash(tt:I, wx:I, wy:I, wz:I, u:I, v:I, fa:I, ed:I, rim:I) =
+  qa = wx + wy // 2 + 1048576; qb = wz - wy // 3 + 1048576;
+  big = gwash(tt, qa, qb, 1400, 7) - 128;
+  sblot = gwash(tt, qa, qb, 260, 911) - 128;
+  sfine = gwash(tt, qa + qb // 2, qb - qa // 3 + 1048576, 70, 511) - 128;
+  srim = ed == 5 ? true -> grelu(110 - gedist(u, v, gld(fa + 17), gld(fa + 18), 0)) | false -> 0;
+  gclamp(40 + grelu(big) * 3 // 2 + sblot // 2 + sfine // 3 + rim * 3 + srim * 3 // 2, 0, 400)
+# How much drift or frost covers a point outdoors in the snow (0..256; sy: the snow's top).
+gdrift(tt:I, wx:I, wy:I, wz:I, sy:I) =
+  qh = wx + wz + 1048576; hgt = wy - sy;
+  lump = gwash(tt, qh, 1048576, 900, 41); rag = gwash(tt, qh, wy + 1048576, 90, 77);
+  top = 20 + lump * 300 // 255 + (rag - 128) * 3 // 8;
+  drift = gclamp((top - hgt) * 256 // 40, 0, 256);
+  speck = gwash(tt, qh, wy + 1048576, 45, 123);
+  fr0 = gclamp(256 - (hgt - top) * 256 // 260, 0, 256);
+  frost = gclamp((fr0 - speck * 3 // 2) * 3, 0, 170);
+  gmax(drift, frost)
+# The light lines on water (ripples, broken into dashes, and the rings of falling rain).
+gglint(tt:I, wx:I, wz:I, pa:I) =
+  ck = gclock();
+  rp = (wz + (gwash(tt, wx + ck // 90 + 1048576, wz + 1048576, 600, 55) - 128) * 2 + ck // 40 + 1048576) % 230;
+  rings = gld(pa + 60) > 0 ? true -> gring(tt, wx, wz) | false -> 0;
+  gmax(rings, rp < 7 and gwash(tt, wx * 3 + ck // 25 + 1048576, wz + 1048576, 240, 91) > 120 ? true -> 150 | false -> 0)
 shade_lit(x:I, y:I, u:I, v:I, z:I, fa:I, tl:I, pa:I, tt:I, wx:I, wy:I, wz:I, pg:I, inf:I) =
   nx = gld(fa + 28); ny = gld(fa + 29); nz = gld(fa + 30);
   # lift the point off its face a little, so its own surface doesn't shadow it
@@ -1439,7 +1463,8 @@ shade_lit(x:I, y:I, u:I, v:I, z:I, fa:I, tl:I, pa:I, tt:I, wx:I, wy:I, wz:I, pg:
   ins = gld(fa + 35);
   # (snow, tone over 1024, takes a quarter of the occlusion: it would hatch its own edges dark)
   ao = gmin(pass % 1024 + groom_ao(pa, wx, wy, wz, nx, ny, nz) * ins, 900) // (1 + 3 * gmin(grelu(gld(fa + 3) - 1024), 1));
-  stove = gpoint(gld(pa + 7) * gflick(tt) // 256, nx, ny, nz, gld(pa + 4) - wx, gld(pa + 5) - wy, gld(pa + 6) - wz) * (1 - pass // 1024 % 2) * ins;
+  # (each effect below is worked out only where it shows: a branch, so the card skips the rest)
+  stove = ins * gld(pa + 7) > 0 ? true -> gpoint(gld(pa + 7) * gflick(tt) // 256, nx, ny, nz, gld(pa + 4) - wx, gld(pa + 5) - wy, gld(pa + 6) - wz) * (1 - pass // 1024 % 2) | false -> 0;
   window = gpoint(gld(pa + 11), nx, ny, nz, gld(pa + 8) - wx, gld(pa + 9) - wy, gld(pa + 10) - wz) * (1 - pass // 2048 % 2) * ins;
   sl = gsunlit(pa, px + nx // 8, py + ny // 8, pz + nz // 8);
   sun = gld(fa + 34) * sl // 1024 * (1024 - ao // 2) // 1024;
@@ -1474,8 +1499,8 @@ shade_lit(x:I, y:I, u:I, v:I, z:I, fa:I, tl:I, pa:I, tt:I, wx:I, wy:I, wz:I, pg:
   edge = gedge(u, v, gld(fa + 17), gld(fa + 18), fp, fr, ed);
   # light without ink: the sun's shafts through the air (god rays) and the caustics on a sunlit
   # pond bed take strokes away (negative hatching), fixed in the world, never a lighter tint
-  shaft = gmin(grays(pa, wx, wy, wz, ins) * 3 // 2, 220);
-  cau = gmin(dep, 1) * gcaustic(tt, wx, wz) * grelu(256 - dep * 200 // dd) // 256 * sl // 1024 * gmin(gld(fa + 34), 1);
+  shaft = gld(gld(pa + 40) + 13) * (gld(pa + 47) // 2 % 2) > 0 ? true -> gmin(grays(pa, wx, wy, wz, ins) * 3 // 2, 220) | false -> 0;
+  cau = dep < 1 ? true -> 0 | false -> gcaustic(tt, wx, wz) * grelu(256 - dep * 200 // dd) // 256 * sl // 1024 * gmin(gld(fa + 34), 1);
   ng = gmax(shaft, cau * 15 // 16);
   ink0 = gmax(h0 * (256 - ng) // 256, edge * (256 - ng // 3) // 256);
   # watercolour: a wash that pools in blotches and darkens towards the face's edges
@@ -1488,25 +1513,14 @@ shade_lit(x:I, y:I, u:I, v:I, z:I, fa:I, tl:I, pa:I, tt:I, wx:I, wy:I, wz:I, pg:
   # on snow the wash is a real watercolour: broad wet-in-wet pools (big), blotches, a granular grain
   # and pigment gathered at the edges, in grey
   # (laid in the world's x and z, not the face's own u and v, so snow on side-by-side boxes is one wash)
-  qa = wx + wy // 2 + 1048576; qb = wz - wy // 3 + 1048576;
-  big = gwash(tt, qa, qb, 1400, 7) - 128;
-  sblot = gwash(tt, qa, qb, 260, 911) - 128;
-  sfine = gwash(tt, qa + qb // 2, qb - qa // 3 + 1048576, 70, 511) - 128;
   # (snow on things, ed 5, shades softly towards its edges, so it reads rounded, like a pillow)
-  srim = ed == 5 ? true -> grelu(110 - gedist(u, v, gld(fa + 17), gld(fa + 18), 0)) | false -> 0;
-  swash = gclamp(40 + grelu(big) * 3 // 2 + sblot // 2 + sfine // 3 + rim * 3 + srim * 3 // 2, 0, 400);
+  swash = sn + (1 - sn) * won > 0 ? true -> gswash(tt, wx, wy, wz, u, v, fa, ed, rim) | false -> 0;
   # snow piled against whatever stands in it, outdoors
   # (word 41 of the scene is the snow's top, when there is snow) in a drift along the ground whose
   # height swells and dips, with a soft ragged top, and frost in patches just above it
   on = (1 - sn) * won;
-  qh = wx + wz + 1048576; hgt = wy - sy;
-  lump = gwash(tt, qh, 1048576, 900, 41); rag = gwash(tt, qh, wy + 1048576, 90, 77);
-  top = 20 + lump * 300 // 255 + (rag - 128) * 3 // 8;
-  drift = gclamp((top - hgt) * 256 // 40, 0, 256);
-  speck = gwash(tt, qh, wy + 1048576, 45, 123);
-  fr0 = gclamp(256 - (hgt - top) * 256 // 260, 0, 256);
-  frost = gclamp((fr0 - speck * 3 // 2) * 3, 0, 170);
-  s = gmax(sn * 256, gmax(drift, frost) * on);
+  df = on > 0 ? true -> gdrift(tt, wx, wy, wz, sy) | false -> 0;
+  s = gmax(sn * 256, df);
   # (in grey, like everything else: a material on its own colour is drawn as its lightness, snow
   # paper white, water a mid grey; its colour shows only where the colour blooms)
   sl0 = sn * (gld(fa + 4) * 3 + gld(fa + 5) * 6 + gld(fa + 6)) // 10 + (1 - sn) * 252;
@@ -1514,7 +1528,7 @@ shade_lit(x:I, y:I, u:I, v:I, z:I, fa:I, tl:I, pa:I, tt:I, wx:I, wy:I, wz:I, pg:
   gr0 = gmix(gmix(pg, 70, w1), gmix(pg + sl0 - 240, 116, w2), s); gg0 = gmix(gmix(pg - 3, 68, w1), gmix(pg + sl0 - 240, 115, w2), s);
   gb0 = gmix(gmix(pg - 10, 72, w1), gmix(pg + sl0 - 240, 118, w2), s);
   # (snow takes its shadows' hatching a little softer, so they read calm)
-  ink1 = gmix(ink0 * (4 - sn) // 4, ink0 // 4, gmax(drift, frost) * on);
+  ink1 = gmix(ink0 * (4 - sn) // 4, ink0 // 4, df);
   # fallen leaves on what faces up: outdoors as many as scene word 45 says, indoors (word 46) on the
   # floor only, thickest by the door and thinning over 2.6 m
   la = ins == 0 ? true -> gld(pa + 45) | false -> (wy < 60 ? true -> gld(pa + 46) * grelu(2600 - gabs(wx + 1700) - gabs(wz + 2000)) // 2600 | false -> 0);
@@ -1523,10 +1537,7 @@ shade_lit(x:I, y:I, u:I, v:I, z:I, fa:I, tl:I, pa:I, tt:I, wx:I, wy:I, wz:I, pg:
   # wander, broken into dashes
   wat = sn * gmin(grelu(gld(fa + 6) - gld(fa + 4) - 40), 1) * (ny > 900 ? true -> 1 | false -> 0);
   # (the ripples travel and their dashes drift, by the clock)
-  ck = gclock();
-  rp = (wz + (gwash(tt, wx + ck // 90 + 1048576, wz + 1048576, 600, 55) - 128) * 2 + ck // 40 + 1048576) % 230;
-  rings = gld(pa + 60) > 0 ? true -> gring(tt, wx, wz) | false -> 0;
-  glint = wat * gmax(rings, rp < 7 and gwash(tt, wx * 3 + ck // 25 + 1048576, wz + 1048576, 240, 91) > 120 ? true -> 150 | false -> 0);
+  glint = wat > 0 ? true -> gglint(tt, wx, wz, pa) | false -> 0;
   lh = lf % 8; li = lf // 8;
   # (leaves in greys: three shades, from the paper's to a darker one)
   lgy = pg - 18 - 26 * (lh - 1) + blot // 6;

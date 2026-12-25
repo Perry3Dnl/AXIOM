@@ -1,7 +1,7 @@
 // A debug panel for AXIOM apps in the browser: bold text over the top-left of the canvas, dark green
 // when a number is fine and red when it is not, refreshed four times a second. It only shows what
 // the host measured; the app is not involved. Hidden unless the page is opened with ?stats=1.
-//   const panel = statsPanel(canvas);  ...  panel.tick({ cpuMs, gpu, slot15, W, H })  once per display frame
+//   const panel = statsPanel(canvas);  ...  panel.tick({ cpuMs, gpu, slot15, W, H, why })  once per display frame (why: the reason the card is not used, if it is not)
 const GOOD = '#0b5d1e', BAD = '#c4100c';
 
 export function statsPanel(canvas) {
@@ -21,7 +21,7 @@ export function statsPanel(canvas) {
   return {
     // cpuMs: the app's own time this display frame (ui_frame); gpu: gpuHost's stats or null; slot15:
     // what the app reports in state slot 15 (its draw time in ms, when it has one).
-    tick({ cpuMs, gpu, slot15, W, H }) {
+    tick({ cpuMs, gpu, slot15, W, H, why }) {
       const now = performance.now();
       worst = Math.max(worst, now - last); last = now;
       frames++; count++; cpuSum += cpuMs;
@@ -45,7 +45,7 @@ export function statsPanel(canvas) {
         rows.push(line('overlay copies', copiesPerS.toFixed(1) + '/s', copiesPerS <= 2));
         rows.push(gpu.gpuMs < 0 ? line('GPU time', 'not measurable here', false) : line('GPU time', gpu.gpuMs.toFixed(2) + ' ms', gpu.gpuMs <= 30));
       } else {
-        rows.push(line('mode', 'CPU (no WebGL2)', false));
+        rows.push(line('mode', 'CPU (' + (why || 'no WebGL2') + ')', false));
       }
       box.innerHTML = rows.join('\n');
     },
