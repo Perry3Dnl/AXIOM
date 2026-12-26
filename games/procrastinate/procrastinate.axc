@@ -1,4 +1,4 @@
-gfx => axiom.game.render#9f6dfefbfc41ba27 @AppState >AppState >Frame
+gfx => axiom.game.render#10d04ea8ed93e399 @AppState >AppState >Frame
 txt => axiom.game.text#4fd32ae53f5c6481 >Frame
 snd => axiom.game.audio#01f5fd21bf4772e4 @AppState >AppState
 m => axiom.game.math#1abfcf65c1344e79
@@ -7,7 +7,7 @@ cabin => procrastinate.cabin#293ea7068d6ca637
 town => procrastinate.town#80284cbc72d63a14
 days => procrastinate.days#8591ece49c67a719
 words => procrastinate.words#3e14a8d9c49c5cf4
-droid => axiom.game.android#3bff87ef85a33bda @AppState @Clock >AppState >Platform
+droid => axiom.game.android#8ddeac507e0e5b9f @AppState @Clock >AppState >Platform
 # Procrastinate: the vertical slice. One cabin room: bed, table and the day's note, bookshelf,
 # stove. Walking is free; only actions spend the day's minutes. Each finished thing brings colour
 # and sound back around it. Written entirely in EXONOMS by AI from Perry's design document.

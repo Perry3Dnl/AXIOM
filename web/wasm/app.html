@@ -59,9 +59,9 @@ function enter(name, ...args) {
 
 enter('setup', W, H, WORDS);
 // GPU scenes: when the app has a pixel function (ui_pixel, compiled to GLSL by axs) and WebGL2 works, the card draws the scene (ui_gpu(w, h), see fitGpu); otherwise the canvas shows the app's own frame (?gpu=0 forces that).
-let gpu = null;
+let gpu = null, why = "";
 if (q.get('gpu') !== '0' && x.ui_gpu) {
-  try { gpu = gpuHost(canvas, new WebAssembly.Module(bytes), W, H); } catch (e) { console.log(e.message); }
+  try { gpu = gpuHost(canvas, new WebAssembly.Module(bytes), W, H); } catch (e) { why = e.message.slice(0, 200); console.log(e.message); }
 }
 const ctx = gpu ? null : canvas.getContext('2d');
 // The card draws as many pixels as the screen shows of the canvas, at most W x H, and the app hears
@@ -159,7 +159,7 @@ function tick() {
     ctx.putImageData(new ImageData(new Uint8ClampedArray(app.memory.buffer, x.frame.value, W * H * 4), W, H), 0, 0);
   }
   document.body.dataset.frames = String(++frames);
-  panel.tick({ cpuMs, gpu: gpu ? gpu.stats : null, slot15: Number(new BigInt64Array(app.memory.buffer, 6144 + 8 * 15, 1)[0] >> 1n), W, H });
+  panel.tick({ cpuMs, gpu: gpu ? gpu.stats : null, slot15: Number(new BigInt64Array(app.memory.buffer, 6144 + 8 * 15, 1)[0] >> 1n), W, H, why });
   if (!stopped) requestAnimationFrame(tick);
 }
 requestAnimationFrame(tick);
