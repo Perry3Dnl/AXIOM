@@ -4,6 +4,7 @@ on:
     paths:
       - 'core/gpu/**'
       - 'compiler/modules/axiom/gpu/**'
+      - 'core/native/self/axcheck.axc'
       - 'compiler/axfacts.py'
       - 'compiler/axc.py'
       - 'core/native/arm64/bytecode_native.py'
