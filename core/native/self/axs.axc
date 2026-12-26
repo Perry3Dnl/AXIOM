@@ -579,7 +579,7 @@ untilgrow(d:N, c, sc, p:N, l:N, isgrow:B) : R =
     (mm = expr(d - 1, c, sc, s0.p + 1, s0.l);
      issym(c, mm.p, 41) ? false -> badr(c, mm, 7) | true ->
      (step = (isgrow ? true -> sb.code ++ [op(34, s, 0), op(50, 0, 0), op(47, 0, 0), op(3, s, 0)] | false -> sb.code ++ [op(3, s, 0)]);
-      sv = (true ? true -> norec() | false -> untilrec(c, s, s0.code, mm.code, pb.code, sb.code));
+      sv = (isgrow ? true -> norec() | false -> untilrec(c, s, s0.code, mm.code, pb.code, sb.code));
       res(mm.p + 1, mm.l, (sv.ok ? true -> sv.s0 ++ mm.code ++ [op(3, m, 0)] | false -> s0.code ++ mm.code ++ [op(3, m, 0), op(3, s, 0)]) ++
         [op(1, 0, 0), op(3, kk, 0), op(19, l, 0)] ++
         (sv.ok ? true -> sv.pb | false -> pb.code) ++ [op(18, l + 2, 0), op(2, kk, 0), op(2, m, 0), op(11, 0, 0), op(18, l + 1, 0)] ++
