@@ -454,13 +454,16 @@ seqlit(d:N, c, sc, p:N, l:N) : R =
   need d >= 1 !Bound;
   issym(c, p + 1, 93) ? true -> res(p + 2, l, [op(42, 0, 0)]) | false ->
   (h = expr(d - 1, c, sc ++ [p], p + 1, l);
-   issym(c, h.p, 124) ? true -> comp(d - 1, c, sc, p, h.p + 1, h.l) | false -> items(d - 1, c, sc, p + 1, l, 0, []))
-items(d:N, c, sc, p:N, l:N, k:N, code:Seq[Op]) : R =
+   issym(c, h.p, 124) ? true -> comp(d - 1, c, sc, p, h.p + 1, h.l) | false -> items(d - 1, c, sc, p + 1, l, 0, [], true))
+# The items go on the evaluation stack 256 at a time: each such part becomes a list (joined to the
+# parts before it with ++), so a long literal never fills the stack.
+items(d:N, c, sc, p:N, l:N, k:N, code:Seq[Op], first:B) : R =
   need d >= 1 !Bound;
   e = expr(d - 1, c, sc, p, l);
   all = code ++ e.code;
-  issym(c, e.p, 44) ? true -> items(d - 1, c, sc, e.p + 1, e.l, k + 1, all) | false ->
-  (issym(c, e.p, 93) ? false -> badr(c, e, 23) | true -> res(e.p + 1, e.l, all ++ [op(42, 0, k + 1)]))
+  glue = (first ? true -> ([] : Seq[Op]) | false -> [op(45, 0, 0)]);
+  issym(c, e.p, 44) ? true -> (k + 1 == 256 ? true -> items(d - 1, c, sc, e.p + 1, e.l, 0, all ++ [op(42, 0, 256)] ++ glue, false) | false -> items(d - 1, c, sc, e.p + 1, e.l, k + 1, all, first)) | false ->
+  (issym(c, e.p, 93) ? false -> badr(c, e, 23) | true -> res(e.p + 1, e.l, all ++ [op(42, 0, k + 1)] ++ glue))
 # A comprehension: the result list in slot A = len(sc); every generator adds two hidden slots and its
 # name. The head is parsed again in the innermost scope (first parse only found where it ends).
 comp(d:N, c, sc, p0:N, p:N, l:N) : R =
@@ -538,7 +541,7 @@ loop(d:N, c, sc, p:N, l:N) : R =
 # fold(s0, src, (a, x) -> body) and scan: slots [A (scan only)], S, H1, H2, X.
 foldscan(d:N, c, sc, p:N, l:N, isscan:B) : R =
   need d >= 1 !Bound;
-  ph = p + 1; b0 = len(sc); k = (isscan ? true -> 1 | false -> 0);
+  fph = p + 1; b0 = len(sc); k = (isscan ? true -> 1 | false -> 0);
   s0 = expr(d - 1, c, sc, p + 2, l);
   issym(c, s0.p, 44) ? false -> badr(c, s0, 26) | true ->
   (src = source(d - 1, c, sc, s0.p + 1, s0.l);
@@ -547,7 +550,7 @@ foldscan(d:N, c, sc, p:N, l:N, isscan:B) : R =
     sl = b0 + k;
     b = (f.n == 0 - 1 ? true -> res(f.b, src.r.l + 3, ncall(c, sc, f, [sl, sl + 3])) | false ->
          (f.n != 2 ? true -> bad(c, src.r.p + 1, src.r.l, 27) | false ->
-          lambody(d - 1, c, sc ++ (isscan ? true -> [ph] | false -> []) ++ [f.ps[0], ph, ph, f.ps[1]], f.b, src.r.l + 3)));
+          lambody(d - 1, c, sc ++ (isscan ? true -> [fph] | false -> []) ++ [f.ps[0], fph, fph, f.ps[1]], f.b, src.r.l + 3)));
     issym(c, b.p, 41) ? false -> badr(c, b, 7) | true ->
     (ac = (isscan ? true -> [op(34, b0, 0), op(2, sl, 0), op(47, 0, 0), op(3, b0, 0)] | false -> []);
      st = (src.rng ? true -> [op(3, sl + 1, 0), op(3, sl + 3, 0)] | false -> [op(3, sl + 1, 0)]);
@@ -560,16 +563,16 @@ foldscan(d:N, c, sc, p:N, l:N, isscan:B) : R =
 # until(p, step, s0, m): slots M, K, S. grow(p, f, xs0, m): slots M, K, ACC.
 untilgrow(d:N, c, sc, p:N, l:N, isgrow:B) : R =
   need d >= 1 !Bound;
-  ph = p + 1; m = len(sc); kk = m + 1; s = m + 2;
+  fph = p + 1; m = len(sc); kk = m + 1; s = m + 2;
   pf = lam(c, p + 2);
   pb = (pf.n == 0 - 1 ? true -> res(pf.b, l + 3, ncall(c, sc, pf, [s])) | false ->
         (pf.n != 1 ? true -> bad(c, p + 2, l, 27) | false ->
-         lambody(d - 1, c, sc ++ [ph, ph, pf.ps[0]], pf.b, l + 3)));
+         lambody(d - 1, c, sc ++ [fph, fph, pf.ps[0]], pf.b, l + 3)));
   issym(c, pb.p, 44) ? false -> badr(c, pb, 26) | true ->
   (sf = lam(c, pb.p + 1);
    sb = (sf.n == 0 - 1 ? true -> res(sf.b, pb.l, ncall(c, sc, sf, [s])) | false ->
          (sf.n != 1 ? true -> bad(c, pb.p + 1, pb.l, 27) | false ->
-          lambody(d - 1, c, sc ++ [ph, ph, sf.ps[0]], sf.b, pb.l)));
+          lambody(d - 1, c, sc ++ [fph, fph, sf.ps[0]], sf.b, pb.l)));
    issym(c, sb.p, 44) ? false -> badr(c, sb, 26) | true ->
    (s0 = expr(d - 1, c, sc, sb.p + 1, sb.l);
     issym(c, s0.p, 44) ? false -> badr(c, s0, 26) | true ->
@@ -584,11 +587,11 @@ untilgrow(d:N, c, sc, p:N, l:N, isgrow:B) : R =
 # built by the inlined lambda and the stable ordering runs in the prelude's rt_sortby (CALLRT 12).
 sort_(d:N, c, sc, p:N, l:N) : R =
   need d >= 1 !Bound;
-  ph = p + 1; b0 = len(sc);
+  fph = p + 1; b0 = len(sc);
   f = lam(c, p + 2);
   b = (f.n == 0 - 1 ? true -> res(f.b, l, ncall(c, sc, f, [b0 + 3])) | false ->
        (f.n != 1 ? true -> bad(c, p + 2, l, 27) | false ->
-        lambody(d - 1, c, sc ++ [ph, ph, ph, f.ps[0], ph], f.b, l)));
+        lambody(d - 1, c, sc ++ [fph, fph, fph, f.ps[0], fph], f.b, l)));
   issym(c, b.p, 44) ? false -> badr(c, b, 26) | true ->
   (src = source(d - 1, c, sc, b.p + 1, b.l);
    issym(c, src.r.p, 41) ? false -> badr(c, src.r, 7) | true ->
@@ -603,7 +606,7 @@ sort_(d:N, c, sc, p:N, l:N) : R =
 # scatter(t0, src, (t, x) -> g, (v, x) -> f): slots T, H1, H2, X, IS, J, II, V.
 scatter_(d:N, c, sc, p:N, l:N) : R =
   need d >= 1 !Bound;
-  ph = p + 1; t = len(sc);
+  fph = p + 1; t = len(sc);
   t0 = expr(d - 1, c, sc, p + 2, l);
   issym(c, t0.p, 44) ? false -> badr(c, t0, 26) | true ->
   (src = source(d - 1, c, sc, t0.p + 1, t0.l);
@@ -611,12 +614,12 @@ scatter_(d:N, c, sc, p:N, l:N) : R =
    (g = lam(c, src.r.p + 1);
     gb = (g.n == 0 - 1 ? true -> res(g.b, src.r.l + 6, ncall(c, sc, g, [t, t + 3])) | false ->
           (g.n != 2 ? true -> bad(c, src.r.p + 1, src.r.l, 27) | false ->
-           lambody(d - 1, c, sc ++ [g.ps[0], ph, ph, g.ps[1]], g.b, src.r.l + 6)));
+           lambody(d - 1, c, sc ++ [g.ps[0], fph, fph, g.ps[1]], g.b, src.r.l + 6)));
     issym(c, gb.p, 44) ? false -> badr(c, gb, 26) | true ->
     (f = lam(c, gb.p + 1);
      fb = (f.n == 0 - 1 ? true -> res(f.b, gb.l, ncall(c, sc, f, [t + 7, t + 3])) | false ->
            (f.n != 2 ? true -> bad(c, gb.p + 1, gb.l, 27) | false ->
-            lambody(d - 1, c, sc ++ [ph, ph, ph, f.ps[1], ph, ph, ph, f.ps[0]], f.b, gb.l)));
+            lambody(d - 1, c, sc ++ [fph, fph, fph, f.ps[1], fph, fph, fph, f.ps[0]], f.b, gb.l)));
      issym(c, fb.p, 41) ? false -> badr(c, fb, 7) | true ->
      (inner = [op(2, t, 0), op(2, t + 6, 0), op(43, 0, 0), op(3, t + 7, 0)] ++
               fb.code ++ [op(34, t, 0), op(2, t + 6, 0), op(48, 0, 0), op(3, t, 0)];
@@ -635,7 +638,7 @@ ftok(c, wd:Text, k:N) : I =
 # Per element: r = f(t, s, x); S = r.s; then each {i, v} of r.w sets the owned table: SETX. Result {s: S, t: T}.
 amend_(d:N, c, sc, p:N, l:N) : R =
   need d >= 1 !Bound;
-  ph = p + 1; b0 = len(sc);
+  fph = p + 1; b0 = len(sc);
   t = b0; s = b0 + 1; h1 = b0 + 2; h2 = b0 + 3; x = b0 + 4;
   r = b0 + 5; w = b0 + 6; j = b0 + 7; e = b0 + 8; ii = b0 + 9;
   t0 = expr(d - 1, c, sc, p + 2, l);
@@ -647,7 +650,7 @@ amend_(d:N, c, sc, p:N, l:N) : R =
     (f = lam(c, src.r.p + 1);
      fb = (f.n == 0 - 1 ? true -> res(f.b, src.r.l + 6, ncall(c, sc, f, [t, s, x])) | false ->
            (f.n != 3 ? true -> bad(c, src.r.p + 1, src.r.l, 27) | false ->
-            lambody(d - 1, c, sc ++ [f.ps[0], f.ps[1], ph, ph, f.ps[2], ph, ph, ph, ph, ph], f.b, src.r.l + 6)));
+            lambody(d - 1, c, sc ++ [f.ps[0], f.ps[1], fph, fph, f.ps[2], fph, fph, fph, fph, fph], f.b, src.r.l + 6)));
      issym(c, fb.p, 41) ? false -> badr(c, fb, 7) | true ->
      (ts = ftok(c, "s", 1); tw = ftok(c, "w", 2); ti = ftok(c, "i", 3); tv = ftok(c, "v", 4); tt = ftok(c, "t", 5);
       (inner = [op(2, e, 0), op(41, ti, 0), op(3, ii, 0), op(2, e, 0), op(41, tv, 0),
@@ -686,20 +689,20 @@ stoffers(b0:N, s:N, l:N, ftk:I, fti:I) =
   seqloop(s, j, e, l, [op(2, e, 0), op(41, ftk, 0), op(3, b0 + 13, 0), op(2, e, 0), op(41, fti, 0), op(3, b0 + 14, 0)] ++ stoffer(b0, l + 3))
 settle_(d:N, c, sc, p:N, l:N) : R =
   need d >= 1 !Bound;
-  ph = p + 1; b0 = len(sc);
+  fph = p + 1; b0 = len(sc);
   t = b0; k = b0 + 1; i = b0 + 2; hk = b0 + 3; ho = b0 + 4; hi = b0 + 5; n = b0 + 6; cnt = b0 + 7; m = b0 + 8;
   calls = b0 + 9; cs = b0 + 10; p2 = b0 + 15; q = b0 + 16; r = b0 + 17; x = b0 + 18; z = b0 + 19; q0s = b0 + 20;
-  hid = [ph | v <- 0..17];
+  hid = [fph | v <- 0..17];
   t0 = expr(d - 1, c, sc, p + 2, l);
   issym(c, t0.p, 44) ? false -> badr(c, t0, 26) | true ->
-  (q0 = expr(d - 1, c, sc ++ [ph], t0.p + 1, t0.l);
+  (q0 = expr(d - 1, c, sc ++ [fph], t0.p + 1, t0.l);
    issym(c, q0.p, 44) ? false -> badr(c, q0, 26) | true ->
    (g = lam(c, q0.p + 1); lb = q0.l;
     gb = (g.n == 0 - 1 ? true -> res(g.b, lb + 40, ncall(c, sc, g, [t, k, i])) | false ->
           (g.n != 3 ? true -> bad(c, q0.p + 1, q0.l, 27) | false ->
            lambody(d - 1, c, sc ++ [g.ps[0], g.ps[1], g.ps[2]] ++ hid, g.b, lb + 40)));
     issym(c, gb.p, 44) ? false -> badr(c, gb, 26) | true ->
-    (mm = expr(d - 1, c, sc ++ [ph, ph, ph] ++ hid, gb.p + 1, gb.l);
+    (mm = expr(d - 1, c, sc ++ [fph, fph, fph] ++ hid, gb.p + 1, gb.l);
      issym(c, mm.p, 41) ? false -> badr(c, mm, 7) | true ->
      (ftk = ftok(c, "k", 6); fti = ftok(c, "i", 3);
       init = t0.code ++ [op(3, t, 0)] ++ q0.code ++ [op(3, q0s, 0)] ++ mm.code ++ [op(3, m, 0)] ++
@@ -1121,6 +1124,125 @@ defs(c) =
   ds = grow(ds -> tk(c, lastt(ds).p).k == 0, ds -> def_(c, lastt(ds).p, lastt(ds).l), [d0], len(c.ts) + 1);
   slice(ds, 1, len(ds))
 
+# ============================================================== GPU sites (automatic offload)
+# axcheck --hints=FILE also writes a G line for each loop of the program whose items are independent
+# (a GPU site: section "GPU sites" of core/native/self/axcheck.axc): its kind, fold operation, the
+# item count from which the GPU pays off on a phone (break-even), the captured names and the SPIR-V
+# kernels (for a device with 64-bit integers, and without). Where the program can reach Vulkan (the
+# Android library, or a --dynamic Linux executable) axs rewrites each such loop of the program's own
+# source into a call of a definition it writes, rt_gpu<k>, before anything else: from break-even
+# items on, and with a device, the site runs through axiom.gpu.vulkan; otherwise, or when the GPU
+# gives the site back (an item failed a check, a value does not fit the kernel's width), the loop
+# itself runs, as written, on the CPU. The answer is the same either way.
+GH = {pos:N, kind:I, fop:I, list:B, be:I, w:I, aw:I, caps:Seq[Seq[U8]], tabs:Seq[Seq[U8]], k64:Seq[I], k32:Seq[I], same:B}
+gvkpin() = "6f6e18f842bfa677"
+gxn(xs:Seq[N], k:N, dflt:N) : N = k < len(xs) ? true -> xs[k] | false -> dflt
+gxw(xs:Seq[Seq[U8]], k:N) : Seq[U8] = k < len(xs) ? true -> xs[k] | false -> slice(bytes("-"), 0, 1)
+# The parts of b between the bytes sep.
+gxcut(b:Seq[U8], sep:N) : Seq[Seq[U8]] =
+  sp = [i | i <- 0..len(b) - 1, b[i] == sep];
+  [slice(b, (k ? 0 -> 0 | m -> gxn(sp, m - 1, 0) + 1), gxn(sp, k, len(b))) | k <- 0..len(sp)]
+gxint(b:Seq[U8]) : I = dec(Dec, dec(Utf8, b))
+gxhexd(b:N) : I = b <= 57 ? true -> b - 48 | false -> b - 87
+gxhex(b:Seq[U8]) : Seq[I] = [fold(0, 0..7, (a, j) -> a * 16 + gxhexd(at(b, 8 * i + j))) | i <- 0..len(b) // 8 - 1]
+gxnames(b:Seq[U8]) : Seq[Seq[U8]] = b == bytes("-") ? true -> ([] : Seq[Seq[U8]]) | false -> gxcut(b, 44)
+gxline(b:Seq[U8]) : Seq[GH] =
+  f = gxcut(b, 32);
+  len(b) < 2 or at(b, 0) != 71 or len(f) < 18 ? true -> ([] : Seq[GH]) | false ->
+  (p0 = gxw(f, 0); pos = gxint(slice(p0, 1, len(p0)));
+   pos < 0 ? true -> ([] : Seq[GH]) | false ->
+   (k32 = gxw(f, 17);
+    [{pos: pos as N, kind: gxint(gxw(f, 1)), fop: gxint(gxw(f, 2)), list: gxw(f, 3) == bytes("1"), be: gxint(gxw(f, 8)), w: gxint(gxw(f, 6)), aw: gxint(gxw(f, 7)),
+      caps: gxnames(gxw(f, 14)), tabs: gxnames(gxw(f, 15)), k64: gxhex(gxw(f, 16)),
+      k32: (k32 == bytes("=") or k32 == bytes("-") ? true -> ([] : Seq[I]) | false -> gxhex(k32)), same: k32 == bytes("=")}]))
+# The G lines of the hints file, one per position (the last counts), in source order.
+gpuhints(path:Text) : Seq[GH] =
+  len(bytes(path)) < 1 ? true -> ([] : Seq[GH]) | false ->
+  (bs = bytes(@File[path]);
+   hs = [h | l <- gxcut(bs, 10), h <- gxline(l)];
+   us = [hs[i] | i <- 0..len(hs) - 1, len([j | j <- i + 1..len(hs) - 1, hs[j].pos == hs[i].pos]) == 0];
+   [h | r <- 0..len(us) - 1, h <- us, len([g | g <- us, g.pos < h.pos]) == r])
+# A scan from the opening bracket at o to its closing one: the code positions directly inside it
+# (not in a nested bracket, a string, a character or a comment).
+GS = {i:N, d:I, close:N, top:Seq[N]}
+gxstr(bs:Seq[U8], j:N) : N = until(k -> k >= len(bs) or at(bs, k) == 34, k -> k + (at(bs, k) == 92 ? true -> 2 | false -> 1), j, len(bs) + 1) + 1
+gxstep(bs:Seq[U8], s:GS) : GS =
+  c = at(bs, s.i);
+  c == 34 ? true -> {i: gxstr(bs, s.i + 1), d: s.d, close: 0, top: s.top} | false ->
+  (c == 35 ? true -> {i: skipline(bs, s.i), d: s.d, close: 0, top: s.top} | false ->
+  (c == 39 ? true -> {i: s.i + (at(bs, s.i + 1) == 92 ? true -> 4 | false -> 3), d: s.d, close: 0, top: s.top} | false ->
+  (c == 40 or c == 91 or c == 123 ? true -> {i: s.i + 1, d: s.d + 1, close: 0, top: s.top} | false ->
+  (c == 41 or c == 93 or c == 125 ? true -> (s.d <= 1 ? true -> {i: s.i + 1, d: 0, close: s.i, top: s.top} | false -> {i: s.i + 1, d: s.d - 1, close: 0, top: s.top}) | false ->
+   {i: s.i + 1, d: s.d, close: 0, top: (s.d == 1 ? true -> s.top ++ [s.i] | false -> s.top)}))))
+gxscan(bs:Seq[U8], o:N) : GS = until(s -> s.close > 0 or s.i >= len(bs), s -> gxstep(bs, s), {i: o + 1, d: 1, close: 0, top: ([] : Seq[N])}, len(bs) + 1)
+gxt(bs:Seq[U8], s:N, e:N) : Text = dec(Utf8, slice(bs, s, e))
+gxisby(bs:Seq[U8], i:N) : B = at(bs, i) == 98 and at(bs, i + 1) == 121 and i > 0 and not isalnum(at(bs, i - 1)) and not isalnum(at(bs, i + 2))
+# The loop's source: a list (items) or a range lo..hi [by st].
+GR = {ok:B, items:Text, lo:Text, hi:Text, st:Text, hasby:B}
+gxsrc(bs:Seq[U8], s:N, e:N, top:Seq[N], list:B) : GR =
+  list ? true -> {ok: true, items: gxt(bs, s, e), lo: "", hi: "", st: "1", hasby: false} | false ->
+  (ds = [i | i <- top, i >= s, i < e, at(bs, i) == 46, at(bs, i + 1) == 46];
+   len(ds) != 1 ? true -> {ok: false, items: "", lo: "", hi: "", st: "", hasby: false} | false ->
+   (d0 = gxn(ds, 0, 0); bys = [i | i <- top, i > d0 + 1, i < e, gxisby(bs, i)];
+    he = gxn(bys, 0, e);
+    {ok: true, items: "", lo: gxt(bs, s, d0), hi: gxt(bs, d0 + 2, he), st: (len(bys) > 0 ? true -> gxt(bs, he + 2, e) | false -> "1"), hasby: len(bys) > 0}))
+gxlist(xs:Seq[Seq[U8]]) : Text = "[" ++ fold("", [k | k <- 0..len(xs) - 1], (a, k) -> a ++ (k > 0 ? true -> ", " | false -> "") ++ dec(Utf8, gxw(xs, k))) ++ "]"
+gxnums(xs:Seq[I]) : Text = "[" ++ fold("", [k | k <- 0..len(xs) - 1], (a, k) -> a ++ (k > 0 ? true -> ", " | false -> "") ++ enc(Dec, xs[k])) ++ "]"
+# The site's kernels as axiom.gpu.vulkan takes them (a 32-bit device: the same kernel when it uses
+# no 64-bit integer, else the 32-bit one, else none).
+gxkern(h:GH) : Text =
+  w32 = (h.same ? true -> (h.w == 32 and h.aw == 32 ? true -> h.k64 | false -> ([] : Seq[I])) | false -> h.k32);
+  "{kind: " ++ enc(Dec, h.kind) ++ ", fold: " ++ enc(Dec, h.fop) ++ ", list: " ++ (h.list ? true -> "true" | false -> "false") ++ ", w: " ++ enc(Dec, h.w) ++
+  ", aw: " ++ enc(Dec, h.aw) ++ ", words: " ++ gxnums(h.k64) ++ ", words32: " ++ gxnums(w32) ++ "}"
+# The definition for site k: n the item count, args the CPU loop's arguments, run the GPU call.
+gxdef(h:GH, k:N, params:Text, n:Text, args:Text, run:Text) : Text =
+  nm = "rt_gpu" ++ enc(Dec, k); cpu = "rt_cpu(" ++ args ++ ")";
+  ans = (h.kind == 1 ? true -> "rt_gvk.combine(" ++ enc(Dec, h.fop) ++ ", rt_s0, rt_r.acc)" | false -> "rt_r.vals");
+  nm ++ "_k() = " ++ gxkern(h) ++ "\n" ++
+  nm ++ "(" ++ params ++ ", rt_cs, rt_ts, rt_cpu) = (rt_n = " ++ n ++ "; rt_n < " ++ enc(Dec, h.be) ++ " ? true -> " ++ cpu ++ " | false -> (rt_gvk.ready() ? false -> " ++ cpu ++
+  " | true -> (rt_r = rt_gvk.run(" ++ nm ++ "_k(), rt_cs, " ++ run ++ ", rt_ts); rt_r.gpu ? true -> " ++ ans ++ " | false -> " ++ cpu ++ ")))\n"
+GE = {ok:B, s:N, e:N, rep:Seq[U8], def:Text}
+gxno() : GE = {ok: false, s: 0, e: 0, rep: slice(bytes(""), 0, 0), def: ""}
+gxrange() : Text = "(rt_st > 0 and rt_hi >= rt_lo ? true -> (rt_hi - rt_lo) // rt_st + 1 | false -> 0)"
+# One site's rewrite: the loop at h.pos becomes rt_gpu<k>(..., the loop as a function of its source).
+gxsite(bs:Seq[U8], h:GH, k:N) : GE =
+  p = h.pos; nm = "rt_gpu" ++ enc(Dec, k); cs = gxlist(h.caps) ++ ", " ++ gxlist(h.tabs);
+  h.be < 1 ? true -> gxno() | false ->
+  (slice(bs, p, p + 4) == bytes("fold") ?
+   true -> (o = until(j -> j >= len(bs) or at(bs, j) == 40, j -> j + 1, p + 4, len(bs) + 1);
+            g = gxscan(bs, o); cm = [i | i <- g.top, at(bs, i) == 44];
+            len(cm) != 2 or g.close == 0 ? true -> gxno() | false ->
+            (c0 = gxn(cm, 0, 0); c1 = gxn(cm, 1, 0); s0 = gxt(bs, o + 1, c0); step = gxt(bs, c1 + 1, g.close);
+             r = gxsrc(bs, c0 + 1, c1, g.top, h.list);
+             not r.ok ? true -> gxno() | false ->
+             (h.list ? true -> {ok: true, s: p, e: g.close + 1, rep: bytes(nm ++ "(" ++ s0 ++ ", " ++ r.items ++ ", " ++ cs ++ ", rt_gl -> fold(" ++ s0 ++ ", rt_gl, " ++ step ++ "))"),
+                                def: gxdef(h, k, "rt_s0, rt_xs", "len(rt_xs)", "rt_xs", "0, 0, 0, rt_xs")}
+              | false -> {ok: true, s: p, e: g.close + 1,
+                          rep: bytes(nm ++ "(" ++ s0 ++ ", " ++ r.lo ++ ", " ++ r.hi ++ ", " ++ r.st ++ ", " ++ cs ++ ", () -> " ++ gxt(bs, p, g.close + 1) ++ ")"),
+                          def: gxdef(h, k, "rt_s0, rt_lo, rt_hi, rt_st", gxrange(), "", "rt_lo, rt_st, rt_n, []")})))
+   | false -> (at(bs, p) != 91 ? true -> gxno() | false ->
+   (g = gxscan(bs, p); ars = [i | i <- g.top, at(bs, i) == 60, at(bs, i + 1) == 45];
+    len(ars) != 1 or g.close == 0 ? true -> gxno() | false ->
+    (ar = gxn(ars, 0, 0); bars = [i | i <- g.top, i < ar, at(bs, i) == 124]; cm = [i | i <- g.top, i > ar, at(bs, i) == 44];
+     len(bars) < 1 ? true -> gxno() | false ->
+     (bar = gxn(bars, len(bars) - 1, 0); se = gxn(cm, 0, g.close);
+      head = "[" ++ gxt(bs, p + 1, bar) ++ "|" ++ gxt(bs, bar + 1, ar) ++ "<- ";
+      filt = (len(cm) > 0 ? true -> gxt(bs, se, g.close) | false -> "");
+      r = gxsrc(bs, ar + 2, se, g.top, h.list);
+      not r.ok ? true -> gxno() | false ->
+      (h.list ? true -> {ok: true, s: p, e: g.close + 1, rep: bytes(nm ++ "(" ++ r.items ++ ", " ++ cs ++ ", rt_gl -> " ++ head ++ "rt_gl" ++ filt ++ "])"),
+                         def: gxdef(h, k, "rt_xs", "len(rt_xs)", "rt_xs", "0, 0, 0, rt_xs")}
+       | false -> {ok: true, s: p, e: g.close + 1,
+                   rep: bytes(nm ++ "(" ++ r.lo ++ ", " ++ r.hi ++ ", " ++ r.st ++ ", " ++ cs ++ ", () -> " ++ gxt(bs, p, g.close + 1) ++ ")"),
+                   def: gxdef(h, k, "rt_lo, rt_hi, rt_st", gxrange(), "", "rt_lo, rt_st, rt_n, []")}))))))
+# The program's source with its GPU sites rewritten, the definitions after it and the module's
+# header line before it (unchanged when no site could be rewritten). Sites that overlap an earlier
+# one are left alone.
+gpurewrite(bs:Seq[U8], hs:Seq[GH]) : Seq[U8] =
+  es = [gxsite(bs, h, k) | k <- 0..len(hs) - 1, h <- [hs[k]]];
+  ok = fold({end: 0, l: ([] : Seq[GE])}, es, (a, e) -> (e.ok and e.s >= a.end ? true -> {end: e.e, l: a.l ++ [e]} | false -> a));
+  len(ok.l) < 1 ? true -> bs | false ->
+  bytes("rt_gvk => axiom.gpu.vulkan#" ++ gvkpin() ++ "\n") ++ apply(bs, [{s: e.s, e: e.e, rep: e.rep} | e <- ok.l]) ++ bytes("\n" ++ fold("", ok.l, (a, e) -> a ++ e.def))
 # ============================================================== the prelude
 # Definitions every program gets, compiled by axs like the program itself: UTF-8 (strict, as the
 # engine), decimal text, file and console access over the machine routines __readfile, __writefile,
@@ -3035,7 +3157,7 @@ dirof(src:Text) : Text =
   len(sl) < 1 ? true -> "." | false -> (sl[len(sl) - 1] ? 0 -> "/" | k -> dec(Utf8, slice(b, 0, k)))
 # The input lines before the source path: module roots, one "--path=DIR" line each (at most 64),
 # at most one "--map=FILE" line naming the ELF label map to write (core/physics/water/NATIVE.md), and at
-# most one "--hints=FILE" line: the checker's JSON hints (section "JSON").
+# most one "--hints=FILE" line: the checker's hints (sections "JSON" and "GPU sites").
 # A "--dynamic" line makes the Linux executable load libc.so.6 through the dynamic loader, so that
 # dlopen and dlsym are native_c 16 + 97 and 16 + 98, as in the Android library (section "dynamic").
 # Options are input lines, not program arguments: program_args is native-only (the engine denies
@@ -3140,21 +3262,26 @@ main =
   src = o.src;
   dst = @In.line;
   mk = len(bytes(o.map)) > 0;
-  x = withmods(o.paths, src, enc(Utf8, @File[src]));
+  dst0 = bytes(dst);
+  gpu = not (len(dst0) >= 5 and slice(dst0, len(dst0) - 5, len(dst0)) == bytes(".wasm")) and (o.dyn or (len(dst0) >= 3 and slice(dst0, len(dst0) - 3, len(dst0)) == bytes(".so")));
+  raw = enc(Utf8, @File[src]);
+  gs = (gpu ? true -> gpuhints(o.hints) | false -> ([] : Seq[GH]));
+  x0 = withmods(o.paths, src, (len(gs) > 0 ? true -> gpurewrite(raw, gs) | false -> raw));
+  x = (len(x0.err) > 0 and len(gs) > 0 ? true -> withmods(o.paths, src, raw) | false -> x0);
   len(x.err) > 0 ? true -> (>Out x.err ++ "\n"; need false !Parse; 0) | false ->
   (bud = hasbud(x.bs);
   bs = x.bs ++ enc(Utf8, "\n" ++ jsontext(hs) ++ (bud ? true -> blib() | false -> "") ++ prelude());
   db = bytes(dst);
   so = len(db) >= 3 and slice(db, len(db) - 3, len(db)) == bytes(".so");
-  wa = len(db) >= 5 and slice(db, len(db) - 5, len(db)) == bytes(".wasm");
-  r = compile(bs, wa, so, mk, [h.id | h <- hs], bud);
+  towasm = len(db) >= 5 and slice(db, len(db) - 5, len(db)) == bytes(".wasm");
+  r = compile(bs, towasm, so, mk, [h.id | h <- hs], bud);
   r.ok ? false ->
     (t = tk({bs: bs, ts: lex(bs)}, r.err.a as N);
      >Out segwhere(bs, x.segs, t.s) ++ ": " ++ message(r.err.b) ++ "\n";
      need false !Parse;
      0) | true ->
   (
-   out = (so ? true -> android(r.out, r.gl) | false -> (o.dyn and not wa ? true -> dynamize(r.out) | false -> r.out));
+   out = (so ? true -> android(r.out, r.gl) | false -> (o.dyn and not towasm ? true -> dynamize(r.out) | false -> r.out));
    >File[dst] out;
    (mk ? true -> (>File[o.map] r.map; 0) | false -> 0);
    >Out "axs: wrote " ++ dst ++ " (" ++ enc(Dec, len(out)) ++ " bytes)\n";

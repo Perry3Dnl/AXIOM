@@ -7,14 +7,13 @@
 # found with dlsym (16 + 98) and called by its address (native_c 14, up to 14 arguments).
 #
 # Exactness. The GPU's answer is used only when no item failed a check (the fail word stays 0) and
-# every value fits the kernel's width; otherwise run_site says so (gpu false, why) and the caller
+# every value fits the kernel's width; otherwise run says so (gpu false, why) and the caller
 # works the site out on the CPU, as the engine does.
 #
 # The host keeps its words in the scratch area from byte 524288 on (native_c 5, 6, 10 and 11):
 # 524288 the Vulkan records being built, 528384 its 64-bit words (handles, see hw), 532480 a name,
 # 536576 what the driver writes back, 540672 the kernel's code, 655360 a staging area that memcpy
 # moves to and from the mapped buffers.
-gk => axiom.gpu.kernel#ccc4be9cbc19f849
 
 # ------------------------------------------------------------------ platform calls
 v_nc(f:I, a:I, b:I) = native_c(f, a, b, 0, 0, 0, 0, 0)
@@ -43,7 +42,8 @@ v_r32(off:I) = v_nc(6, off // 4, 0)
 v_text(off:I, t:Text) = (bs = enc(Utf8, t); n = fold(0, bs, (k, c) -> (z = v_nc(2, off + k, c as I); k + 1)); v_nc(2, off + n, 0))
 # The host's 64-bit words: 0 libvulkan, 1 instance, 2 physical device, 3 device, 4 queue, 5 command
 # pool, 6 queue family, 7 64-bit integers (1), 8 the host-visible coherent memory types (bits),
-# 9 memcpy, 10 open (1); 32 .. 47 what one call writes back (buffers, pipeline objects).
+# 9 memcpy, 10 open (1), 11 open tried (ready), 12 sites the GPU answered; 32 .. 47 what one call
+# writes back (buffers, pipeline objects).
 hw(k:I) = v_nc(10, v_out() // 8 + k, 0)
 v_sw(k:I, n:I) = v_nc(11, v_out() // 8 + k, n)
 v_oa(k:I) : I = v_sc() + v_out() + 8 * k
@@ -66,7 +66,7 @@ export open() : Vk !Bound !Range >Platform =
   sc = v_sc();
   t1 = v_text(v_name(), "libvulkan.so.1"); l1 = v_nc(16 + 97, sc + v_name(), 2);
   t2 = v_text(v_name(), "libvulkan.so"); lib = (l1 != 0 ? true -> l1 | false -> v_nc(16 + 97, sc + v_name(), 2));
-  s0 = v_sw(0, lib); s10 = v_sw(10, 0);
+  s0 = v_sw(0, lib); s10 = v_sw(10, 0); s11 = v_sw(11, 1);
   lib == 0 ? true -> v_fail("no Vulkan library (libvulkan)") | false ->
   (cp = v_sym(0, "memcpy"); s9 = v_sw(9, cp);
    e1 = (cp == 0 ? true -> "no memcpy" | false -> v_instance(sc));
@@ -245,43 +245,61 @@ export dispatch(code:Seq[I], bufs:Seq[Seq[I]], sizes:Seq[I], outb:I, outn:I, gro
    {ok: e2 == "", why: e2, fail: fl, out: out}))
 
 # ------------------------------------------------------------------ a site
+# A site's kernels (axiom.gpu.kernel writes them; axs takes them from axcheck's --hints line): kind
+# 0 map, 1 fold, 2 filter; fold the fold's operation (4 + 10 band 11 bor 12 xor 40 max 41 min); list
+# true when the items come from a list (else a range); words the kernel for a device with 64-bit
+# integers, of width w and fold accumulator width aw; words32 the one for a device without them
+# (width 32), [] when there is none.
+export VKern = {kind:I, fold:I, list:B, w:I, aw:I, words:Seq[I], words32:Seq[I]}
 export VSite = {gpu:B, why:Text, vals:Seq[I], acc:I}
 v_cpu(why:Text) : VSite = {gpu: false, why: why, vals: ([] : Seq[I]), acc: 0}
-v_fits(n:I, w:I) : B = n >= gk.lo_of(w) and n <= gk.hi_of(w)
+v_lim(w:I) : I = v_pw(w - 1)
+v_fits(n:I, w:I) : B = n >= 0 - v_lim(w) and n <= v_lim(w) - 1
+# The fold's identity (64 bits: the exact combination below starts from it).
+v_ident(fop:I) : I = fop ? 10 -> 0 - 1 | 40 -> 0 - v_lim(64) | 41 -> v_lim(64) - 1 | _ -> 0
+# Two partial results (or a fold's start and the items' result) combined exactly.
+export combine(fop:I, a:I, b:I) : I =
+  fop ? 4 -> a + b | 10 -> band(a, b) | 11 -> bor(a, b) | 12 -> xor(a, b) | 40 -> (b > a ? true -> b | false -> a) | _ -> (b < a ? true -> b | false -> a)
 # Values at a width as 32-bit words (64 bits: low word first) and back.
 v_enc(vs:Seq[I], w:I) : Seq[I] = w == 64 ? true -> [y | n <- vs, y <- v_q(n)] | false -> vs
 v_dec(ws:Seq[I], w:I) : Seq[I] = w == 64 ? true -> [v_lo(v_at(ws, 2 * i)) + v_at(ws, 2 * i + 1) * v_t32() | i <- 0..len(ws) // 2 - 1] | false -> ws
-v_comb(fop:I, vals:Seq[I]) : I !Div0 =
-  fold(gk.identity(fop, 64), vals, (a, n) ->
-    (fop == 40 ? true -> (n > a ? true -> n | false -> a) | false -> (fop == 41 ? true -> (n < a ? true -> n | false -> a) | false -> gk.exact_op(fop, a, n))))
 v_min(a:I, b:I) : I = a < b ? true -> a | false -> b
-# A site on the GPU (after open): the range lo, lo + step, ... (count items), or the list items when
-# s.list; caps the captured integers, tables the captured lists. The answer as gk.reference gives
-# it: vals the items kept (a map or filter), acc the fold of the items from the identity. gpu false
-# (why) when the CPU must work it out: no device, a value that doesn't fit the kernel's width, or an
-# item that failed a check.
-export run_site(s:gk.GSite, caps:Seq[I], lo:I, step:I, count:I, items:Seq[I], tables:Seq[Seq[I]]) : VSite !Bound !Div0 !Oob !Range >Platform =
+# Once: the device is opened on the first call (open), and the answer is kept; false when there is
+# no Vulkan (or no dlopen: a static Linux executable).
+export ready() : B !Range >Platform =
+  hw(11) == 0 ? true -> (a = v_sw(11, 1); v = open() ? x -> x | !Bound -> v_fail("no Vulkan") | !Range -> v_fail("no dlopen"); hw(10) == 1) | false -> hw(10) == 1
+# How many sites the GPU answered so far (as native_get 30 counted in the old engine), and the
+# state: 0 not tried, 1 a device, 2 none; + 4 with 64-bit integers.
+export answers() : I !Range >Platform = hw(12)
+export state() : I !Range >Platform = hw(11) == 0 ? true -> 0 | false -> (hw(10) == 1 ? true -> 1 + 4 * hw(7) | false -> 2)
+# A site on the GPU (after open or ready): the range lo, lo + step, ... (count items), or the list
+# items when k.list; caps the captured integers, tables the captured lists. vals the items kept (a
+# map or filter), acc the fold of the items from the identity. gpu false (why) when the CPU must
+# work it out: no device, a value that doesn't fit the kernel's width, or an item that failed a check.
+export run(k:VKern, caps:Seq[I], lo:I, step:I, count:I, items:Seq[I], tables:Seq[Seq[I]]) : VSite !Bound !Div0 !Range >Platform =
   hw(10) != 1 ? true -> v_cpu("no Vulkan device open") | false ->
-  (kn = gk.kernel(s, hw(7) == 1);
-   w = kn.w;
-   n = (s.list ? true -> len(items) | false -> count);
-   allv = caps ++ fold(([] : Seq[I]), tables, (a, t) -> a ++ t) ++ (s.list ? true -> items | false -> ([] : Seq[I]));
-   rangeok = s.list or n == 0 or (v_fits(lo, w) and v_fits(step, w) and v_fits(lo + (n - 1) * step, w));
-   not kn.ok ? true -> v_cpu("a constant needs more bits than the device has") | false ->
+  (i64 = hw(7) == 1;
+   code = (i64 ? true -> k.words | false -> k.words32);
+   w = (i64 ? true -> k.w | false -> 32);
+   aw = (k.kind != 1 ? true -> w | false -> (i64 ? true -> k.aw | false -> 32));
+   n = (k.list ? true -> len(items) | false -> count);
+   allv = caps ++ fold(([] : Seq[I]), tables, (a, t) -> a ++ t) ++ (k.list ? true -> items | false -> ([] : Seq[I]));
+   rangeok = k.list or n == 0 or (v_fits(lo, w) and v_fits(step, w) and v_fits(lo + (n - 1) * step, w));
+   len(code) == 0 ? true -> v_cpu("no kernel for this device") | false ->
    (len([v | v <- allv, not v_fits(v, w)]) > 0 or not rangeok ? true -> v_cpu("a value does not fit " ++ enc(Dec, w) ++ " bits") | false ->
-   (n == 0 ? true -> {gpu: true, why: "", vals: ([] : Seq[I]), acc: gk.identity(s.fold, 64)} | false ->
-   (groups = (s.kind == 1 ? true -> v_min((n + 2047) // 2048, 1024) | false -> v_min((n + 63) // 64, 4096));
+   (n == 0 ? true -> {gpu: true, why: "", vals: ([] : Seq[I]), acc: v_ident(k.fold)} | false ->
+   (groups = (k.kind == 1 ? true -> v_min((n + 2047) // 2048, 1024) | false -> v_min((n + 63) // 64, 4096));
     inv = groups * 64;
     ctl = v_q(lo) ++ v_q(step) ++ [n, 0, inv, 0] ++ [y | j <- 0..7, y <- v_q(v_at(caps, j))] ++ [y | t <- 0..3, y <- v_q(len(v_ats(tables, t)))];
-    aw = (s.kind == 1 ? true -> kn.aw | false -> w);
-    nout = (s.kind == 1 ? true -> inv | false -> (s.kind == 2 ? true -> 2 * n | false -> n));
-    inp = (s.list ? true -> v_enc(items, w) | false -> [0, 0, 0, 0]);
+    nout = (k.kind == 1 ? true -> inv | false -> (k.kind == 2 ? true -> 2 * n | false -> n));
+    inp = (k.list ? true -> v_enc(items, w) | false -> [0, 0, 0, 0]);
     tabs = [v_enc((len(t) == 0 ? true -> [0] | false -> t), w) | t <- tables];
     outw = nout * aw // 32;
-    r = dispatch(kn.words, [ctl, inp, ([] : Seq[I])] ++ tabs, [len(ctl), len(inp), outw] ++ [len(t) | t <- tabs], 2, outw, groups);
+    r = dispatch(code, [ctl, inp, ([] : Seq[I])] ++ tabs, [len(ctl), len(inp), outw] ++ [len(t) | t <- tabs], 2, outw, groups);
     not r.ok ? true -> v_cpu(r.why) | false ->
     (r.fail != 0 ? true -> v_cpu("an item failed a check on the GPU") | false ->
     (vals = v_dec(r.out, aw);
-     s.kind == 0 ? true -> {gpu: true, why: "", vals: vals, acc: 0} | false ->
-     (s.kind == 2 ? true -> {gpu: true, why: "", vals: [v_at(vals, 2 * q) | q <- 0..n - 1, v_at(vals, 2 * q + 1) != 0], acc: 0}
-      | false -> {gpu: true, why: "", vals: ([] : Seq[I]), acc: v_comb(s.fold, vals)})))))))
+     c = v_sw(12, hw(12) + 1);
+     k.kind == 0 ? true -> {gpu: true, why: "", vals: vals, acc: 0} | false ->
+     (k.kind == 2 ? true -> {gpu: true, why: "", vals: [v_at(vals, 2 * q) | q <- 0..n - 1, v_at(vals, 2 * q + 1) != 0], acc: 0}
+      | false -> {gpu: true, why: "", vals: ([] : Seq[I]), acc: fold(v_ident(k.fold), vals, (a, x) -> combine(k.fold, a, x))})))))))
