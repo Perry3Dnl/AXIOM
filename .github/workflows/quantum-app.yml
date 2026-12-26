@@ -24,8 +24,6 @@ jobs:
       - name: The Android library (axs, through axui --wrap) and the emulator check (EXONOMS)
         run: |
           sudo apt-get update -q && sudo apt-get install -y --no-install-recommends qemu-user
-          sh ui/axui/build.sh --android ui/apps/quantum|
-          sudo apt-get update -q && sudo apt-get install -y --no-install-recommends qemu-user
           sh ui/axui/build.sh --android ui/apps/quantum/quantum.axc build/libaxiom_native.so --with core/exact/root2.axc --with ui/apps/quantum/qsim.axc --frame 180x320 --package nl.perry3d.axiom.quantum
           sh ui/axui/build.sh --program ui/apps/quantum/check_emulator.axc build/check_quantum
       - uses: android-actions/setup-android@v4

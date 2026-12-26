@@ -1884,10 +1884,13 @@ r_fill() =
 # function f - 16: x1 .. x7 become its first seven arguments, extra argument 0 the eighth, 1 .. 7 the
 # ones after it on the stack (AAPCS64, the stack aligned to 16 bytes; x19 .. x28 survive the call there). The answer follows the
 # function's return kind (word 256 + i of the table): 0 the whole x0, 1 a 32-bit integer (sign
-# extended), 2 a float, truncated to a whole number.
+# extended), 2 a float, truncated to a whole number. 12 calls the function at address x1 (a pointer the
+# platform gave, such as a JNI table entry): x3 .. x7 become its first five arguments; x2 is the return
+# kind: 0 the whole x0, 1 a 32-bit integer, 2 a float truncated, 3 a double and 4 a float in millionths
+# (rounded to nearest). 13 answers the 64-bit word at address x1 (such as a JNI function table entry).
 r_native_c() =
   [lab(5100), wd(cmpi(0, 16)), jbc(2, 5110)] ++
-  [x | k <- 0..6, x <- [wd(cmpi(0, k)), jbc(0, 5101 + k)]] ++ [wd(cmpi(0, 7)), jbc(0, 5109)] ++ [x | k <- 8..11, x <- [wd(cmpi(0, k)), jbc(0, 5103 + k)]] ++ [jb(104)] ++
+  [x | k <- 0..6, x <- [wd(cmpi(0, k)), jbc(0, 5101 + k)]] ++ [wd(cmpi(0, 7)), jbc(0, 5109)] ++ [x | k <- 8..11, x <- [wd(cmpi(0, k)), jbc(0, 5103 + k)]] ++ [wd(cmpi(0, 12)), jbc(0, 5117), wd(cmpi(0, 13)), jbc(0, 5122), jb(104)] ++
   [lab(5101)] ++ W([lsri(9, 1, 2), lsli(9, 9, 2), cmpr(9, 1)]) ++ [jbc(1, 104)] ++
   W([cmpi(1, 4)]) ++ [jbc(11, 104)] ++ W([cmpi(2, 4)]) ++ [jbc(11, 104)] ++ W([movz(9, 2048, 0), cmpr(1, 9)]) ++ [jbc(12, 104)] ++
   W([cmpr(2, 9)]) ++ [jbc(12, 104)] ++ W(imm64(9, dimsat()) ++ [str(1, 9, 0), str(2, 9, 8), movz(0, 0, 0), ret()]) ++
@@ -1909,7 +1912,12 @@ r_native_c() =
      movr(4, 5), movr(5, 6), movr(6, 7), movr(11, 9), addi(29, 31, 0), addi(13, 31, 0), ubfx(14, 13, 0, 4), subr(13, 13, 14), addi(31, 13, 0)] ++ imm64(9, extraat()) ++ [ldr(7, 9, 0), subi(31, 31, 80), str(11, 31, 64)] ++
     [x | k <- 1..7, x <- [ldr(10, 9, 8 * k), str(10, 31, 8 * (k - 1))]] ++ [blr(16), ldr(9, 31, 64), ldr(10, 9, 2048), cmpi(10, 1)]) ++
   [jbc(1, 5115)] ++ W([hx("93407C00")]) ++ [jb(5116), lab(5115), wd(cmpi(10, 2)), jbc(1, 5116)] ++ W([hx("9E380000")]) ++
-  [lab(5116)] ++ W([addi(31, 29, 0), ldpost(29, 30), ret()])
+  [lab(5116)] ++ W([addi(31, 29, 0), ldpost(29, 30), ret()]) ++
+  [lab(5117)] ++ W([stpre(29, 30), addi(29, 31, 0), addi(13, 31, 0), ubfx(14, 13, 0, 4), subr(13, 13, 14), addi(31, 13, 0), subi(31, 31, 16), str(2, 31, 0),
+     movr(16, 1), movr(0, 3), movr(1, 4), movr(2, 5), movr(3, 6), movr(4, 7), blr(16), ldr(10, 31, 0), cmpi(10, 1)]) ++
+  [jbc(1, 5118)] ++ W([hx("93407C00")]) ++ [jb(5116), lab(5118), wd(cmpi(10, 2)), jbc(1, 5119)] ++ W([hx("9E380000")]) ++ [jb(5116), lab(5119), wd(cmpi(10, 4)), jbc(1, 5120)] ++
+  W([hx("1E22C000")]) ++ [jb(5121), lab(5120), wd(cmpi(10, 3)), jbc(1, 5116), lab(5121)] ++ W(imm64(9, 1000000) ++ [hx("9E620121"), hx("1E610800"), hx("9E600000")]) ++ [jb(5116)] ++
+  [lab(5122)] ++ W([ldr(0, 1, 0), ret()])
 # LOAD s; LOAD i; SEQNEW 1; CAT; STORE s: transfer the slot's reference to CAT.
 # Nothing in this window observes the cleared slot (i != s), and STORE replaces it.
 # Other references, including aliases in other slots, still count toward CAT's uniqueness check.
@@ -2128,7 +2136,9 @@ aimports() : Seq[Imp] =
    imp(4, "glBindFramebuffer", 0), imp(4, "glFramebufferTexture2D", 0), imp(4, "glBlendFuncSeparate", 0), imp(4, "glReadPixels", 0),
    imp(4, "glDisableVertexAttribArray", 0),
    imp(2, "ASensorManager_getInstance", 0), imp(2, "ASensorManager_getDefaultSensor", 0), imp(2, "ASensorManager_createEventQueue", 0),
-   imp(2, "ASensorEventQueue_registerSensor", 1), imp(2, "ASensorEventQueue_disableSensor", 1), imp(2, "ASensorEventQueue_getEvents", 0)]
+   imp(2, "ASensorEventQueue_registerSensor", 1), imp(2, "ASensorEventQueue_disableSensor", 1), imp(2, "ASensorEventQueue_getEvents", 0),
+   imp(2, "AConfiguration_new", 0), imp(2, "AConfiguration_fromAssetManager", 0), imp(2, "AConfiguration_getDensity", 1), imp(2, "AConfiguration_delete", 0),
+   imp(2, "AKeyEvent_getFlags", 1), imp(2, "AKeyEvent_getRepeatCount", 1), imp(2, "AKeyEvent_getMetaState", 1)]
 apage() = 16384
 atext() = 16384
 arw() = 32768

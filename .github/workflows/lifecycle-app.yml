@@ -1,0 +1,68 @@
+name: AXIOM lifecycle and navigation on Android
+# The lifecycle app (ui/apps/lifecycle) built by axs through axui --wrap, checked on an emulator by
+# an EXONOMS program: pause, resume and focus events, keys (Enter, Back), a held touch cancelled
+# when the app goes to the background.
+on:
+  pull_request:
+    paths:
+      - 'ui/apps/lifecycle/**'
+      - 'ui/axui/**'
+      - 'core/native/self/axs.axc'
+      - 'compiler/modules/axiom/game/android.axc'
+      - 'ui/platforms/android-native/package.sh'
+      - '.github/workflows/lifecycle-app.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: lifecycle-app-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  lifecycle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: The lifecycle library (axs, through axui --wrap) and the emulator check (EXONOMS)
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y --no-install-recommends qemu-user
+          sh ui/axui/build.sh --android ui/apps/lifecycle/lifecycle.axc build/libaxiom_native.so --frame 160x128 --package nl.perry3d.axiom.lifecycle
+          sh ui/axui/build.sh --program ui/apps/lifecycle/check_emulator.axc build/check_lifecycle
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools emulator'
+          log-accepted-android-sdk-licenses: 'false'
+      - name: Install Android tools
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "system-images;android-30;google_apis;x86_64"
+      - name: Package without Gradle, Java sources or a dexer
+        run: |
+          keytool -genkeypair -keystore ci.jks -storepass android -keypass android -alias ci -keyalg RSA -keysize 2048 -validity 30 -dname CN=AXIOM-CI
+          ui/platforms/android-native/package.sh build/libaxiom_native.so lifecycle.apk ci.jks ui/apps/lifecycle/AndroidManifest.xml
+      - name: Boot Android with ARM64 translation
+        env:
+          ANDROID_USER_HOME: ${{ runner.temp }}/android
+          ANDROID_AVD_HOME: ${{ runner.temp }}/android/avd
+        run: |
+          sudo chmod 666 /dev/kvm
+          mkdir -p "$ANDROID_AVD_HOME"
+          avdmanager create avd --name axiom --package "system-images;android-30;google_apis;x86_64" --device pixel --path "$ANDROID_AVD_HOME/axiom.avd" --force
+          "$ANDROID_HOME/emulator/emulator" -avd axiom -no-window -no-audio -no-snapshot -no-boot-anim -gpu software -accel on > emulator.log 2>&1 &
+          for i in $(seq 1 90); do
+            if [ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" = "1" ]; then
+              adb shell input keyevent 82; exit 0
+            fi
+            sleep 2
+          done
+          cat emulator.log; exit 1
+      - name: Lifecycle and navigation on the emulator
+        timeout-minutes: 6
+        run: |
+          adb logcat -c
+          adb install --abi arm64-v8a lifecycle.apk
+          timeout 300 qemu-aarch64 build/check_lifecycle
+      - name: Diagnostics
+        if: always()
+        run: |
+          timeout 10 adb logcat -d > logcat.txt || true
+          grep -E ' (I|W|E) axiom ' logcat.txt | grep -v presented | head -60 || true
+          grep -iE 'axiom|linker|NativeActivity|FATAL|ANR' logcat.txt | tail -100 || true

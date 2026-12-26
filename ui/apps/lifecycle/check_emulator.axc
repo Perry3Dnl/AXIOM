@@ -1,0 +1,51 @@
+# Emulator check of the lifecycle/navigation app: AXIOM's callbacks keep their own observations in
+# file 0 (resumes, pauses, focus losses, key events, last key, last action, cancelled drags),
+# also while the app is in the background. Needs a booted emulator with the app installed
+# (debuggable, so run-as can read its files) and adb on the PATH:
+#   sh ui/axui/build.sh --program ui/apps/lifecycle/check_emulator.axc build/check_lifecycle
+#   qemu-aarch64 build/check_lifecycle        (from the repository root)
+# Replaces ui/apps/lifecycle/check_emulator.sh.
+LcP = {exit:I, out:Text}
+lc_sh(args:Seq[Text]) : LcP = (run_process("/usr/bin/env", args, "") ? r -> {exit: r.exit, out: r.out} | !Parse -> {exit: 0 - 2, out: ""})
+lc_adb(args:Seq[Text]) : LcP = lc_sh(["adb"] ++ args)
+lc_pkg() : Text = "nl.perry3d.axiom.lifecycle"
+lc_start() : N = (r = lc_sh(["timeout", "60", "adb", "shell", "am", "start", "-W", "-n", lc_pkg() ++ "/android.app.NativeActivity"]); 0)
+lc_word(b:Bytes, i:N) : I = fold(0, [7, 6, 5, 4, 3, 2, 1, 0], (v, k) -> v * 256 + (b[8 * i + k] as I))
+lc_snap() : Seq[I] =
+  r = lc_sh(["sh", "-c", "adb exec-out run-as " ++ lc_pkg() ++ " cat files/0.axw > build/lifecycle-0.axw 2>/dev/null || true"]);
+  b = @Bytes["build/lifecycle-0.axw"] ? bs -> bs | !Io -> ([] : Bytes);
+  [lc_word(b, i) | i <- 0..len(b) // 8 - 1]
+lc_txt(s:Seq[I]) : Text = fold("", s, (a, v) -> a ++ " " ++ enc(Dec, v))
+# What to wait for: 0 resumed, 1 Enter down and up, 2 paused and focus lost with the drag
+# cancelled, 3 resumed again with the keys kept, 4 Back.
+lc_holds(k:N, s:Seq[I]) : B =
+  len(s) != 7 ? true -> false | false ->
+  (k ? 0 -> s[0] >= 1
+     | 1 -> s[3] >= 2 and s[4] == 2 and s[5] == 1
+     | 2 -> s[1] >= 1 and s[2] >= 1 and s[6] >= 1
+     | 3 -> s[0] >= 2 and s[3] >= 2
+     | _ -> s[3] >= 4 and s[4] == 1 and s[5] == 1)
+lc_wait(fuel:N, k:N, what:Text) : B =
+  fuel ? 0 -> (>Out "FAILED: " ++ what ++ ":" ++ lc_txt(lc_snap()) ++ "\n"; false)
+       | m -> (s = lc_snap(); lc_holds(k, s) ? true -> (>Out "ok: " ++ what ++ ":" ++ lc_txt(s) ++ "\n"; true)
+                                             | false -> (z = lc_sh(["sleep", "1"]); lc_wait(m - 1, k, what)))
+main =
+  mk = lc_sh(["mkdir", "-p", "build"]);
+  s0 = lc_start();
+  a0 = lc_wait(20, 0, "resume delivered");
+  k1 = lc_adb(["shell", "input", "keyevent", "66"]);
+  a1 = a0 and lc_wait(20, 1, "Enter down/up delivered");
+  # A held pointer must be cancelled when the activity loses focus and goes to the background.
+  q2 = lc_adb(["shell", "input", "touchscreen", "motionevent", "DOWN", "300", "500"]);
+  q3 = lc_adb(["shell", "input", "keyevent", "3"]);
+  a2 = a1 and lc_wait(20, 2, "pause and focus loss delivered without rendering");
+  s3 = lc_start();
+  a3 = a2 and lc_wait(20, 3, "resume preserves app state");
+  k4 = lc_adb(["shell", "input", "keyevent", "4"]);
+  a4 = a3 and lc_wait(20, 4, "Back delivered to opting-in app");
+  r5 = lc_sh(["sh", "-c", "adb shell dumpsys activity activities | grep -E 'mResumedActivity.*" ++ lc_pkg() ++ "'"]);
+  a5 = a4 and r5.exit == 0;
+  m5 = (>Out (a4 and not a5 ? true -> "FAILED: the app is no longer the resumed activity after Back\n" | false -> ""); 0);
+  st = lc_adb(["shell", "am", "force-stop", lc_pkg()]);
+  need a5 !Failed;
+  >Out "PASS Android lifecycle/navigation target acceptance\n"

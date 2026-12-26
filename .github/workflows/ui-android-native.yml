@@ -5,7 +5,6 @@ on:
     paths:
       - 'core/native/android/**'
       - 'ui/platforms/android-native/**'
-      - 'ui/apps/lifecycle/**'
       - 'compiler/axc_parse.py'
       - 'compiler/axc_modules.py'
       - 'compiler/axc_native_objects.py'
@@ -67,11 +66,6 @@ jobs:
           ui/platforms/android-native/package.sh ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so axiom-native.apk native-ci.jks
           python3 ui/platforms/android-native/audit.py axiom-native.apk
           sha256sum axiom-native.apk
-      - name: Build lifecycle and navigation acceptance app
-        run: |
-          python3 core/native/android/direct.py --engine ui/apps/lifecycle/lifecycle.axc -o lifecycle/libaxiom_native.so --manifest lifecycle/AndroidManifest.xml --package nl.perry3d.axiom.lifecycle --label "EXONOMS lifecycle" --debuggable --fps-cap 30
-          ui/platforms/android-native/package.sh lifecycle/libaxiom_native.so lifecycle.apk native-ci.jks lifecycle/AndroidManifest.xml
-          python3 ui/platforms/android-native/audit.py lifecycle.apk
       - name: Boot hosted Android with ARM64 translation
         env:
           ANDROID_USER_HOME: ${{ runner.temp }}/axiom-native-android
@@ -99,11 +93,6 @@ jobs:
           adb install --abi arm64-v8a axiom-native.apk
           timeout 60 adb shell am start -W -n nl.perry3d.axiom.ui.nativeapp/android.app.NativeActivity || echo 'am start did not complete'
           timeout 400 python3 ui/platforms/android-native/check_phone.py
-      - name: Verify lifecycle and navigation on Android
-        timeout-minutes: 4
-        run: |
-          adb install --abi arm64-v8a lifecycle.apk
-          sh ui/apps/lifecycle/check_emulator.sh
       - name: Collect diagnostics
         if: always()
         run: |

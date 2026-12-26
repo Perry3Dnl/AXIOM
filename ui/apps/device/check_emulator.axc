@@ -1,0 +1,75 @@
+# Emulator check of the AXIOM device demo: emulated sensors reach AXIOM, the app turns with the
+# device, AXIOM's own file (file 2, written once a second) holds what it saw, a GPS fix arrives and,
+# without the permission, Android's own prompt shows. Needs a booted emulator with the app
+# installed (debuggable, so run-as can read its files) and adb on the PATH:
+#   sh ui/axui/build.sh --program ui/apps/device/check_emulator.axc build/check_device
+#   qemu-aarch64 build/check_device        (from the repository root)
+# Replaces ui/apps/device/check_emulator.sh.
+DvP = {exit:I, out:Text}
+dv_sh(args:Seq[Text]) : DvP = (run_process("/usr/bin/env", args, "") ? r -> {exit: r.exit, out: r.out} | !Parse -> {exit: 0 - 2, out: ""})
+dv_adb(args:Seq[Text]) : DvP = dv_sh(["adb"] ++ args)
+dv_pkg() : Text = "nl.perry3d.axiom.device"
+dv_sleep(t:Text) : N = (r = dv_sh(["sleep", t]); 0)
+dv_start() : N = (r = dv_sh(["timeout", "60", "adb", "shell", "am", "start", "-W", "-n", dv_pkg() ++ "/android.app.NativeActivity"]); 0)
+dv_shot(name:Text) : N = (r = dv_sh(["sh", "-c", "adb exec-out screencap -p > " ++ name]); 0)
+# The snapshot: [ax, ay, az, orientation, width, height, launches, readings, lat, lon, accuracy,
+# fixes, permission] as signed 64-bit words (empty while the file is missing).
+dv_word(b:Bytes, i:N) : I =
+  u = fold(0, [7, 6, 5, 4, 3, 2, 1, 0], (v, k) -> v * 256 + (b[8 * i + k] as I));
+  u >= 9223372036854775808 ? true -> u - 18446744073709551616 | false -> u
+dv_snap() : Seq[I] =
+  r = dv_sh(["sh", "-c", "adb exec-out run-as " ++ dv_pkg() ++ " cat files/2.axw > build/device-2.axw 2>/dev/null || true"]);
+  b = @Bytes["build/device-2.axw"] ? bs -> bs | !Io -> ([] : Bytes);
+  [dv_word(b, i) | i <- 0..len(b) // 8 - 1]
+dv_txt(s:Seq[I]) : Text = fold("", s, (a, v) -> a ++ " " ++ enc(Dec, v))
+# The emulator quantizes sensor values (9.6 arrives as 9.600013): 100 millionths of slack.
+dv_near(a:I, b:I) : B = a - b >= 0 - 100 and a - b <= 100
+# What to wait for: kind 0 portrait, 1 landscape, 2 two launches, 3 the GPS fix.
+dv_holds(k:N, s:Seq[I]) : B =
+  len(s) < 8 ? true -> false | false ->
+  (k ? 0 -> dv_near(s[0], 500000) and dv_near(s[1], 9600000) and dv_near(s[2], 1200000) and s[3] == 1 and s[4] < s[5] and s[6] >= 1 and s[7] > 0
+     | 1 -> dv_near(s[0], 9600000) and dv_near(s[1], 500000) and dv_near(s[2], 1200000) and s[3] == 2 and s[4] > s[5] and s[7] > 0
+     | 2 -> s[6] >= 2
+     | _ -> len(s) >= 13 and dv_near(s[8], 52370216) and dv_near(s[9], 4895168) and s[11] >= 1 and s[12] == 1)
+dv_wait(fuel:N, k:N, what:Text) : B =
+  fuel ? 0 -> (>Out "FAILED: " ++ what ++ "; last snapshot:" ++ dv_txt(dv_snap()) ++ "\n"; false)
+       | m -> (s = dv_snap(); dv_holds(k, s) ? true -> (>Out "ok: " ++ what ++ ":" ++ dv_txt(s) ++ "\n"; true)
+                                             | false -> (z = dv_sleep("2"); dv_wait(m - 1, k, what)))
+dv_geo() : N = (r = dv_adb(["emu", "geo", "fix", "4.895168", "52.370216"]); 0)
+dv_prompt(fuel:N) : B =
+  fuel ? 0 -> false
+       | m -> (r = dv_sh(["sh", "-c", "adb shell dumpsys activity activities | grep -q GrantPermissionsActivity"]);
+               r.exit == 0 ? true -> true | false -> (z = dv_sleep("2"); dv_prompt(m - 1)))
+main =
+  mk = dv_sh(["mkdir", "-p", "build"]);
+  e1 = dv_adb(["emu", "sensor", "set", "acceleration", "0.5:9.6:1.2"]);
+  g1 = dv_adb(["shell", "pm", "grant", dv_pkg(), "android.permission.ACCESS_FINE_LOCATION"]);
+  st1 = dv_start();
+  a1 = dv_wait(20, 0, "accelerometer values in AXIOM's file, portrait");
+  q1 = dv_shot("device-portrait.png");
+  # Hold the phone sideways: gravity along x. The app follows (fullSensor) and AXIOM sees it.
+  e2 = dv_adb(["emu", "sensor", "set", "acceleration", "9.6:0.5:1.2"]);
+  a2 = a1 and (dv_wait(20, 1, "landscape after turning the device") or
+               (r = dv_adb(["emu", "rotate"]);
+                # rotate also resets the synthetic sensor pose: set the requested inputs again.
+                e3 = dv_adb(["emu", "sensor", "set", "acceleration", "9.6:0.5:1.2"]);
+                dv_wait(20, 1, "landscape after emulator rotate")));
+  q2 = dv_shot("device-landscape.png");
+  # The launch count lives in file 1: a fresh start reads it and adds one.
+  s3 = dv_adb(["shell", "am", "force-stop", dv_pkg()]);
+  st3 = dv_start();
+  a3 = a2 and dv_wait(20, 2, "launch count kept across starts");
+  # Location (precise location was allowed before the first start, so no prompt covered the app
+  # while the sensor checks ran): give the emulator a fix (Amsterdam) and read it back.
+  m4 = dv_adb(["shell", "settings", "put", "secure", "location_mode", "3"]);
+  f4 = fold(0, 1..3, (z, k) -> z + dv_geo() + dv_sleep("2"));
+  a4 = a3 and (dv_wait(20, 3, "GPS fix in AXIOM's file") or (z = dv_geo(); dv_wait(20, 3, "GPS fix (second try)")));
+  # Without the permission, starting the app shows Android's own prompt (revoking stops the app).
+  v1 = dv_adb(["shell", "pm", "revoke", dv_pkg(), "android.permission.ACCESS_FINE_LOCATION"]);
+  v2 = dv_adb(["shell", "pm", "revoke", dv_pkg(), "android.permission.ACCESS_COARSE_LOCATION"]);
+  st5 = dv_start();
+  a5 = a4 and dv_prompt(15);
+  m5 = (>Out (a5 ? true -> "ok: Android's location prompt is showing\n" | false -> (a4 ? true -> "FAILED: no location permission prompt\n" | false -> "")); 0);
+  q5 = dv_shot("device-prompt.png");
+  need a5 !Failed;
+  >Out "PASS AXIOM Device on Android: sensors, turning, launch count, GPS fix, permission prompt\n"
