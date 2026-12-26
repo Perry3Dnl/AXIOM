@@ -23,5 +23,7 @@ main =
   wd4 = wt("@Sensor becomes >Platform for the host's sensors", deveff(tb("ui_init() @File @Sensor >AppState =\nf() @Sensor >Platform =\n  q = 1")) == tb("ui_init() @File >Platform >AppState =\nf() >Platform =\n  q = 1"));
   wd5 = wt("@Screen and @Place become >Platform too", deveff(tb("s() @Sensor @Screen @Place >File =\np() @Place =")) == tb("s() >Platform >File =\np() >Platform ="));
   wd6 = wt("device calls go to the host", devcalls(tb("a = device_place_on(1) + device_place(4) + device_screen(2) + device_sensor_on(1, 60) + device_sensor(1, 0)")) == tb("a = droid.place_on(1) + droid.place(4) + droid.screen(2) + droid.sensor_on(1, 60) + droid.sensor(1, 0)"));
+  lk = androidsrc(tb("ui_init() = 0\nui_frame() = 0\nui_touch(x:I,y:I) = 0\nui_lifecycle(e:I) = 0\nui_key(k:I,a:I,r:I,m:I) = 0\n"), 160, 128);
+  wd7 = wt("lifecycle events and keys go to ui_lifecycle and ui_key", wt_has(lk, tb("z = ui_lifecycle(e)")) and wt_has(lk, tb("z = ui_key(q.code,q.action,q.rep,q.mods)")) and wt_has(lk, tb("droid.keys_on(1)")) and not wt_has(two, tb("keys_on")) and not wt_has(two, tb("ui_lifecycle")));
   wd3 = wt("files folder", wt_has(axwfiles(tb("/data/data/p/files")), tb("axw_dir() : Text = \"/data/data/p/files\"")));
   0

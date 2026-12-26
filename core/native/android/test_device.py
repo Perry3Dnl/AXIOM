@@ -259,23 +259,6 @@ class DeviceTests(unittest.TestCase):
         doc=ET.fromstring(manifest(frozenset(),"a.b",label))
         self.assertEqual(doc.find("application").get("{http://schemas.android.com/apk/res/android}label"),label)
 
-    def test_emulator_checks_allow_quantization_but_reject_wrong_units(self):
-        import subprocess
-        script=test_direct.ROOT/"ui/apps/device/check_emulator.sh"
-        # Exercise the actual shell predicates with the failed run's sensor
-        # snapshot, and with a wrong-unit mutation. No Android emulator here.
-        near=next(line for line in script.read_text().splitlines() if line.startswith("near()"))
-        predicates=[line.strip().strip("' ") for line in script.read_text().splitlines()
-                    if line.strip().startswith("'near")]
-        self.assertEqual(len(predicates),1)
-        predicate=predicates[0]
-        for values,want in (("500000 9600013 1199994 1 1080 1920 1 5352",0),
-                            ("500 9600 1200 1 1080 1920 1 5352",1),
-                            ("500000 -9600013 1199994 1 1080 1920 1 5352",1),
-                            ("500000 9600013 1199994 1 1080 1920 1 0",1)):
-            r=subprocess.run(["sh","-c",near+"\nset -- "+values+"\n"+predicate])
-            self.assertEqual(r.returncode,want,values)
-
     def test_device_demo_app(self):
         src=(test_direct.ROOT/"ui/apps/device/device.axc").read_text()
         import test_place

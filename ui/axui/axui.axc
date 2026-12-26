@@ -2298,17 +2298,21 @@ apparg() : Seq[Bs] =
 # A program whose ui_touch takes (x, y, phase) gets every touch there instead (phases as the host
 # gives them). --wrap SRC [--with FILE]... --frame WxH does the same for a hand-written UI program (the FILEs
 # first, as kernels it builds on). Repin the header when axiom.game.android changes.
-androidpin() : Text = "axiom.game.android#bd4a192cbc65c742"
-androiddriver(fw:I, fh:I, mv:B, cn:B, t3:B) : Bs =
+androidpin() : Text = "axiom.game.android#3bff87ef85a33bda"
+androiddriver(fw:I, fh:I, mv:B, cn:B, t3:B, lf:B, ky:B) : Bs =
   lns((t3 ? true -> [tb("android_touch(g:I,x:I,y:I,ph:I) : I = (z = ui_touch(x,y,ph); g)")] | false -> [tb("android_touch(g:I,x:I,y:I,ph:I) : I ="), tb("  ph ?"),
        (mv ? true -> tb("    0 -> (m = g+1; z = ui_move(x,y,m); m) |") | false -> tb("    0 -> g+1 |")),
        (mv ? true -> tb("    2 -> (z = ui_move(x,y,g); g) |") | false -> tb("    2 -> g |")),
        tb("    1 -> (z = ui_touch(x,y); g) |"),
        (cn ? true -> tb("    3 -> (z = ui_cancel(); g) |") | false -> tb("    3 -> g |")), tb("    _ -> g")]) ++
-      [tb("android_step(g:I) : I ="), tb("  pl = droid.poll();"), tb("  st = pl.init ? true -> (z = ui_init(); droid.note(\"ui: started\")) | false -> 0;"),
-       tb("  g2 = fold(g,pl.touches,(n,t) -> android_touch(n,t.x,t.y,t.phase));"), tb("  t0 = native_us();"), tb("  fr = ui_frame();"),
-       tb("  us = native_set(5,native_us()-t0);"), tb("  sh = droid.present();"), tb("  g2"),
-       tb("android_play() ="), tb("  a = droid.start_exact(") ++ ns(fw) ++ tb(",") ++ ns(fh) ++ tb(");"), tb("  s = until(k -> false,k -> android_step(k),0,droid.forever());"), tb("  0"),
+      [tb("android_step(g:I) : I ="), tb("  pl = droid.poll();"), tb("  st = pl.init ? true -> (z = ui_init(); droid.note(\"ui: started\")) | false -> 0;")] ++
+      (lf ? true -> [tb("  lc = fold(0,pl.life,(n,e) -> (z = ui_lifecycle(e); n + 1));")] | false -> ([] : Seq[Bs])) ++
+      (ky ? true -> [tb("  kc = fold(0,pl.keys,(n,q) -> (z = ui_key(q.code,q.action,q.rep,q.mods); n + 1));")] | false -> ([] : Seq[Bs])) ++
+      [tb("  g2 = fold(g,pl.touches,(n,t) -> android_touch(n,t.x,t.y,t.phase));"),
+       tb("  fr = pl.live ? true -> (t0 = native_us(); f0 = ui_frame(); us = native_set(5,native_us()-t0); droid.present()) | false -> 0;"), tb("  g2"),
+       tb("android_play() ="), tb("  a = droid.start_exact(") ++ ns(fw) ++ tb(",") ++ ns(fh) ++ tb(");")] ++
+      (ky ? true -> [tb("  b = droid.keys_on(1);")] | false -> ([] : Seq[Bs])) ++
+      [tb("  s = until(k -> false,k -> android_step(k),0,droid.forever());"), tb("  0"),
        tb("main = droid.here() ? true -> android_play() | false -> 0")]) ++ [10]
 # The header line goes after the leading comment lines.
 androidsrc(src:Bs, fw:I, fh:I) : Bs =
@@ -2318,7 +2322,9 @@ androidsrc(src:Bs, fw:I, fh:I) : Bs =
   mv = len([1 | l <- ls, starts(l, tb("ui_move("))]) > 0;
   cn = len([1 | l <- ls, starts(l, tb("ui_cancel("))]) > 0;
   t3 = len([1 | l <- ls, starts(l, tb("ui_touch(")), len([c | c <- slice(l, 0, mn(len(l), (ps = [i | i <- 0..len(l) - 1, l[i] == 41]; len(ps) > 0 ? true -> ps[0] | false -> 0))), c == 44]) == 2]) > 0;
-  joinb([ls[i] | i <- 0..k - 1] ++ [tb("droid => ") ++ tb(androidpin()) ++ tb(" >Platform")] ++ [ls[i] | i <- k..len(ls) - 1], [10]) ++ [10] ++ androiddriver(fw, fh, mv, cn, t3)
+  lf = len([1 | l <- ls, starts(l, tb("ui_lifecycle("))]) > 0;
+  ky = len([1 | l <- ls, starts(l, tb("ui_key("))]) > 0;
+  joinb([ls[i] | i <- 0..k - 1] ++ [tb("droid => ") ++ tb(androidpin()) ++ tb(" >Platform")] ++ [ls[i] | i <- k..len(ls) - 1], [10]) ++ [10] ++ androiddriver(fw, fh, mv, cn, t3, lf, ky)
 # Device files (core/native/device/INTERFACE.md) for a wrapped program that uses them: its
 # device_file_ calls become axw_file_ ones, defined here in EXONOMS over @Bytes and >File (numbered
 # files of 64-bit little-endian words, <n>.axw in the app's folder DIR).
