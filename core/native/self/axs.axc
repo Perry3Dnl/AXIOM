@@ -579,10 +579,68 @@ untilgrow(d:N, c, sc, p:N, l:N, isgrow:B) : R =
     (mm = expr(d - 1, c, sc, s0.p + 1, s0.l);
      issym(c, mm.p, 41) ? false -> badr(c, mm, 7) | true ->
      (step = (isgrow ? true -> sb.code ++ [op(34, s, 0), op(50, 0, 0), op(47, 0, 0), op(3, s, 0)] | false -> sb.code ++ [op(3, s, 0)]);
-      res(mm.p + 1, mm.l, s0.code ++ mm.code ++ [op(3, m, 0), op(3, s, 0), op(1, 0, 0), op(3, kk, 0), op(19, l, 0)] ++
-        pb.code ++ [op(18, l + 2, 0), op(2, kk, 0), op(2, m, 0), op(11, 0, 0), op(18, l + 1, 0)] ++ step ++
+      sv = (isgrow ? true -> norec() | false -> untilrec(c, s, s0.code, mm.code, pb.code, sb.code));
+      res(mm.p + 1, mm.l, (sv.ok ? true -> sv.s0 ++ mm.code ++ [op(3, m, 0)] | false -> s0.code ++ mm.code ++ [op(3, m, 0), op(3, s, 0)]) ++
+        [op(1, 0, 0), op(3, kk, 0), op(19, l, 0)] ++
+        (sv.ok ? true -> sv.pb | false -> pb.code) ++ [op(18, l + 2, 0), op(2, kk, 0), op(2, m, 0), op(11, 0, 0), op(18, l + 1, 0)] ++
+        (sv.ok ? true -> sv.sb | false -> step) ++
         [op(2, kk, 0), op(1, 1, 0), op(5, 0, 0), op(3, kk, 0), op(16, l, 0), op(19, l + 1, 0), op(22, 6, 0),
-         op(19, l + 2, 0), op(34, s, 0)])))))
+         op(19, l + 2, 0)] ++ (sv.ok ? true -> sv.fin | false -> [op(34, s, 0)]))))))
+# until over a record state written as literals: {f1: .., f2: ..} as the start and as the step's
+# result, read only as x.f1, x.f2. Then each field lives in its own slot and no record is made per
+# step; the record is built once, at the end. Anything else keeps the record (norec()).
+norec() = {ok: false, s0: ([] : Seq[Op]), pb: ([] : Seq[Op]), sb: ([] : Seq[Op]), fin: ([] : Seq[Op])}
+untilrec(c, s:N, s0, mm, pb, sb) =
+  f0 = recfields(s0);
+  len(f0) == 0 ? true -> norec() | false ->
+  (names = [word(c, s0[q].a as N) | q <- f0];
+   sbase = slotmax(s0 ++ mm ++ pb ++ sb, s + 1);
+   okuse = slotuses(c, s, names, pb) and slotuses(c, s, names, sb);
+   not okuse or len(dedupw(names)) != len(names) ? true -> norec() | false ->
+   (pb2 = slotrw(c, s, names, sbase, pb);
+    sb2 = slotrw(c, s, names, sbase, sb);
+    f1 = recfields(sb2);
+    n1 = [word(c, sb2[q].a as N) | q <- f1];
+    len(f1) != len(f0) or len([w | w <- n1, idxw(names, w) < 0]) > 0 ? true -> norec() | false ->
+    {ok: true,
+     s0: unrec(s0, f0) ++ [op(3, sbase + (len(f0) - 1 - j), 0) | j <- 0..len(f0) - 1],
+     pb: pb2,
+     sb: unrec(sb2, f1) ++ [op(3, sbase + idxw(names, n1[(len(f1) - 1 - j) as N]), 0) | j <- 0..len(f1) - 1],
+     fin: [s0[0]] ++ [x | j <- 0..len(f0) - 1, x <- [op(34, sbase + j, 0), s0[f0[j]]]] ++ [lastt(s0)]}))
+# The places of the top-level field writes (RECSET) of code that is exactly one record literal, else [].
+recfields(code) : Seq[N] =
+  n = len(code);
+  n < 2 ? true -> [] | false ->
+  (code[0].o != 38 or code[n - 1].o != 40 ? true -> [] | false ->
+   (dp = fold({d: 0, ds: ([] : Seq[I])}, code, (z, o) ->
+      (e = (o.o == 38 ? true -> z.d + 1 | false -> (o.o == 40 ? true -> z.d - 1 | false -> z.d));
+       {d: e, ds: z.ds ++ [e]})).ds;
+    len([i | i <- 0..n - 2, dp[i] <= 0]) > 0 ? true -> [] | false ->
+    (fs = [i | i <- 0..n - 1, code[i].o == 39, dp[i] == 1];
+     len([i | i <- fs, code[i].a < 0]) > 0 ? true -> [] | false -> fs)))
+# The code without the literal's own RECNEW, top-level RECSETs and RECDONE: the field values stay on
+# the value stack, in order.
+unrec(code, fs:Seq[N]) = [code[i] | i <- 1..len(code) - 2, idxn(fs, i) < 0]
+idxn(xs:Seq[N], v:I) : I = first([k | k <- 0..len(xs) - 1, xs[k] == v])
+idxw(xs, w) : I = first([k | k <- 0..len(xs) - 1, xs[k] == w])
+first(ks:Seq[I]) : I = len(ks) == 0 ? true -> 0 - 1 | false -> ks[0]
+dedupw(xs) = [xs[k] | k <- 0..len(xs) - 1, idxw(xs, xs[k]) == k]
+# One past the highest slot the code names, at least lo.
+slotmax(code, lo:I) : I = fold(lo, code, (m, o) ->
+  (o.o == 2 or o.o == 3 or o.o == 34 or o.o == 49) and o.a + 1 > m ? true -> o.a + 1 | false ->
+  (o.o == 49 and o.b + 1 > m ? true -> o.b + 1 | false -> m))
+# Every use of slot s is a LOAD followed by a GET of one of the fields.
+slotuses(c, s:N, names, code) : B =
+  n = len(code);
+  len([i | i <- 0..n - 1, slotref(code[i], s) and not (code[i].o == 2 and i + 1 < n and code[(i + 1) as N].o == 41 and
+        code[(i + 1) as N].a >= 0 and idxw(names, word(c, code[(i + 1) as N].a as N)) >= 0)]) == 0
+slotref(o, s:N) : B = ((o.o == 2 or o.o == 3 or o.o == 34 or o.o == 73 or o.o == 32 or o.o == 33) and o.a == s) or (o.o == 49 and (o.a == s or o.b == s))
+# LOAD s; GET f becomes LOAD of f's slot.
+slotrw(c, s:N, names, sbase:I, code) =
+  n = len(code);
+  [x | i <- 0..n - 1, x <- (code[i].o == 2 and code[i].a == s and i + 1 < n ?
+      true -> [op(2, sbase + idxw(names, word(c, code[(i + 1) as N].a as N)), 0)]
+    | false -> (code[i].o == 41 and i >= 1 and code[(i - 1) as N].o == 2 and code[(i - 1) as N].a == s ? true -> [] | false -> [code[i]]))]
 # sort(key, src): slots XS/HI, KEYS, I, X (the lambda's parameter), IT (range items). The keys are
 # built by the inlined lambda and the stable ordering runs in the prelude's rt_sortby (CALLRT 12).
 sort_(d:N, c, sc, p:N, l:N) : R =
@@ -2115,7 +2173,9 @@ emit(g, o, i:N) =
       | 18 -> [wd(pop(0)), jcbnz(0, plab(o.a))]
       | 19 -> [lab(plab(o.a))]
       | 20 -> [jbl(plab(o.a)), wd(push(0))]
-      | 21 -> W([pop(0), movz(1, o.b, 0)]) ++ [jbl(2400)] ++ W([movr(28, 27), hx("A8C17BFB"), ret()])
+      | 21 -> (o.b <= 24 ? true -> [wd(pop(0)), wd(str(0, 28, 0))] ++ [x | k <- 0..o.b - 1, x <- [wd(ldr(0, 27, 8 * k)), wd(skipint()), jbl(500)]] ++
+                                W([ldr(0, 28, 0), movr(28, 27), hx("A8C17BFB"), ret()])
+                 | false -> W([pop(0), movz(1, o.b, 0)]) ++ [jbl(2400)] ++ W([movr(28, 27), hx("A8C17BFB"), ret()]))
       | 22 -> [wd(movz(0, o.a, 0)), jb(100)]
       | 74 -> W([ldur(0, 28, 0 - 8 * (o.a + 1)), ldur(9, 0, 31), asri(9, 9, 1), hx("D63F0120")]) ++ [wd(push(0))]
       | 75 -> [adrl(10, plab(o.a))] ++ W([lsli(10, 10, 1), push(10)])
