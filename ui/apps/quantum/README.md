@@ -6,11 +6,13 @@ built on, exact numbers with √2, lives in `core/exact/root2.axc`.
 
 - `qsim.axc`: the simulator (registers placed anywhere in the native buffer, up to 15 qubits).
 - `quantum.axc`: the app (drawing and touch only).
-- `qsim_test.axc`, `check_app.py`, `check_emulator.py`: checks; `.github/workflows/quantum-app.yml`
-  builds the APK and publishes `axiom-quantum-preview/AXIOM-Quantum.apk`.
+- `qsim_test.axc` (the simulator against an exact model), `app_test.axc` (the app through its UI
+  entries), `check_emulator.axc` (taps and pixels on an Android emulator): checks;
+  `.github/workflows/quantum-app.yml` builds the APK and publishes
+  `axiom-quantum-preview/AXIOM-Quantum.apk`.
 
-Build: `direct.py ui/apps/quantum/quantum.axc --source-prefix core/exact/root2.axc
---source-prefix ui/apps/quantum/qsim.axc --buffer-words 18432 --frame 180x320 --fps-cap 60`
+Build (axs, no Python): `sh ui/axui/build.sh --android ui/apps/quantum/quantum.axc OUT.so
+--with core/exact/root2.axc --with ui/apps/quantum/qsim.axc --frame 180x320 --package nl.perry3d.axiom.quantum`
 
 It does not make anything faster than ordinary code (simulating n qubits costs 2^n steps); what
 it shows is exactness: probabilities like (2+√2)/4 and 121/128, and 1,000 backward-forward round

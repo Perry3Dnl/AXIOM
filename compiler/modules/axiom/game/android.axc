@@ -89,6 +89,12 @@ f_gl_color_mask() = fi(74)
 f_gl_uniform1iv() = fi(75)
 f_gl_blend_sep() = fi(81)
 f_gl_disable_attrib() = fi(83)
+f_sens_mgr() = fi(84)
+f_sens_default() = fi(85)
+f_sens_queue() = fi(86)
+f_sens_register() = fi(87)
+f_sens_disable() = fi(88)
+f_sens_events() = fi(89)
 
 # ------------------------------------------------------------------ memory
 # Mailbox words (what the library's callbacks left): 0 activity, 1 window, 2 input queue, 3 bit 0
@@ -133,6 +139,8 @@ h_drawn() = 31
 h_rw() = 32
 h_rh() = 33
 h_exact() = 34
+h_smgr() = 35
+h_squeue() = 36
 h_loc() = 40
 # Scratch bytes: 0..255 small answers and attribute lists (32-bit words 0..63), 1024 the source
 # pointer (64-bit word 128) and 1040 its length (32-bit word 260), 1280 the 32 slots (32-bit words
@@ -283,6 +291,58 @@ follow() =
   win != 0 and hv(h_surf()) == 0 and hv(h_dpy()) != 0 ? true -> surface_make(win) | false -> 0
 
 # ------------------------------------------------------------------ the loop
+# ------------------------------------------------------------------ sensors
+# The device sensors of core/native/device/INTERFACE.md: AXIOM kind 1..12 is an Android sensor type,
+# read from one event queue made on the loop's looper. Per kind, scratch 64-bit words
+# 400 + 8 (kind - 1): +0 the sensor, +1 readings so far, +2 .. +5 the newest values (millionths of
+# the unit), +6 its time (monotonic microseconds). Events are read into scratch bytes 12288 on.
+sk(kind:I, fd:I) : I = 400 + 8 * (kind - 1) + fd
+sget(kind:I, fd:I) : I = c1(10, sk(kind, fd))
+sset(kind:I, fd:I, v:I) : I = c2(11, sk(kind, fd), v)
+atype(kind:I) : I = kind ? 1 -> 1 | 2 -> 4 | 3 -> 2 | 4 -> 5 | 5 -> 6 | 6 -> 8 | 7 -> 9 | 8 -> 10 | 9 -> 11 | 10 -> 19 | 11 -> 12 | 12 -> 13 | _ -> 0
+akind(t:I) : I = fold(0, 1..12, (a, k) -> (atype(k) == t ? true -> k | false -> a))
+spow2(n:I) : I = fold(1, 1..n, (a, k) -> a * 2)
+# A float's bits as millionths, rounded toward zero.
+fmil(b0:I) : I =
+  bb = band(b0, 4294967295);
+  ex = band(shr(bb, 23), 255); mt = band(bb, 8388607) + 8388608;
+  sh = ex - 150;
+  mag = (ex == 0 ? true -> 0 | false -> (sh >= 0 ? true -> mt * 1000000 * spow2((sh > 17 ? true -> 17 | false -> sh)) | false -> (0 - sh > 60 ? true -> 0 | false -> mt * 1000000 // spow2(0 - sh))));
+  bb >= 2147483648 ? true -> 0 - mag | false -> mag
+squeue() : I =
+  q = hv(h_squeue());
+  q != 0 ? true -> q | false ->
+  (m = c0(f_sens_mgr()); a = sethv(h_smgr(), m);
+   q2 = (m == 0 ? true -> 0 | false -> c5(f_sens_queue(), m, hv(h_looper()), 3, 0, 0));
+   b = sethv(h_squeue(), q2); q2)
+# One event at 32-bit scratch word w (an ASensorEvent: type at +2, time in ns at +4, values at +6).
+sevent(w:I) : I =
+  kind = akind(get32(w + 2));
+  kind == 0 ? true -> 0 | false ->
+  (a = sset(kind, 1, sget(kind, 1) + 1);
+   b = fold(0, 0..3, (z, ax) -> sset(kind, 2 + ax, fmil(get32(w + 6 + ax))));
+   ns = band(get32(w + 4), 4294967295) + band(get32(w + 5), 4294967295) * 4294967296;
+   sset(kind, 6, ns // 1000))
+# Everything the queue holds now (at most 16 batches of 8).
+sdrain() : I =
+  q = hv(h_squeue());
+  q == 0 ? true -> 0 | false ->
+  until(k -> k < 0, k -> (n = c3(f_sens_events(), q, addr_scratch() + 12288, 8);
+                          n <= 0 or k > 15 ? true -> 0 - 1 | false -> (z = fold(0, 0..n - 1, (y, j) -> sevent(3072 + 26 * j)); k + 1)), 0, 17)
+# Asks for readings of kind about hz times a second (1 .. 200), or stops them (0). 1 when the device
+# has that sensor.
+export sensor_on(kind:I, hz:I) : I !Range >Platform =
+  need kind >= 1 and kind <= 12 and hz >= 0 and hz <= 200 !Range;
+  q = squeue();
+  s0 = sget(kind, 0);
+  s = (s0 != 0 or q == 0 ? true -> s0 | false -> (x = c2(f_sens_default(), hv(h_smgr()), atype(kind)); y = sset(kind, 0, x); x));
+  s == 0 ? true -> 0 | false ->
+  (hz == 0 ? true -> (d = c2(f_sens_disable(), q, s); 1) | false -> (r = c4(f_sens_register(), q, s, 1000000 // hz, 0); 1))
+# The newest reading of axis 0 .. 3 in millionths of the unit; 4 the readings so far; 5 its time.
+export sensor(kind:I, axis:I) : I !Bound !Div0 !Range >Platform =
+  need kind >= 1 and kind <= 12 and axis >= 0 and axis <= 5 !Range;
+  z = sdrain();
+  axis < 4 ? true -> sget(kind, 2 + axis) | false -> (axis == 4 ? true -> sget(kind, 1) | false -> sget(kind, 6))
 export forever() : N = 1000000000000000
 # True only inside the Android library: there the activity came before the program started.
 export here() : B !Range >Platform = mail(0) != 0
