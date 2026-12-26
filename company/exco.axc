@@ -201,12 +201,14 @@ lastprogress(st:St, i:Seq[c.Field]) : I = fold(0 - 1, [c.minutes(c.get(k, "start
 # A session that ended within a few minutes without --progress=no or a saved artifact was an
 # interrupted or unavailable attempt, not a work attempt (S-0057; for example a host stopping a
 # worker four minutes after start, even after some spend). Records without --progress=no need
-# shortmin() minutes and spend to count.
+# shortmin() minutes and spend to count. A provider-refused session marked --unavailable is never a
+# work attempt, even when it ran long and spent money (W-0805 C-2916: 5m04s, 6 cents, transient);
+# such a paid failure counts as wasted and cools the item instead (W-0888).
 shortmin() : I = 5
 attempted(k:Seq[c.Field]) : B =
   pg = c.get(k, "progress");
   dur = c.minutes(c.get(k, "ended")) - c.minutes(c.get(k, "started"));
-  pg == tb("no") or len(c.getall(k, "artifact")) > 0 or (c.digits(c.get(k, "spent")) > 0 and dur >= shortmin())
+  len(c.get(k, "unavailable")) == 0 and (pg == tb("no") or len(c.getall(k, "artifact")) > 0 or (c.digits(c.get(k, "spent")) > 0 and dur >= shortmin()))
 fruitless(st:St, i:Seq[c.Field]) : N =
   p = lastprogress(st, i);
   len([k | k <- wsessions(st, i), (c.get(k, "state") == tb("checkpointed") or c.get(k, "state") == tb("stale")), len(c.get(k, "unavailable")) == 0,
