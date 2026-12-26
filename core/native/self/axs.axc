@@ -1731,12 +1731,41 @@ popsboth(g) : B = len(g) >= 2 and g[0].k == 0 and g[0].a == pop(1) and g[1].k ==
 # 2 operands + operation, 3 operands + comparison + jump, 4 comparison + jump.
 opmarks(ops, gs) =
   n = len(ops);
-  fold({m: ([] : Seq[I]), skip: 0}, 0..n - 1, (s, i) ->
-    s.skip > 0 ? true -> {m: s.m ++ [1], skip: s.skip - 1} | false ->
+  fold({m: ([] : Seq[I]), skip: 0, at: 0 - 1, sl: 0}, 0..n - 1, (s, i) ->
+    i == s.at ? true -> {m: s.m ++ [1000000 + s.sl], skip: 0, at: 0 - 1, sl: 0} | false ->
+    (s.skip > 0 ? true -> {m: s.m ++ [1], skip: s.skip - 1, at: s.at, sl: s.sl} | false ->
+    (ix = (s.at < 0 and ops[i].o == 2 ? true -> idxend(ops, i) | false -> 0 - 1);
+     ix >= 0 ? true -> {m: s.m ++ [1], skip: 0, at: ix, sl: ops[i].a} | false ->
     (two = i + 2 < n and isprod(ops[i]) and isprod(ops[(i + 1) as N]) and popsboth(gs[(i + 2) as N]);
-     two and i + 3 < n and iscmp(ops[(i + 2) as N]) and isjump(ops[(i + 3) as N]) ? true -> {m: s.m ++ [3], skip: 3} | false ->
-     (two ? true -> {m: s.m ++ [2], skip: 2} | false ->
-      (i + 1 < n and iscmp(ops[i]) and isjump(ops[(i + 1) as N]) ? true -> {m: s.m ++ [4], skip: 1} | false -> {m: s.m ++ [0], skip: 0})))).m
+     two and i + 3 < n and iscmp(ops[(i + 2) as N]) and isjump(ops[(i + 3) as N]) ? true -> {m: s.m ++ [3], skip: 3, at: s.at, sl: s.sl} | false ->
+     (two ? true -> {m: s.m ++ [2], skip: 2, at: s.at, sl: s.sl} | false ->
+      (i + 1 < n and iscmp(ops[i]) and isjump(ops[(i + 1) as N]) ? true -> {m: s.m ++ [4], skip: 1, at: s.at, sl: s.sl} | false ->
+       {m: s.m ++ [0], skip: 0, at: s.at, sl: s.sl})))))).m
+# xs[e] where xs is a slot (LOAD slot; e; INDEX): the place of the INDEX when e is at most 8 plain
+# integer instructions that leave one value and do not touch the slot, else -1. Then the sequence is
+# read from its slot in place, without taking and giving back a reference.
+idxend(ops, i:N) : I =
+  n = len(ops);
+  js = [j | j <- i + 2..(i + 9 < n ? true -> i + 9 | false -> n - 1), ops[j as N].o == 43];
+  len(js) == 0 ? true -> 0 - 1 | false ->
+  (j = js[0];
+   seg = slice(ops, i + 1, j);
+   dp = fold({d: 0, ok: true}, seg, (z, o) ->
+     (e = z.d + opnet(o.o);
+      {d: e, ok: z.ok and e >= 1}));
+   dp.ok and dp.d == 1 and len([o | o <- seg, opnet(o.o) == 0 - 9]) == 0 ? true -> j | false -> 0 - 1)
+# The value stack change of a plain integer instruction; -9 for anything else.
+opnet(k:I) : I =
+  k == 1 or k == 2 ? true -> 1 | false ->
+  (k == 5 or k == 6 or k == 7 or k == 8 or k == 9 or k == 13 or k == 14 or k == 15 or k == 35 or k == 51 or k == 11 ? true -> 0 - 1 | false ->
+   (k == 10 or k == 12 or k == 23 or k == 24 ? true -> 0 | false -> 0 - 9))
+# INDEX of the sequence in slot sl by the integer on the value stack: a plain sequence and an index
+# inside it read the item in place (and take a reference to it); anything else takes a reference to
+# the sequence and goes to the index routine, which checks and fails as before.
+idxslot(sl:I) =
+  W([pop(1), ldr(0, 27, 8 * sl), tbnz0(1, 17), hx("36000000") + 16 * 32, ldur(7, 0, 7), ubfx(8, 7, 0, 8), cmpi(8, 1), bcc(1, 12),
+     asri(5, 1, 1), ldur(6, 0, 15), cmpr(5, 6), bcc(2, 8), addl3(9, 0, 5), ldur(0, 9, 31)] ++ retain(0) ++ [bra(6)] ++
+    retain(0)) ++ [jbl(1000), wd(push(0))]
 fuse2(ops, gs) =
   mk = opmarks(ops, gs);
   [regroup(ops, gs, mk[i], i) | i <- 0..len(ops) - 1]
@@ -1745,7 +1774,7 @@ regroup(ops, gs, k:I, i:N) =
     | 2 -> W(prodw(ops[i], 0) ++ prodw(ops[(i + 1) as N], 1)) ++ slice(gs[(i + 2) as N], 2, len(gs[(i + 2) as N]))
     | 3 -> W(prodw(ops[i], 0) ++ prodw(ops[(i + 1) as N], 1)) ++ cmpjump(ops[(i + 2) as N], ops[(i + 3) as N])
     | 4 -> W([pop(1), pop(0)]) ++ cmpjump(ops[i], ops[(i + 1) as N])
-    | _ -> gs[i]
+    | _ -> (k >= 1000000 ? true -> idxslot(k - 1000000) | false -> gs[i])
 
 # ============================================================== the runtime (machine routines)
 # Registers: x28 value stack, x27 frame (slots), x26 call stack floor, x25 value stack limit, x24 heap
