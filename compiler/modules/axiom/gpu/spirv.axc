@@ -10,9 +10,9 @@
 # 64-bit integer type answers the same id. words() puts the sections in the order the validator
 # (spirv-val) demands: capabilities, memory model, entry point, execution mode, decorations, types,
 # constants and global variables, then the function code.
-SpvK = {k:Text, id:I}
-Spv = {next:I, decor:Seq[I], globals:Seq[I], code:Seq[I], keys:Seq[SpvK]}
-SpvR = {m:Spv, id:I}
+export SpvK = {k:Text, id:I}
+export Spv = {next:I, decor:Seq[I], globals:Seq[I], code:Seq[I], keys:Seq[SpvK]}
+export SpvR = {m:Spv, id:I}
 
 # ------------------------------------------------------------------ opcodes and enumerants
 export op_capability() : I = 17

@@ -1,6 +1,6 @@
 # The SPIR-V writer (axiom.gpu.spirv): exact words for the pieces, and a whole compute kernel that
 # spirv-val accepts (out[i] = 7 i - 3 over a storage buffer). Needs spirv-val on the PATH.
-sp => axiom.gpu.spirv#ebdfe51adbb4c224
+sp => axiom.gpu.spirv#31024d1bd99824ac
 st(name:Text, ok:B) : N = (>Out (ok ? true -> "PASS " | false -> "FAIL ") ++ name ++ "\n"; ok ? true -> 1 | false -> 0)
 # out[gid.x] = int(gid.x) * 7 - 3, 64 items per group, as AXIOM's GPU map kernels are laid out.
 kernel() : Seq[I] =
