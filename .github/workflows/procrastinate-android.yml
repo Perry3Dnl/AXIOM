@@ -80,17 +80,23 @@ jobs:
           done
           cat axiom.txt
           grep -q "graphics ready" axiom.txt
-          # The day's card first, then (it goes by itself) the cabin, drawn on the graphics card. The
-          # emulator's software GPU takes many seconds for the game's pixel function and then stops
-          # answering, so the check ends at the first scene: no taps, no screenshot (screencap also
-          # knocks this emulator over). Touches are tried on a phone.
+          # The day's card, drawn and handed to the screen (eglSwapBuffers). The emulator's software GPU
+          # stops answering once the game's pixel function really draws the cabin (many seconds a frame),
+          # so the check ends here: the scene shader compiled and linked on the device (scene program
+          # not 0), the first frame shown, no failed swap and no stop. The cabin, touches and speed are
+          # tried on a phone. (Until 12-26 the swap was given no surface, so nothing was really shown and
+          # the emulator seemed to cope with the cabin too.)
           for i in $(seq 1 40); do
             adb logcat -d -s axiom:I > axiom.txt || true
-            grep -q "drew 2 frames, scene [1-9]" axiom.txt && break
+            grep -q "drew 1 frames" axiom.txt && break
             sleep 3
           done
+          sleep 2
+          adb logcat -d -s axiom:I > axiom.txt || true
           cat axiom.txt
-          grep "drew 2 frames, scene [1-9]" axiom.txt
+          grep "scene program [1-9]" axiom.txt
+          grep "drew 1 frames" axiom.txt
+          ! grep -q "swap failed" axiom.txt
           ! grep -q " stop " axiom.txt
       - name: Diagnostics
         if: always()

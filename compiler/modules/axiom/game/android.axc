@@ -449,7 +449,8 @@ export show(drew:I) : I !Range >Platform >AppState @AppState @Clock =
    p2 = c2(f_gl_uniform1i(), hv(h_loc() + 6), 1);
    q2 = quad(hv(h_quad()));
    r2 = c1(f_gl_disable(), 3042);
-   s2 = c1(f_egl_swap(), hv(h_dpy()));
+   s2 = c2(f_egl_swap(), hv(h_dpy()), hv(h_surf()));
+   sf = (s2 == 0 and hv(h_drawn()) < 3 ? true -> say("swap failed") | false -> 0);
    t2 = native_set(28, 0 - 1 - s);
    nd = hv(h_drawn()) + 1;
    u2 = sethv(h_drawn(), nd);

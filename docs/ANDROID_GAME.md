@@ -65,7 +65,7 @@ itself, with no Java, no C and no browser in between.
    `games/procrastinate/android/AndroidManifest.xml` (`hasCode=false`, landscape, GLES 3) makes the
    APK. The workflow "Procrastinate on Android (emulator)" builds, packages, starts an Android 11
    emulator with ARM64 translation and checks the game's own log: the graphics card set up, the
-   day's card drawn, then the cabin drawn on the graphics card, and no stop. The APK and the logs are
+   day's card drawn and shown (no failed eglSwapBuffers), and no stop. The APK and the logs are
    kept as the run's artifact "procrastinate-android", and the APK is also put at https://github.com/Perry3Dnl/AXIOM/releases/download/procrastinate-android/procrastinate.apk for a phone's browser. The emulator's software GPU is too slow and
    too fragile for more (it stops answering after the first scene, and its screenshot tool knocks it
    over), so touches and speed are tried on a phone.
