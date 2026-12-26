@@ -1,0 +1,60 @@
+# The GPU kernel module (axiom.gpu.kernel): widths from the intervals, exact reference values
+# (Euclidean // and %, failures, guarded arms), the cost model, and the SPIR-V of a map, a filter,
+# folds and a site reading a captured list, each accepted by spirv-val. Needs spirv-val on the PATH.
+gk => axiom.gpu.kernel#ccc4be9cbc19f849
+sp => axiom.gpu.spirv#31024d1bd99824ac
+st(name:Text, ok:B) : N = (>Out (ok ? true -> "PASS " | false -> "FAIL ") ++ name ++ "\n"; ok ? true -> 1 | false -> 0)
+gq(c:I, d:I, a:I, b:I) : gk.GOp = gk.gop(c, d, a, b, 0 - 1, 0 - 1)
+nocaps() : Seq[gk.GIv] = ([] : Seq[gk.GIv])
+# [x * x + 3 | x <- 0..1000]
+sa() : gk.GSite = gk.site(0, 0, [gq(6, 2, 0, 0), gq(1, 3, 0, 0), gq(4, 4, 2, 3)], 5, 0, 0, [3], 4, 0 - 1, false, gk.known(0, 1000), nocaps())
+# [x // c + x % c | x <- xs] with c captured: 64 bits, zero-divisor checks
+sb() : gk.GSite = gk.site(0, 0, [gq(7, 3, 0, 2), gq(8, 4, 0, 2), gq(4, 5, 3, 4)], 6, 1, 0, ([] : Seq[I]), 5, 0 - 1, true, gk.unknown(), [gk.unknown()])
+# fold(0, xs, (s, x) -> s + x * 7)
+sc() : gk.GSite = gk.site(1, 4, [gq(1, 2, 0, 0), gq(6, 3, 0, 2)], 4, 0, 0, [7], 3, 0 - 1, true, gk.unknown(), nocaps())
+# [x + 1 | x <- 0..100, even(x)]
+sd() : gk.GSite = gk.site(2, 0, [gq(24, 2, 0, 0), gq(1, 3, 0, 0), gq(4, 4, 0, 3)], 5, 0, 0, [1], 4, 2, false, gk.known(0, 100), nocaps())
+# [x < len(t) ? t[x] | 0 | x <- 0..10] with the list t captured: the index is guarded
+se() : gk.GSite = gk.site(0, 0, [gq(32, 2, 0, 0), gq(20, 3, 0, 2), gk.gop(31, 4, 0, 0, 0 - 1, 3), gq(1, 5, 0, 0), gk.gop(30, 6, 3, 4, 5, 0 - 1)], 7, 0, 1, [0], 6, 0 - 1, false, gk.known(0, 10), nocaps())
+# max over xs of xor(-(((x shl 2) - x) shr 2), x): shifts, negate and xor
+sf() : gk.GSite = gk.site(1, 40, [gq(1, 2, 0, 0), gq(13, 3, 0, 2), gq(5, 4, 3, 0), gq(14, 5, 4, 2), gq(9, 6, 5, 0), gq(12, 7, 6, 0)], 8, 0, 0, [2], 7, 0 - 1, true, gk.unknown(), nocaps())
+# the same index without its guard: t[x] fails outside the list
+sg() : gk.GSite = gk.site(0, 0, [gq(31, 2, 0, 0)], 3, 0, 1, ([] : Seq[I]), 2, 0 - 1, false, gk.known(0, 10), nocaps())
+valid(name:Text, k:gk.GKernel) : I =
+  path = "build/kernel-" ++ name ++ ".spv";
+  w = (>File[path] sp.bytes(k.words) ? u -> 1 | !Io -> 0);
+  r = run_process("/usr/bin/env", ["spirv-val", "--target-env", "vulkan1.1", path], "") ? p -> p.exit | !Parse -> 0 - 2;
+  w == 1 and r == 0 and k.ok ? true -> 1 | false -> (>Out "  spirv-val refused " ++ path ++ "\n"; 0)
+main =
+  mk = (make_dir("build") ? u -> 1 | !Io -> 0);
+  t1 = st("Euclidean // and %", gk.ediv(0 - 7, 2) == 0 - 4 and gk.emod(0 - 7, 2) == 1 and gk.ediv(7, 0 - 2) == 0 - 3 and gk.emod(7, 0 - 2) == 1 and gk.ediv(0 - 7, 0 - 2) == 4 and gk.emod(0 - 7, 0 - 2) == 1);
+  t2 = st("widths: 32 when every value provably fits, else 64", gk.width(sa()) == 32 and gk.width(sb()) == 64 and gk.width(sd()) == 32 and gk.width(se()) == 64 and gk.width(sf()) == 64);
+  ka = gk.kernel(sa(), true); kb = gk.kernel(sb(), true); kc = gk.kernel(sc(), true); kd = gk.kernel(sd(), true); ke = gk.kernel(se(), true); kf = gk.kernel(sf(), true);
+  t3 = st("checks only where a value is not proven to fit", ka.checks == 0 and kb.checks >= 2 and kd.checks == 0 and kf.checks >= 2);
+  t4 = st("a sum folds in 64 bits", kc.aw == 64 and kc.w == 64 and kf.aw == 64);
+  t5 = st("a 32-bit device: the wide site gets 32-bit checks", gk.kernel(sb(), false).w == 32);
+  ra = gk.reference(sa(), ([] : Seq[I]), [0, 1, 2, 1000], 0, ([] : Seq[Seq[I]]));
+  t6 = st("reference: a map", ra.fail == 0 and ra.vals == [3, 4, 7, 1000003]);
+  rb = gk.reference(sb(), [0 - 3], [0 - 7, 7, 0], 0, ([] : Seq[Seq[I]]));
+  t7 = st("reference: Euclidean items", rb.fail == 0 and rb.vals == [3 + 2, 0 - 2 + 1, 0]);
+  t8 = st("reference: a zero divisor fails (!Div0)", gk.reference(sb(), [0], [5], 0, ([] : Seq[Seq[I]])).fail == 1);
+  rc = gk.reference(sc(), ([] : Seq[I]), [1, 2, 3, 0 - 10], 0, ([] : Seq[Seq[I]]));
+  t9 = st("reference: a fold", rc.fail == 0 and rc.acc == 0 - 28);
+  rd = gk.reference(sd(), ([] : Seq[I]), [0, 1, 2, 3, 4], 0, ([] : Seq[Seq[I]]));
+  t10 = st("reference: a filter keeps the even items", rd.vals == [1, 3, 5]);
+  re = gk.reference(se(), ([] : Seq[I]), [0, 1, 2, 3, 4], 0, [[10, 20, 30]]);
+  t11 = st("reference: a guarded index never fails", re.fail == 0 and re.vals == [10, 20, 30, 0, 0]);
+  t12 = st("reference: an unguarded index outside the list fails (!Oob)", gk.reference(sg(), ([] : Seq[I]), [0, 5], 0, [[10]]).fail == 2);
+  rf = gk.reference(sf(), ([] : Seq[I]), [1, 0 - 5, 100], 0, ([] : Seq[Seq[I]]));
+  t13 = st("reference: max of xor(-((3x) shr 2), x)", rf.fail == 0 and rf.acc == 1);
+  t14 = st("reference with a width: a value past 32 bits is out of range", gk.item(sa(), ([] : Seq[I]), 70000, 0, 32, ([] : Seq[Seq[I]])).fail == 4);
+  t15 = st("the cost model: a cheap map pays off on a phone from 543479 items, never on a desktop", gk.plan_cost(sa(), ka, gk.phone()).breakeven == 543479 and gk.plan_cost(sa(), ka, gk.desktop()).breakeven == 0 and gk.plan_cost(sa(), ka, gk.desktop()).ops == 6);
+  t16 = st("spirv-val accepts a map", valid("map", ka) == 1);
+  t17 = st("spirv-val accepts a 64-bit map with checks", valid("divmod", kb) == 1);
+  t18 = st("spirv-val accepts a 64-bit sum", valid("sum", kc) == 1);
+  t19 = st("spirv-val accepts a filter", valid("filter", kd) == 1);
+  t20 = st("spirv-val accepts a site that reads a captured list", valid("table", ke) == 1);
+  t21 = st("spirv-val accepts a max fold with shifts", valid("max", kf) == 1);
+  t22 = st("spirv-val accepts a 32-bit device's checked kernel", valid("divmod32", gk.kernel(sb(), false)) == 1);
+  need t1 + t2 + t3 + t4 + t5 + t6 + t7 + t8 + t9 + t10 + t11 + t12 + t13 + t14 + t15 + t16 + t17 + t18 + t19 + t20 + t21 + t22 == 22 !Failed;
+  0

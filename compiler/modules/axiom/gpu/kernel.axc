@@ -1,0 +1,401 @@
+# axiom.gpu.kernel: from a GPU site (a loop whose items are independent) to its SPIR-V compute
+# kernel, with the exact CPU reference. The lowering part of core/gpu/kernel.py, in EXONOMS.
+#
+# A site is a map [e(x) | x <- xs], a filter [e(x) | x <- xs, p(x)] or a fold fold(s0, xs, (s, x)
+# -> s OP e(x)) with OP one of + xor bor band max min (their grouping can't change the answer), where
+# e is integer arithmetic with choices, written as a straight list of operations (GOp) over value
+# slots: slot 0 is x, 1 the item's index i, 2 .. 1 + ncaps the captured integers, then the
+# operations' own results. An operation may carry a guard slot (the condition under which the
+# engine really runs it): a check that fails where the guard is false (the arm not taken) never
+# counts. A choice is a select: both arms are worked out, one is kept.
+#
+# Exactness. The GPU never decides a result on trust. Every check that fails (an overflow, a zero
+# divisor, an index outside its list, a failed need) sets a flag; with the flag set the host throws
+# the GPU's answer away and the CPU runs the site as the engine does. // and % are Euclidean, as in
+# AXIOM. The width is 32 bits when every value is proven to fit (intervals from the range and the
+# captures, worked out here), else 64; a value not proven to fit gets an overflow check.
+#
+# The kernel's buffers (descriptor set 0): binding 0 the control words (u32): 0..1 the range's first
+# item, 2..3 its step, 4 the item count, 5 the fail flag (atomic or), 6 the stride (invocations in
+# all), 8 + 2k the captures, 8 + 2 * 8 + 2t the lengths of the captured lists (two words each, low
+# first); binding 1 the source list (a list site), 2 the output (a map: one item each; a filter:
+# (value, kept) pairs; a fold: one partial result per invocation), 3 + t the captured lists.
+# 64 invocations per workgroup; each runs items gid, gid + stride, ...
+sp => axiom.gpu.spirv#31024d1bd99824ac
+
+# ------------------------------------------------------------------ sites
+# Operation codes. Arithmetic: 4 + 5 - 6 * 7 // 8 % 9 negate 10 band 11 bor 12 xor 13 shl 14 shr;
+# 1 a constant (consts[a]), 2 a boolean constant (a), 3 a copy of a; comparisons and logic (their
+# results are booleans): 20 a < b, 21 a <= b, 22 a == b, 23 not a, 24 even(a), 25 a and b, 26 a or b;
+# 30 select (a ? b : c), 31 list a's item b, 32 list a's length, 33 fail when a (a need).
+export GOp = {op:I, d:I, a:I, b:I, c:I, g:I}
+export GIv = {known:B, lo:I, hi:I}
+# kind 0 map, 1 fold, 2 filter (keep: the slot saying whether the item stays); fold: 4 + 10 and 11
+# bor 12 xor, 40 max, 41 min. list: the source is a list of integers (else a range a..b by step).
+export GSite = {kind:I, fold:I, body:Seq[GOp], nslots:I, ncaps:I, ntabs:I, consts:Seq[I], result:I, keep:I, list:B, xiv:GIv, capiv:Seq[GIv]}
+export gop(op:I, d:I, a:I, b:I, c:I, g:I) : GOp = {op: op, d: d, a: a, b: b, c: c, g: g}
+export known(lo:I, hi:I) : GIv = {known: true, lo: lo, hi: hi}
+export unknown() : GIv = {known: false, lo: 0, hi: 0}
+export site(kind:I, fold:I, body:Seq[GOp], nslots:I, ncaps:I, ntabs:I, consts:Seq[I], result:I, keep:I, list:B, xiv:GIv, capiv:Seq[GIv]) : GSite =
+  {kind: kind, fold: fold, body: body, nslots: nslots, ncaps: ncaps, ntabs: ntabs, consts: consts, result: result, keep: keep, list: list, xiv: xiv, capiv: capiv}
+isbool(op:I) : B = op == 2 or (op >= 20 and op <= 26)
+pw2(n:I) : I = fold(1, 1..n, (a, k) -> a * 2)
+export lo_of(w:I) : I = 0 - pw2(w - 1)
+export hi_of(w:I) : I = pw2(w - 1) - 1
+fitsw(v:GIv, w:I) : B = v.known and v.lo >= lo_of(w) and v.hi <= hi_of(w)
+mnl(xs:Seq[I]) : I = fold(xs[0], xs, (a, v) -> (v < a ? true -> v | false -> a))
+mxl(xs:Seq[I]) : I = fold(xs[0], xs, (a, v) -> (v > a ? true -> v | false -> a))
+absi(v:I) : I = v < 0 ? true -> 0 - v | false -> v
+bitlen0(v:I) : I = until(k -> pw2(k) > v, k -> k + 1, 0, 300)
+# AXIOM's //: Euclidean (a = q b + r, 0 <= r < |b|).
+export ediv(a:I, b:I) : I !Div0 = (r = a % absi(b); (a - r) // b)
+export emod(a:I, b:I) : I !Div0 = a % absi(b)
+
+# ------------------------------------------------------------------ intervals
+# The exact interval of an operation over the intervals of its operands (unknown when not bounded).
+ival(op:I, x:GIv, y:GIv) : GIv =
+  not x.known or (not y.known and op != 9) ? true -> unknown() | false ->
+  (op ? 4 -> known(x.lo + y.lo, x.hi + y.hi)
+      | 5 -> known(x.lo - y.hi, x.hi - y.lo)
+      | 6 -> (c = [x.lo * y.lo, x.lo * y.hi, x.hi * y.lo, x.hi * y.hi]; known(mnl(c), mxl(c)))
+      | 9 -> known(0 - x.hi, 0 - x.lo)
+      | 8 -> (m = (absi(y.lo) > absi(y.hi) ? true -> absi(y.lo) | false -> absi(y.hi));
+              m == 0 ? true -> unknown() | false -> (x.lo >= 0 and y.lo > 0 ? true -> known(0, (x.hi < m - 1 ? true -> x.hi | false -> m - 1)) | false -> known(0, m - 1)))
+      | 7 -> (bs = [b | b <- [y.lo, y.hi, (y.lo <= 0 - 1 and y.hi >= 0 - 1 ? true -> 0 - 1 | false -> y.lo), (y.lo <= 1 and y.hi >= 1 ? true -> 1 | false -> y.hi)], b != 0];
+              c = [ediv(a, b) | a <- [x.lo, x.hi], b <- bs];
+              len(c) > 0 ? true -> known(mnl(c), mxl(c)) | false -> unknown())
+      | 10 -> band_iv(x, y)
+      | 11 -> bor_iv(x, y)
+      | 12 -> bor_iv(x, y)
+      | 13 -> (y.lo < 0 or y.hi > 200 ? true -> unknown() | false -> (c = [a * pw2(k) | a <- [x.lo, x.hi], k <- [y.lo, y.hi]]; known(mnl(c), mxl(c))))
+      | 14 -> (y.lo < 0 ? true -> unknown() | false -> (c = [shrn(a, (k > 400 ? true -> 400 | false -> k)) | a <- [x.lo, x.hi], k <- [y.lo, y.hi]]; known(mnl(c), mxl(c))))
+      | _ -> unknown())
+shrn(a:I, k:I) : I = k <= 0 ? true -> a | false -> (n = k as N; shr(a, n))
+band_iv(x:GIv, y:GIv) : GIv = x.lo >= 0 and y.lo >= 0 ? true -> known(0, (x.hi < y.hi ? true -> x.hi | false -> y.hi)) | false -> wide_iv(x, y)
+bor_iv(x:GIv, y:GIv) : GIv = x.lo >= 0 and y.lo >= 0 ? true -> known(0, pw2(bitlen0((x.hi > y.hi ? true -> x.hi | false -> y.hi))) - 1) | false -> wide_iv(x, y)
+wide_iv(x:GIv, y:GIv) : GIv = (b = bitlen0(mxl([absi(x.lo), absi(x.hi), absi(y.lo), absi(y.hi)])) + 1; known(0 - pw2(b), pw2(b) - 1))
+# The interval of every slot (index: the slot): x, i, the captures, then each operation's result.
+export intervals(s:GSite) : Seq[GIv] !Bound !Div0 !Oob =
+  i0 = [s.xiv, known(0, 1099511627776)] ++ s.capiv ++ [unknown() | k <- 2 + s.ncaps..s.nslots - 1];
+  fold(i0, s.body, (iv, o) -> put_iv(iv, o.d, opiv(s, iv, o)))
+put_iv(iv:Seq[GIv], d:I, v:GIv) : Seq[GIv] = [(k == d ? true -> v | false -> iv[k]) | k <- 0..len(iv) - 1]
+cst(s:GSite, a:I) : I = ati(s.consts, a)
+look(s:GSite, iv:Seq[GIv], o:GOp, slot:I) : GIv = atv(iv, slot)
+opiv(s:GSite, iv:Seq[GIv], o:GOp) : GIv =
+  o.op == 1 ? true -> (v = cst(s, o.a); known(v, v)) | false ->
+  (isbool(o.op) or o.op == 33 or o.op == 31 ? true -> unknown() | false ->
+  (o.op == 3 ? true -> look(s, iv, o, o.a) | false ->
+  (o.op == 32 ? true -> known(0, 1099511627776) | false ->
+  (o.op == 30 ? true -> (p = look(s, iv, o, o.b); q = look(s, iv, o, o.c); p.known and q.known ? true -> known((p.lo < q.lo ? true -> p.lo | false -> q.lo), (p.hi > q.hi ? true -> p.hi | false -> q.hi)) | false -> unknown())
+   | false -> ival(o.op, look(s, iv, o, o.a), look(s, iv, o, o.b))))))
+# Which slots hold booleans.
+export bools(s:GSite) : Seq[B] =
+  fold([false | k <- 0..s.nslots - 1], s.body, (bs, o) ->
+    (v = isbool(o.op) or (o.op == 30 and bat(bs, o.b)) or (o.op == 3 and bat(bs, o.a));
+     [(k == o.d ? true -> v | false -> bs[k]) | k <- 0..len(bs) - 1]))
+bat(bs:Seq[B], i:I) : B = (i >= 0 and i < len(bs) ? true -> (xs = bs; xs[i]) | false -> false)
+ati(xs:Seq[I], i:I) : I = (i >= 0 and i < len(xs) ? true -> xs[i] | false -> 0)
+atv(xs:Seq[GIv], i:I) : GIv = (i >= 0 and i < len(xs) ? true -> xs[i] | false -> unknown())
+# 32 bits when x, the captures and every integer result provably fit 32 bits; else 64.
+export width(s:GSite) : I !Bound !Div0 !Oob =
+  iv = intervals(s); bs = bools(s);
+  ints = [0] ++ [2 + k | k <- 0..s.ncaps - 1] ++ [o.d | o <- s.body, not bat(bs, o.d), o.op != 33];
+  len([k | k <- ints, not fitsw(atv(iv, k), 32)]) == 0 ? true -> 32 | false -> 64
+
+# ------------------------------------------------------------------ lowering
+# The lowering threads one state (the writer, the SPIR-V id of every slot, the fail flag so far,
+# the checks made) through the operations; KR is a step's state and the id it made.
+GK = {m:sp.Spv, vals:Seq[I], bad:I, checks:I}
+KR = {k:GK, id:I}
+GC = {s:GSite, w:I, aw:I, u32:I, tw:I, ta:I, bl:I, iv:Seq[GIv], bs:Seq[B], ctl:I, pctl:I, tabs:Seq[I], ptab:I, tlen:Seq[I]}
+withm(k:GK, m:sp.Spv) : GK = {m: m, vals: k.vals, bad: k.bad, checks: k.checks}
+kr(k:GK, r:sp.SpvR) : KR = {k: withm(k, r.m), id: r.id}
+em(k:GK, opc:I, t:I, ops:Seq[I]) : KR = kr(k, sp.op(k.m, opc, t, ops))
+ci(k:GK, c:GC, v:I) : KR = kr(k, sp.const(k.m, c.tw, c.w, v))
+cu(k:GK, v:I) : KR = (t = sp.int(k.m, 32, 0); kr(withm(k, t.m), sp.const(t.m, t.id, 32, v)))
+setval(k:GK, d:I, v:I) : GK = {m: k.m, vals: [(j == d ? true -> v | false -> k.vals[j]) | j <- 0..len(k.vals) - 1], bad: k.bad, checks: k.checks}
+# A failed check (cond) where the engine would run the operation (guard; -1: always) joins the flag.
+flag(k:GK, c:GC, cond:I, guard:I) : GK =
+  g = (guard < 0 ? true -> {k: k, id: cond} | false -> em(k, sp.op_logical_and(), c.bl, [cond, guard]));
+  b = em(g.k, sp.op_logical_or(), c.bl, [g.k.bad, g.id]);
+  {m: b.k.m, vals: b.k.vals, bad: b.id, checks: b.k.checks + 1}
+neg(k:GK, c:GC, v:I) : KR = (z = ci(k, c, 0); em(z.k, sp.op_sless_than(), c.bl, [v, z.id]))
+# ctl[at] as a pointer, and two control words as one integer of the width (the low word alone at 32).
+cptr(k:GK, c:GC, at:I) : KR = (z = cu(k, 0); a = cu(z.k, at); em(a.k, sp.op_access_chain(), c.pctl, [c.ctl, z.id, a.id]))
+cword(k:GK, c:GC, at:I) : KR = (p = cptr(k, c, at); em(p.k, sp.op_load(), c.u32, [p.id]))
+wordint(k:GK, c:GC, at:I) : KR =
+  lo = cword(k, c, at);
+  c.w == 32 ? true -> em(lo.k, sp.op_bitcast(), c.tw, [lo.id]) | false ->
+  (hi = cword(lo.k, c, at + 1); u = sp.int(hi.k.m, 64, 0); k1 = withm(hi.k, u.m);
+   l64 = em(k1, sp.op_uconvert(), u.id, [lo.id]); h0 = em(l64.k, sp.op_uconvert(), u.id, [hi.id]);
+   s32 = kr(h0.k, sp.const(h0.k.m, u.id, 64, 32)); h64 = em(s32.k, sp.op_shift_left_logical(), u.id, [h0.id, s32.id]);
+   w = em(h64.k, sp.op_bitwise_or(), u.id, [l64.id, h64.id]); em(w.k, sp.op_bitcast(), c.tw, [w.id]))
+val(k:GK, slot:I) : I = ati(k.vals, slot)
+ivof(c:GC, slot:I) : GIv = atv(c.iv, slot)
+isb(c:GC, slot:I) : B = bat(c.bs, slot)
+# One operation of the body.
+step(k:GK, c:GC, op:GOp) : GK =
+  g = (op.g >= 0 ? true -> val(k, op.g) | false -> 0 - 1);
+  x = val(k, op.a); y = val(k, op.b); z = val(k, op.c);
+  op.op == 33 ? true -> flag(k, c, x, 0 - 1) | false ->
+  (r = (op.op == 1 ? true -> ci(k, c, ati(c.s.consts, op.a))
+      | false -> (op.op == 2 ? true -> (op.a != 0 ? true -> kr(k, sp.true_(k.m)) | false -> kr(k, sp.false_(k.m)))
+      | false -> (op.op == 3 ? true -> {k: k, id: x}
+      | false -> (op.op >= 20 and op.op <= 26 ? true -> boolop(k, c, op, x, y)
+      | false -> (op.op == 30 ? true -> em(k, sp.op_select(), (isb(c, op.d) ? true -> c.bl | false -> c.tw), [x, y, z])
+      | false -> (op.op == 31 ? true -> index(k, c, op.a, y, g)
+      | false -> (op.op == 32 ? true -> {k: k, id: ati(c.tlen, op.a)}
+      | false -> arith(k, c, op, x, y, g))))))));
+   setval(r.k, op.d, r.id))
+boolop(k:GK, c:GC, op:GOp, x:I, y:I) : KR =
+  op.op ? 23 -> em(k, sp.op_logical_not(), c.bl, [x])
+        | 24 -> (one = ci(k, c, 1); a = em(one.k, sp.op_bitwise_and(), c.tw, [x, one.id]); z = ci(a.k, c, 0); em(z.k, sp.op_iequal(), c.bl, [a.id, z.id]))
+        | 22 -> em(k, (isb(c, op.a) ? true -> sp.op_logical_equal() | false -> sp.op_iequal()), c.bl, [x, y])
+        | 20 -> em(k, sp.op_sless_than(), c.bl, [x, y])
+        | 21 -> em(k, sp.op_sless_than_equal(), c.bl, [x, y])
+        | 25 -> em(k, sp.op_logical_and(), c.bl, [x, y])
+        | _ -> em(k, sp.op_logical_or(), c.bl, [x, y])
+# List t's item j: j outside 0 .. n - 1 fails where the engine reads it (!Oob); the load then reads
+# item 0, which the host always provides.
+index(k:GK, c:GC, t:I, j:I, g:I) : KR =
+  n = ati(c.tlen, t);
+  ins = em(k, sp.op_uless_than(), c.bl, [j, n]);
+  out = em(ins.k, sp.op_logical_not(), c.bl, [ins.id]);
+  k2 = flag(out.k, c, out.id, g);
+  z = ci(k2, c, 0); safe = em(z.k, sp.op_select(), c.tw, [ins.id, j, z.id]);
+  kk = em(safe.k, (c.w == 64 ? true -> sp.op_uconvert() | false -> sp.op_bitcast()), c.u32, [safe.id]);
+  u0 = cu(kk.k, 0);
+  p = em(u0.k, sp.op_access_chain(), c.ptab, [ati(c.tabs, t), u0.id, kk.id]);
+  em(p.k, sp.op_load(), c.tw, [p.id])
+arith(k:GK, c:GC, op:GOp, x:I, y:I, g:I) : KR =
+  sure = fitsw(ivof(c, op.d), c.w);
+  op.op ? 4 -> (r = em(k, sp.op_iadd(), c.tw, [x, y]); sure ? true -> r | false -> ovf2(r, c, x, y, g, true))
+        | 5 -> (r = em(k, sp.op_isub(), c.tw, [x, y]); sure ? true -> r | false -> ovf2(r, c, x, y, g, false))
+        | 9 -> (r = em(k, sp.op_snegate(), c.tw, [x]); sure ? true -> r | false -> (l = ci(r.k, c, lo_of(c.w)); e = em(l.k, sp.op_iequal(), c.bl, [x, l.id]); {k: flag(e.k, c, e.id, g), id: r.id}))
+        | 6 -> (sure ? true -> em(k, sp.op_imul(), c.tw, [x, y]) | false -> mulck(k, c, x, y, g))
+        | 10 -> em(k, sp.op_bitwise_and(), c.tw, [x, y])
+        | 11 -> em(k, sp.op_bitwise_or(), c.tw, [x, y])
+        | 12 -> em(k, sp.op_bitwise_xor(), c.tw, [x, y])
+        | 7 -> divmod(k, c, op, x, y, g, false)
+        | 8 -> divmod(k, c, op, x, y, g, true)
+        | 13 -> shift(k, c, op, x, y, g, sure, true)
+        | _ -> shift(k, c, op, x, y, g, sure, false)
+# Overflow of r = x + y (add) or x - y: the signs say so.
+ovf2(r:KR, c:GC, x:I, y:I, g:I, add:B) : KR =
+  a = em(r.k, sp.op_bitwise_xor(), c.tw, [x, (add ? true -> r.id | false -> y)]);
+  b = em(a.k, sp.op_bitwise_xor(), c.tw, [(add ? true -> y | false -> x), r.id]);
+  e = em(b.k, sp.op_bitwise_and(), c.tw, [a.id, b.id]);
+  n = neg(e.k, c, e.id);
+  {k: flag(n.k, c, n.id, g), id: r.id}
+# The full 2w-bit product: it overflowed when the high half is not the low half's sign.
+mulck(k:GK, c:GC, x:I, y:I, g:I) : KR =
+  pr = sp.struct(k.m, [c.tw, c.tw], ([] : Seq[I]), false); k1 = withm(k, pr.m);
+  e = em(k1, sp.op_smul_extended(), pr.id, [x, y]);
+  lo = em(e.k, sp.op_composite_extract(), c.tw, [e.id, 0]); hi = em(lo.k, sp.op_composite_extract(), c.tw, [e.id, 1]);
+  s = ci(hi.k, c, c.w - 1); sg = em(s.k, sp.op_shift_right_arithmetic(), c.tw, [lo.id, s.id]);
+  ne = em(sg.k, sp.op_inot_equal(), c.bl, [hi.id, sg.id]);
+  {k: flag(ne.k, c, ne.id, g), id: lo.id}
+# Euclidean // and %: a zero divisor (and lo // -1) is flagged and replaced by 1; the truncating
+# quotient is then moved down (or up) one when the remainder came out negative.
+divmod(k:GK, c:GC, op:GOp, x:I, y0:I, g:I, md:B) : KR =
+  yv = ivof(c, op.b); xv = ivof(c, op.a);
+  one = ci(k, c, 1); zr = ci(one.k, c, 0);
+  zk = (not yv.known or (yv.lo <= 0 and yv.hi >= 0));
+  zc = em(zr.k, sp.op_iequal(), c.bl, [y0, zr.id]);
+  y1 = (zk ? true -> (s = em(flag(zc.k, c, zc.id, g), sp.op_select(), c.tw, [zc.id, one.id, y0]); s) | false -> {k: zc.k, id: y0});
+  ok = not md and (not xv.known or xv.lo <= lo_of(c.w)) and (not yv.known or (yv.lo <= 0 - 1 and yv.hi >= 0 - 1));
+  y2 = (ok ? true -> (l = ci(y1.k, c, lo_of(c.w)); m1 = ci(l.k, c, 0 - 1); a = em(m1.k, sp.op_iequal(), c.bl, [x, l.id]); b = em(a.k, sp.op_iequal(), c.bl, [y1.id, m1.id]);
+                      v = em(b.k, sp.op_logical_and(), c.bl, [a.id, b.id]); em(flag(v.k, c, v.id, g), sp.op_select(), c.tw, [v.id, one.id, y1.id])) | false -> y1);
+  y = y2.id;
+  q0 = em(y2.k, sp.op_sdiv(), c.tw, [x, y]);
+  qy = em(q0.k, sp.op_imul(), c.tw, [q0.id, y]);
+  r0 = em(qy.k, sp.op_isub(), c.tw, [x, qy.id]);
+  un = neg(r0.k, c, r0.id);
+  yp = em(un.k, sp.op_sgreater_than(), c.bl, [y, zr.id]);
+  md ? true -> (a = em(yp.k, sp.op_iadd(), c.tw, [r0.id, y]); b = em(a.k, sp.op_isub(), c.tw, [r0.id, y]);
+                f = em(b.k, sp.op_select(), c.tw, [yp.id, a.id, b.id]); em(f.k, sp.op_select(), c.tw, [un.id, f.id, r0.id]))
+     | false -> (a = em(yp.k, sp.op_isub(), c.tw, [q0.id, one.id]); b = em(a.k, sp.op_iadd(), c.tw, [q0.id, one.id]);
+                 f = em(b.k, sp.op_select(), c.tw, [yp.id, a.id, b.id]); em(f.k, sp.op_select(), c.tw, [un.id, f.id, q0.id]))
+# shl / shr by k (saturating at w - 1; a negative amount is flagged): shr is floor(x / 2^k); shl
+# checks that shifting back gives x.
+shift(k:GK, c:GC, op:GOp, x:I, y:I, g:I, sure:B, left:B) : KR =
+  wm = ci(k, c, c.w - 1); zr = ci(wm.k, c, 0);
+  ng = em(zr.k, sp.op_sless_than(), c.bl, [y, zr.id]);
+  k1 = flag(ng.k, c, ng.id, g);
+  big = em(k1, sp.op_sgreater_than_equal(), c.bl, [y, wm.id]);
+  am = em(big.k, sp.op_select(), c.tw, [big.id, wm.id, y]);
+  not left ? true -> em(am.k, sp.op_shift_right_arithmetic(), c.tw, [x, am.id]) | false ->
+  (r = em(am.k, sp.op_shift_left_logical(), c.tw, [x, am.id]);
+   sure ? true -> r | false ->
+   (bk = em(r.k, sp.op_shift_right_arithmetic(), c.tw, [r.id, am.id]);
+    lost = em(bk.k, sp.op_inot_equal(), c.bl, [bk.id, x]);
+    nz = em(lost.k, sp.op_inot_equal(), c.bl, [x, zr.id]);
+    bn = em(nz.k, sp.op_logical_and(), c.bl, [big.id, nz.id]);
+    bad = em(bn.k, sp.op_logical_or(), c.bl, [lost.id, bn.id]);
+    k2 = flag(bad.k, c, bad.id, g);
+    zz = em(k2, sp.op_logical_not(), c.bl, [nz.id]);
+    bz = em(zz.k, sp.op_logical_and(), c.bl, [big.id, zz.id]);
+    em(bz.k, sp.op_select(), c.tw, [bz.id, zr.id, r.id])))
+combine(k:GK, c:GC, fop:I, acc:I, v:I) : KR =
+  fop == 4 ? true ->
+    (r = em(k, sp.op_iadd(), c.ta, [acc, v]);
+     a = em(r.k, sp.op_bitwise_xor(), c.ta, [acc, r.id]); b = em(a.k, sp.op_bitwise_xor(), c.ta, [v, r.id]);
+     e = em(b.k, sp.op_bitwise_and(), c.ta, [a.id, b.id]); z = kr(e.k, sp.const(e.k.m, c.ta, c.aw, 0));
+     n = em(z.k, sp.op_sless_than(), c.bl, [e.id, z.id]); {k: flag(n.k, c, n.id, 0 - 1), id: r.id})
+  | false -> (fop == 40 or fop == 41 ? true ->
+    (l = em(k, sp.op_sless_than(), c.bl, [acc, v]);
+     em(l.k, sp.op_select(), c.ta, (fop == 40 ? true -> [l.id, v, acc] | false -> [l.id, acc, v])))
+  | false -> em(k, (fop == 10 ? true -> sp.op_bitwise_and() | false -> (fop == 11 ? true -> sp.op_bitwise_or() | false -> sp.op_bitwise_xor())), c.ta, [acc, v]))
+# The fold's starting value: the operation's identity at width w.
+export identity(fop:I, w:I) : I = fop ? 10 -> 0 - 1 | 40 -> lo_of(w) | 41 -> hi_of(w) | _ -> 0
+# A storage buffer of elem items (stride bytes) at a binding: the variable and the item pointer type.
+BufR = {m:sp.Spv, var:I, pe:I}
+buffer(m:sp.Spv, elem:I, stride:I, binding:I) : BufR =
+  a = sp.runtime_array(m, elem, stride);
+  st = sp.struct(a.m, [a.id], [0], true);
+  pt = sp.ptr(st.m, sp.sc_storage_buffer(), st.id);
+  v = sp.variable(pt.m, pt.id, sp.sc_storage_buffer());
+  m2 = sp.decorate(sp.decorate(v.m, v.id, [sp.dec_set(), 0]), v.id, [sp.dec_binding(), binding]);
+  pe = sp.ptr(m2, sp.sc_storage_buffer(), elem);
+  {m: pe.m, var: v.id, pe: pe.id}
+bufat(k:GK, var:I, pe:I, idx:I) : KR = (z = cu(k, 0); em(z.k, sp.op_access_chain(), pe, [var, z.id, idx]))
+reserve(m:sp.Spv, n:I) : sp.SpvR = {m: {next: m.next + n, decor: m.decor, globals: m.globals, code: m.code, keys: m.keys}, id: m.next}
+# The kernel of a site, its width, the fold's accumulator width, the checks made; ok is false
+# when a constant needs more bits than the device gives (int64: the device has 64-bit integers).
+export GKernel = {words:Seq[I], w:I, aw:I, checks:I, ok:B}
+export kernel(s:GSite, int64:B) : GKernel !Bound !Div0 !Oob =
+  w = (int64 and width(s) == 64 ? true -> 64 | false -> 32);
+  aw = (int64 and s.kind == 1 and s.fold == 4 ? true -> 64 | false -> w);
+  ok = len([o | o <- s.body, o.op == 1, not fitsw(known(cst(s, o.a), cst(s, o.a)), w)]) == 0;
+  m0 = sp.new(); u = sp.int(m0, 32, 0); tw = sp.int(u.m, w, 1); ta = sp.int(tw.m, aw, 1); bl = sp.bool(ta.m);
+  cb = buffer(bl.m, u.id, 4, 0);
+  ib = buffer(cb.m, tw.id, w // 8, 1);
+  ob = (s.kind == 1 ? true -> buffer(ib.m, ta.id, aw // 8, 2) | false -> buffer(ib.m, tw.id, w // 8, 2));
+  tb = fold({m: ob.m, l: ([] : Seq[BufR])}, 0..s.ntabs - 1, (st, t) -> (b = buffer(st.m, tw.id, w // 8, 3 + t); {m: b.m, l: st.l ++ [b]}));
+  v3 = sp.vec(tb.m, u.id, 3); pv = sp.ptr(v3.m, sp.sc_input(), v3.id); gv = sp.variable(pv.m, pv.id, sp.sc_input());
+  mg = sp.decorate(gv.m, gv.id, [sp.dec_builtin(), sp.builtin_global_invocation_id()]);
+  vd = sp.void(mg); ft = sp.fn_type(vd.m, vd.id); fn = sp.fresh(ft.m);
+  mf = sp.emit(fn.m, sp.op_function(), [vd.id, fn.id, 0, ft.id]);
+  en = sp.label(mf);
+  c = {s: s, w: w, aw: aw, u32: u.id, tw: tw.id, ta: ta.id, bl: bl.id, iv: intervals(s), bs: bools(s), ctl: cb.var, pctl: cb.pe,
+       tabs: [b.var | b <- tb.l], ptab: (len(tb.l) > 0 ? true -> (l = tb.l; l[0].pe) | false -> 0), tlen: ([] : Seq[I])};
+  f0 = sp.false_(en.m);
+  k0 = {m: f0.m, vals: [0 | j <- 0..s.nslots - 1], bad: f0.id, checks: 0};
+  g1 = em(k0, sp.op_load(), v3.id, [gv.id]); gid = em(g1.k, sp.op_composite_extract(), u.id, [g1.id, 0]);
+  cn = cword(gid.k, c, 4); sd = cword(cn.k, c, 6);
+  lo = (s.list ? true -> {k: sd.k, id: 0} | false -> wordint(sd.k, c, 0));
+  stp = (s.list ? true -> {k: lo.k, id: 0} | false -> wordint(lo.k, c, 2));
+  caps = fold({k: stp.k, l: ([] : Seq[I])}, 0..s.ncaps - 1, (st, j) -> (r = wordint(st.k, c, 8 + 2 * j); {k: r.k, l: st.l ++ [r.id]}));
+  tls = fold({k: caps.k, l: ([] : Seq[I])}, 0..s.ntabs - 1, (st, t) -> (r = wordint(st.k, c, 24 + 2 * t); {k: r.k, l: st.l ++ [r.id]}));
+  cc = {s: s, w: w, aw: aw, u32: u.id, tw: tw.id, ta: ta.id, bl: bl.id, iv: c.iv, bs: c.bs, ctl: cb.var, pctl: cb.pe, tabs: c.tabs, ptab: c.ptab, tlen: tls.l};
+  idn = kr(tls.k, sp.const(tls.k.m, ta.id, aw, identity(s.fold, aw)));
+  # ids for the loop: header, body, continue, merge, i, acc, bad, next i, fail, done
+  rs = reserve(idn.k.m, 10); h = rs.id;
+  kh = withm(idn.k, sp.label_at(sp.emit(rs.m, sp.op_branch(), [h]), h));
+  head = kh.m.code;
+  # the loop's blocks are written after the header's phis, which need the body's last values
+  kb = withm(kh, {next: kh.m.next, decor: kh.m.decor, globals: kh.m.globals, code: ([] : Seq[I]), keys: kh.m.keys});
+  kb2 = {m: kb.m, vals: kb.vals, bad: h + 6, checks: 0};
+  more = em(kb2, sp.op_uless_than(), bl.id, [h + 4, cn.id]);
+  m1 = sp.label_at(sp.emit(sp.emit(more.k.m, sp.op_loop_merge(), [h + 3, h + 2, 0]), sp.op_branch_conditional(), [more.id, h + 1, h + 3]), h + 1);
+  k1 = withm(more.k, m1);
+  iw0 = (w == 64 ? true -> (t = sp.int(k1.m, 64, 0); em(withm(k1, t.m), sp.op_uconvert(), t.id, [h + 4])) | false -> {k: k1, id: h + 4});
+  iw = em(iw0.k, sp.op_bitcast(), tw.id, [iw0.id]);
+  xv = (s.list ? true -> (p = bufat(iw.k, ib.var, ib.pe, h + 4); em(p.k, sp.op_load(), tw.id, [p.id]))
+        | false -> (mu = em(iw.k, sp.op_imul(), tw.id, [iw.id, stp.id]); em(mu.k, sp.op_iadd(), tw.id, [lo.id, mu.id])));
+  kv = fold(setval(setval(xv.k, 0, xv.id), 1, iw.id), 0..s.ncaps - 1, (kk, j) -> setval(kk, 2 + j, ati(caps.l, j)));
+  kd = fold(kv, s.body, (kk, op) -> step(kk, cc, op));
+  r = val(kd, s.result);
+  st = (s.kind == 0 ? true -> (p = bufat(kd, ob.var, ob.pe, h + 4); {k: withm(p.k, sp.emit(p.k.m, sp.op_store(), [p.id, r])), id: 0})
+        | false -> (s.kind == 2 ?
+          true -> (two = cu(kd, 2); i2 = em(two.k, sp.op_imul(), u.id, [h + 4, two.id]); p = bufat(i2.k, ob.var, ob.pe, i2.id);
+                   ks = withm(p.k, sp.emit(p.k.m, sp.op_store(), [p.id, r]));
+                   c1 = ci(ks, cc, 1); c0 = ci(c1.k, cc, 0); kp = em(c0.k, sp.op_select(), tw.id, [val(c0.k, s.keep), c1.id, c0.id]);
+                   one = cu(kp.k, 1); j2 = em(one.k, sp.op_iadd(), u.id, [i2.id, one.id]); p2 = bufat(j2.k, ob.var, ob.pe, j2.id);
+                   {k: withm(p2.k, sp.emit(p2.k.m, sp.op_store(), [p2.id, kp.id])), id: 0})
+        | false -> (rv = (aw == w ? true -> {k: kd, id: r} | false -> em(kd, sp.op_sconvert(), ta.id, [r])); combine(rv.k, cc, s.fold, h + 5, rv.id))));
+  kc = withm(st.k, sp.emit(sp.label_at(sp.emit(st.k.m, sp.op_branch(), [h + 2]), h + 2), sp.op_iadd(), [u.id, h + 7, h + 4, sd.id]));
+  ke = withm(kc, sp.label_at(sp.emit(kc.m, sp.op_branch(), [h]), h + 3));
+  ko = (s.kind == 1 ? true -> (p = bufat(ke, ob.var, ob.pe, gid.id); withm(p.k, sp.emit(p.k.m, sp.op_store(), [p.id, h + 5]))) | false -> ke);
+  mm = sp.emit(sp.emit(ko.m, sp.op_selection_merge(), [h + 9, 0]), sp.op_branch_conditional(), [h + 6, h + 8, h + 9]);
+  kf = withm(ko, sp.label_at(mm, h + 8));
+  p5 = cptr(kf, cc, 5); sc = cu(p5.k, sp.scope_device()); se = cu(sc.k, sp.sem_relaxed()); on = cu(se.k, 1);
+  ao = em(on.k, sp.op_atomic_or(), u.id, [p5.id, sc.id, se.id, on.id]);
+  fin = sp.emit(sp.emit(sp.label_at(sp.emit(ao.k.m, sp.op_branch(), [h + 9]), h + 9), sp.op_return(), ([] : Seq[I])), sp.op_function_end(), ([] : Seq[I]));
+  phis = sp.ins(([] : Seq[I]), sp.op_phi(), [u.id, h + 4, gid.id, en.id, h + 7, h + 2])
+      ++ (s.kind == 1 ? true -> sp.ins(([] : Seq[I]), sp.op_phi(), [ta.id, h + 5, idn.id, en.id, st.id, h + 2]) | false -> ([] : Seq[I]))
+      ++ sp.ins(([] : Seq[I]), sp.op_phi(), [bl.id, h + 6, f0.id, en.id, st.k.bad, h + 2]);
+  whole = {next: fin.next, decor: fin.decor, globals: fin.globals, code: head ++ phis ++ fin.code, keys: fin.keys};
+  {words: sp.words(whole, fn.id, "main", [gv.id], [64, 1, 1], int64 and (w == 64 or aw == 64)), w: w, aw: aw, checks: st.k.checks, ok: ok}
+
+# ------------------------------------------------------------------ exact reference
+# One item as the engine computes it (no width: AXIOM integers are exact). fail: 0 none, 1 !Div0,
+# 2 !Oob, 3 a failed need, 4 (width > 0) a value the engine computes doesn't fit the width. An
+# operation whose guard is false is the arm the engine doesn't run: it can't fail.
+export GItem = {fail:I, kept:B, v:I}
+RS = {vals:Seq[I], fail:I}
+export exact_op(opc:I, p:I, q:I) : I !Div0 =
+  opc ? 4 -> p + q | 5 -> p - q | 6 -> p * q | 9 -> 0 - p | 10 -> band(p, q) | 11 -> bor(p, q) | 12 -> xor(p, q)
+      | 7 -> ediv(p, q) | 8 -> emod(p, q)
+      | 13 -> (q <= 0 ? true -> p | false -> p * pw2(q))
+      | 14 -> shrn(p, q)
+      | 20 -> (p < q ? true -> 1 | false -> 0) | 21 -> (p <= q ? true -> 1 | false -> 0) | 22 -> (p == q ? true -> 1 | false -> 0)
+      | 23 -> (p == 0 ? true -> 1 | false -> 0) | 24 -> (band(p, 1) == 0 ? true -> 1 | false -> 0)
+      | 25 -> (p != 0 and q != 0 ? true -> 1 | false -> 0) | 26 -> (p != 0 or q != 0 ? true -> 1 | false -> 0)
+      | _ -> 0
+fitv(v:I, w:I) : B = w <= 0 or fitsw(known(v, v), w)
+rstep(s:GSite, tables:Seq[Seq[I]], w:I, st:RS, op:GOp) : RS !Div0 =
+  st.fail != 0 ? true -> st | false ->
+  (vs = st.vals; p = ati(vs, op.a); q = ati(vs, op.b); runs = op.g < 0 or ati(vs, op.g) != 0;
+   op.op == 1 ? true -> putv(vs, op.d, cst(s, op.a)) | false ->
+   (op.op == 2 ? true -> putv(vs, op.d, op.a) | false ->
+   (op.op == 3 ? true -> putv(vs, op.d, p) | false ->
+   (op.op == 30 ? true -> putv(vs, op.d, (p != 0 ? true -> q | false -> ati(vs, op.c))) | false ->
+   (op.op == 32 ? true -> putv(vs, op.d, len(tab(tables, op.a))) | false ->
+   (op.op == 31 ? true -> (t = tab(tables, op.a); q >= 0 and q < len(t) ? true -> putv(vs, op.d, ati(t, q)) | false -> (runs ? true -> {vals: vs, fail: 2} | false -> putv(vs, op.d, 0))) | false ->
+   (op.op == 33 ? true -> (p != 0 ? true -> {vals: vs, fail: 3} | false -> st) | false ->
+   (op.op >= 20 ? true -> putv(vs, op.d, exact_op(op.op, p, q)) | false ->
+   (not runs ? true -> putv(vs, op.d, (((op.op == 7 or op.op == 8) and q == 0) or (op.op == 13 and q > 4096) ? true -> 0 | false -> exact_op(op.op, p, q))) | false ->
+   ((op.op == 7 or op.op == 8) and q == 0 ? true -> {vals: vs, fail: 1} | false ->
+   (v = exact_op(op.op, p, q); fitv(v, w) ? true -> putv(vs, op.d, v) | false -> {vals: vs, fail: 4})))))))))))
+putv(vs:Seq[I], d:I, v:I) : RS = {vals: [(j == d ? true -> v | false -> ati(vs, j)) | j <- 0..len(vs) - 1], fail: 0}
+tab(tables:Seq[Seq[I]], t:I) : Seq[I] = (t >= 0 and t < len(tables) ? true -> tables[t] | false -> ([] : Seq[I]))
+export item(s:GSite, caps:Seq[I], x:I, i:I, w:I, tables:Seq[Seq[I]]) : GItem !Div0 =
+  allin = fitv(x, w) and len([v | v <- caps ++ fold(([] : Seq[I]), tables, (a, t) -> a ++ t), not fitv(v, w)]) == 0;
+  not allin ? true -> {fail: 4, kept: false, v: 0} | false ->
+  (v0 = [x, i] ++ caps ++ [0 | j <- 2 + len(caps)..s.nslots - 1];
+   r = fold({vals: v0, fail: 0}, s.body, (st, op) -> rstep(s, tables, w, st, op));
+   {fail: r.fail, kept: r.fail == 0 and (s.kind != 2 or ati(r.vals, s.keep) != 0), v: ati(r.vals, s.result)})
+# The whole site on the CPU: the items kept (a map or filter) or the fold of them from the
+# identity; fail is the first item's failure (0: none).
+export GRef = {fail:I, vals:Seq[I], acc:I}
+export reference(s:GSite, caps:Seq[I], xs:Seq[I], w:I, tables:Seq[Seq[I]]) : GRef !Div0 =
+  fold({fail: 0, vals: ([] : Seq[I]), acc: identity(s.fold, 64)}, 0..len(xs) - 1, (st, i) ->
+    st.fail != 0 ? true -> st | false ->
+    (it = item(s, caps, ati(xs, i), i, w, tables);
+     it.fail != 0 ? true -> {fail: it.fail, vals: st.vals, acc: st.acc} | false ->
+     (s.kind == 1 ? true -> {fail: 0, vals: st.vals, acc: fold_exact(s.fold, st.acc, it.v, i == 0)}
+      | false -> {fail: 0, vals: st.vals ++ (it.kept ? true -> [it.v] | false -> ([] : Seq[I])), acc: st.acc})))
+fold_exact(fop:I, acc:I, v:I, first:B) : I =
+  fop ? 4 -> acc + v | 10 -> band(acc, v) | 11 -> bor(acc, v) | 12 -> xor(acc, v)
+      | 40 -> (first or v > acc ? true -> v | false -> acc) | _ -> (first or v < acc ? true -> v | false -> acc)
+
+# ------------------------------------------------------------------ cost model
+# Per item, in simple operations (an add is 1): 2 + the body + the checks. A profile (phone,
+# desktop) gives how many simple operations per microsecond each side runs and what one launch
+# costs; breakeven is the item count from which the GPU wins (0: never). Times are worked out in
+# units of 1/(cpu side * gpu side * bytes) microseconds, so the comparison stays exact.
+export GProfile = {cpu_ops_us:I, cores:I, gpu_ops_us:I, i64:I, launch_us:I, bytes_us:I}
+export phone() : GProfile = {cpu_ops_us: 1500, cores: 4, gpu_ops_us: 150000, i64: 4, launch_us: 250, bytes_us: 8000}
+export desktop() : GProfile = {cpu_ops_us: 3000, cores: 8, gpu_ops_us: 4000000, i64: 2, launch_us: 60, bytes_us: 12000}
+opcost(opc:I) : I = opc == 6 ? true -> 2 | false -> (opc == 7 or opc == 8 ? true -> 20 | false -> 1)
+export GCost = {ops:I, breakeven:I}
+export plan_cost(s:GSite, k:GKernel, p:GProfile) : GCost =
+  ops = 2 + fold(0, s.body, (a, op) -> a + opcost(op.op)) + k.checks;
+  gops = ops * (k.w == 64 ? true -> p.i64 | false -> 1);
+  nb = (s.list ? true -> k.w // 8 | false -> 0) + (s.kind == 1 ? true -> 0 | false -> k.w // 8 * (s.kind == 2 ? true -> 2 | false -> 1)) + s.ntabs * k.w // 8;
+  den = p.cpu_ops_us * p.cores * p.gpu_ops_us * p.bytes_us;
+  cpu = ops * p.gpu_ops_us * p.bytes_us;
+  gpu = gops * p.cpu_ops_us * p.cores * p.bytes_us + nb * p.cpu_ops_us * p.cores * p.gpu_ops_us;
+  gain = cpu - gpu;
+  {ops: ops, breakeven: (gain <= 0 ? true -> 0 | false -> p.launch_us * den // gain + 1)}
