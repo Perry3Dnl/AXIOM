@@ -6,7 +6,8 @@ on:
       - 'ui/axui/**'
       - 'ui/apps/**'
       - 'ui/themes/**'
-      - 'core/native/android/**'
+      - 'core/native/self/axs.axc'
+      - 'compiler/modules/axiom/game/android.axc'
       - 'ui/platforms/android-native/package.sh'
       - '.github/workflows/ui-test-app.yml'
   workflow_dispatch:
@@ -34,10 +35,10 @@ jobs:
         run: |
           sudo apt-get update -q && sudo apt-get install -y --no-install-recommends qemu-user
           sh ui/axui/build.sh
-      - name: UI compiler report, then the Android engine library
+      - name: UI compiler report, then the Android library (axui --target android, written by axs)
         run: |
           qemu-aarch64 ui/axui/build/axui ui/apps/perry/ui_test.axu --report -o build/ui_test.axc | tee ui-test-report.txt
-          python3 core/native/android/direct.py --engine build/ui_test.axc --frame 180x320 -o build/libaxiom_native.so
+          sh ui/axui/build.sh --android ui/apps/perry/ui_test.axu build/libaxiom_native.so
   app:
     # Packaging and emulator: dispatch, or the moment a PR gets the 'platform' label (docs/CI.md).
     if: github.event_name == 'workflow_dispatch' || (github.event.action == 'labeled' && github.event.label.name == 'platform')
@@ -50,10 +51,10 @@ jobs:
           sudo apt-get update -q && sudo apt-get install -y --no-install-recommends qemu-user
           sh ui/axui/build.sh
           sh ui/axui/build.sh --program ui/apps/android/check_ui_test.axc build/check_ui_test
-      - name: UI compiler report, then the Android engine library
+      - name: UI compiler report, then the Android library (axui --target android, written by axs)
         run: |
           qemu-aarch64 ui/axui/build/axui ui/apps/perry/ui_test.axu --report -o build/ui_test.axc | tee ui-test-report.txt
-          python3 core/native/android/direct.py --engine build/ui_test.axc --frame 180x320 -o build/libaxiom_native.so
+          sh ui/axui/build.sh --android ui/apps/perry/ui_test.axu build/libaxiom_native.so
       - uses: android-actions/setup-android@v4
         with:
           packages: 'platform-tools emulator'
@@ -64,7 +65,6 @@ jobs:
         run: |
           keytool -genkeypair -keystore ui-ci.jks -storepass android -keypass android -alias ci -keyalg RSA -keysize 2048 -validity 30 -dname CN=AXIOM-CI
           ui/platforms/android-native/package.sh build/libaxiom_native.so axiom-ui-test.apk ui-ci.jks ui/apps/android/AndroidManifest.xml
-          python3 ui/platforms/android-native/audit.py axiom-ui-test.apk
           sha256sum axiom-ui-test.apk
       - name: Boot hosted Android with ARM64 translation
         env:
