@@ -1,0 +1,27 @@
+# Loops for sites_test.axc: axcheck --hints offers each one to the GPU or says why not (in order).
+# No main: the test checks a copy with one added.
+gmix(v:I, x:I) : I = xor((v * 31421 + x) % 32768, v // 64)
+gh(x:I) : I =
+  a = x % 32768; b = x // 32768;
+  v1 = gmix(a, b); v2 = gmix(v1, a); v3 = gmix(v2, b); gmix(v3, a)
+# 1: a 32-bit xor fold (the GPU app's loop)
+gwork(n:N) : I =
+  need n <= 4000000 !Bound;
+  fold(0, 0..n-1, (s, x) -> xor(s, gh(x)))
+# 2: each step reads the total: stays on the CPU
+gchain(n:N) : I =
+  need n <= 4000000 !Bound;
+  fold(0, 0..n-1, (s, x) -> s < 0 ? true -> s | false -> xor(s, gh(x)))
+# 3: a filter over a captured list with a captured value
+gsq(xs:Seq[I], c:I) : Seq[I] = [x * x + c | x <- xs, x % 3 != 0]
+# 4: a sum reading a captured list, the index guarded
+gtab(t:Seq[I], n:N) : I = (need n <= 100 !Bound; fold(0, 0..n - 1, (s, j) -> s + (j < len(t) ? true -> t[j] | false -> 0)))
+# 5: Euclidean // and %, a need, a choice on integers, inlined helpers
+gmax(a:I, b:I) : I = a > b ? true -> a | false -> b
+gabs(a:I) : I = a < 0 ? true -> 0 - a | false -> a
+gdiv(xs:Seq[I], c:I) : I = fold(0, xs, (s, x) -> (need x != 7 !Bad; q = x // c; s + gmax(q, x % c ? 0 -> q | 1 -> 0 - q | _ -> gabs(x - q))))
+# 6: a map over a range with a step and shifts
+gmap(n:N) : Seq[I] = (need n <= 1000 !Bound; [shl(x, 3) - shr(x, 1) | x <- 0..n by 3])
+# 7: a call with effects: stays on the CPU
+gfx(n:N) : I = fold(0, 0..n, (s, x) -> s + gread(x))
+gread(x:I) : I @Clock = x + 1

@@ -7,6 +7,7 @@
 # checkers run, and the program counts as
 #   same     both accept it, or both refuse it with the same first line;
 #   ahead    axcheck refuses it as "not checked by axcheck yet" (a rule it does not judge yet);
+#   known    axc.py refuses a module local named like a program definition, which axcheck allows;
 #   differ   anything else: axcheck refuses what axc.py accepts, or refuses with other words.
 # Each differ is printed with both messages. The exit code is 1 (!Differ) when one differs.
 # This tool is transitional: it starts axc.py, and goes away with it once axcheck has parity.
@@ -49,17 +50,21 @@ pyverdict(cfg:Cfg, src:Text) : V =
 axverdict(cfg:Cfg, src:Text) : V =
   r = sh(arm(cfg, [cfg.axcheck, "--cwd=" ++ cfg.cwd, src]), "");
   {ok: r.exit == 0, msg: trimend(firstline(r.out ++ r.err))}
-Tally = {same:N, ahead:N, differ:N}
+Tally = {same:N, ahead:N, known:N, differ:N}
+# A known difference: axc.py refuses a module whose local has the name of one of the program's own
+# definitions; axcheck allows that (a module's locals are its own, PR 561).
+modlocal(a:V, b:V) : B = b.ok and not a.ok and contains(a.msg, tb(": ../")) and (contains(a.msg, tb("names a capability")) or contains(a.msg, tb("hides the definition")))
 step(cfg:Cfg, t:Tally, src:Text) : Tally =
   a = pyverdict(cfg, src); b = axverdict(cfg, src);
   same = a.ok == b.ok and (a.ok or a.msg == b.msg);
   ahead = not same and contains(b.msg, tb("not checked by axcheck yet"));
-  >Out (same ? true -> "" | false ->
+  known = not same and not ahead and modlocal(a, b);
+  >Out (same or known ? true -> "" | false ->
         (ahead ? true -> (cfg.ahead ? true -> "NOT JUDGED " ++ src ++ "\n" | false -> "") | false ->
          "DIFFER " ++ src ++ "\n  axc.py:  " ++ (a.ok ? true -> "accepts" | false -> txt(a.msg)) ++
          "\n  axcheck: " ++ (b.ok ? true -> "accepts" | false -> txt(b.msg)) ++ "\n"));
-  {same: t.same + (same ? true -> 1 | false -> 0), ahead: t.ahead + (ahead ? true -> 1 | false -> 0),
-   differ: t.differ + (same or ahead ? true -> 0 | false -> 1)}
+  {same: t.same + (same ? true -> 1 | false -> 0), ahead: t.ahead + (ahead ? true -> 1 | false -> 0), known: t.known + (known ? true -> 1 | false -> 0),
+   differ: t.differ + (same or ahead or known ? true -> 0 | false -> 1)}
 
 main =
   av = program_args();
@@ -73,9 +78,9 @@ main =
   files = [f | a <- av, not isopt(a), f <- expandpath(a)];
   >Out (len(files) > 0 ? true -> "" | false -> "usage: parity [--root=DIR] [--axcheck=PATH] [--show-ahead] PATH...\n");
   need len(files) > 0 !Usage;
-  t = fold({same: 0, ahead: 0, differ: 0}, files, (t, f) -> step(cfg, t, f));
+  t = fold({same: 0, ahead: 0, known: 0, differ: 0}, files, (t, f) -> step(cfg, t, f));
   rm = sh(["rm", "-rf", cfg.work], "");
   >Out "parity: " ++ enc(Dec, len(files)) ++ " programs: " ++ enc(Dec, t.same) ++ " same, " ++ enc(Dec, t.ahead) ++
-       " not checked by axcheck yet, " ++ enc(Dec, t.differ) ++ " differ\n";
+       " not checked by axcheck yet, " ++ enc(Dec, t.known) ++ " known (module locals), " ++ enc(Dec, t.differ) ++ " differ\n";
   need t.differ == 0 and rm.exit == 0 !Differ;
   >Out ""

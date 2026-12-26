@@ -12,9 +12,9 @@ case "$(uname -m)" in aarch64|arm64) ;; *) run=qemu-aarch64 ;; esac
 mkdir -p "$out"
 sh "$root/core/native/self/seed/build.sh" "$out/axs1"
 # axcheck, the shared checker written in AXIOM: axs1 compiles it, then it checks its own source.
-printf '%s\n%s\n' "$root/core/native/self/axcheck.axc" "$out/axcheck" | $run "$out/axs1" >/dev/null
+printf -- '--path=%s\n%s\n%s\n' "$root/compiler/modules" "$root/core/native/self/axcheck.axc" "$out/axcheck" | $run "$out/axs1" >/dev/null
 chmod +x "$out/axcheck"
-if ! $run "$out/axcheck" "$root/core/native/self/axcheck.axc"; then rm -f "$out/axcheck"; exit 1; fi
+if ! $run "$out/axcheck" --modules="$root/compiler/modules" "$root/core/native/self/axcheck.axc"; then rm -f "$out/axcheck"; exit 1; fi
 $run "$out/axcheck" "$root/tools/mcp/axiom_mcp.axc"
 printf '%s\n%s\n' "$root/tools/mcp/axiom_mcp.axc" "$out/axiom-mcp" | $run "$out/axs1" >/dev/null
 chmod +x "$out/axiom-mcp"
