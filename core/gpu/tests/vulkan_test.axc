@@ -1,0 +1,59 @@
+# The Vulkan host (axiom.gpu.vulkan) on a real driver: lavapipe, Mesa's software Vulkan, in CI (it
+# needs no GPU). Every site's GPU answer is compared with the exact CPU reference (gk.reference): a
+# map over a range, a 64-bit map over a list with Euclidean // and %, a sum, a filter, a site that
+# reads a captured list, a max fold with shifts, and the cases where the GPU must give the site back
+# to the CPU (a zero divisor, an index outside its list, a value that doesn't fit 32 bits).
+#dynamic
+#timeout 600
+gk => axiom.gpu.kernel#ccc4be9cbc19f849
+vk => axiom.gpu.vulkan#ad0a6cd73543bf8b >Platform
+pass(name:Text, good:B) : N = (>Out (good ? true -> "PASS " | false -> "FAIL ") ++ name ++ "\n"; good ? true -> 1 | false -> 0)
+gq(c:I, d:I, a:I, b:I) : gk.GOp = gk.gop(c, d, a, b, 0 - 1, 0 - 1)
+nocaps() : Seq[gk.GIv] = ([] : Seq[gk.GIv])
+notabs() : Seq[Seq[I]] = ([] : Seq[Seq[I]])
+noitems() : Seq[I] = ([] : Seq[I])
+# [x * x + 3 | x <- lo..hi]
+ma(lo:I, hi:I) : gk.GSite = gk.site(0, 0, [gq(6, 2, 0, 0), gq(1, 3, 0, 0), gq(4, 4, 2, 3)], 5, 0, 0, [3], 4, 0 - 1, false, gk.known(lo, hi), nocaps())
+# [x // c + x % c | x <- xs] with c captured: 64 bits, zero-divisor checks
+mb() : gk.GSite = gk.site(0, 0, [gq(7, 3, 0, 2), gq(8, 4, 0, 2), gq(4, 5, 3, 4)], 6, 1, 0, ([] : Seq[I]), 5, 0 - 1, true, gk.unknown(), [gk.unknown()])
+# fold(0, xs, (s, x) -> s + x * 7)
+mc() : gk.GSite = gk.site(1, 4, [gq(1, 2, 0, 0), gq(6, 3, 0, 2)], 4, 0, 0, [7], 3, 0 - 1, true, gk.unknown(), nocaps())
+# [x + 1 | x <- 0..100, even(x)]
+md() : gk.GSite = gk.site(2, 0, [gq(24, 2, 0, 0), gq(1, 3, 0, 0), gq(4, 4, 0, 3)], 5, 0, 0, [1], 4, 2, false, gk.known(0, 100), nocaps())
+# [x < len(t) ? t[x] | 0 | x <- 0..10] with the list t captured
+me() : gk.GSite = gk.site(0, 0, [gq(32, 2, 0, 0), gq(20, 3, 0, 2), gk.gop(31, 4, 0, 0, 0 - 1, 3), gq(1, 5, 0, 0), gk.gop(30, 6, 3, 4, 5, 0 - 1)], 7, 0, 1, [0], 6, 0 - 1, false, gk.known(0, 10), nocaps())
+# max over xs of xor(-(((x shl 2) - x) shr 2), x)
+mf() : gk.GSite = gk.site(1, 40, [gq(1, 2, 0, 0), gq(13, 3, 0, 2), gq(5, 4, 3, 0), gq(14, 5, 4, 2), gq(9, 6, 5, 0), gq(12, 7, 6, 0)], 8, 0, 0, [2], 7, 0 - 1, true, gk.unknown(), nocaps())
+# t[x] without a guard: fails outside the list
+mg() : gk.GSite = gk.site(0, 0, [gq(31, 2, 0, 0)], 3, 0, 1, ([] : Seq[I]), 2, 0 - 1, false, gk.known(0, 10), nocaps())
+# The GPU's answer is the reference's (gpu true, same values).
+same(r:vk.VSite, f:gk.GRef, fold:B) : B =
+  (not r.gpu ? true -> (>Out "  given back: " ++ r.why ++ "\n"; false) | false -> true) and f.fail == 0 and (fold ? true -> r.acc == f.acc | false -> r.vals == f.vals)
+main =
+  v = vk.open();
+  t1 = pass("a Vulkan device: " ++ v.device ++ (v.ok ? true -> "" | false -> " (" ++ v.why ++ ")"), v.ok);
+  ra = vk.run_site(ma(0, 1000), noitems(), 0, 1, 1001, noitems(), notabs());
+  t2 = pass("a map over 0..1000", same(ra, gk.reference(ma(0, 1000), noitems(), [x | x <- 0..1000], 0, notabs()), false));
+  rw = vk.run_site(ma(5, 70004), noitems(), 5, 1, 70000, noitems(), notabs());
+  t3 = pass("a map over 70000 items (more than one staging pass)", rw.gpu and rw.vals == [x * x + 3 | x <- 5..70004]);
+  xb = [0 - 7, 7, 0, 123456789012, 0 - 98765432109, 5];
+  rb = vk.run_site(mb(), [0 - 3], 0, 0, 0, xb, notabs());
+  t4 = pass("a 64-bit map over a list: Euclidean // and %", same(rb, gk.reference(mb(), [0 - 3], xb, 0, notabs()), false));
+  r0 = vk.run_site(mb(), [0], 0, 0, 0, xb, notabs());
+  t5 = pass("a zero divisor: the GPU gives the site back", not r0.gpu and gk.reference(mb(), [0], xb, 0, notabs()).fail == 1);
+  xc = [y * 37 - 5000 | y <- 0..4999];
+  rc = vk.run_site(mc(), noitems(), 0, 0, 0, xc, notabs());
+  t6 = pass("a sum in 64 bits", same(rc, gk.reference(mc(), noitems(), xc, 0, notabs()), true));
+  rd = vk.run_site(md(), noitems(), 0, 1, 101, noitems(), notabs());
+  t7 = pass("a filter keeps the even items", same(rd, gk.reference(md(), noitems(), [x | x <- 0..100], 0, notabs()), false));
+  re = vk.run_site(me(), noitems(), 0, 1, 11, noitems(), [[10, 20, 30]]);
+  t8 = pass("a site reading a captured list", same(re, gk.reference(me(), noitems(), [x | x <- 0..10], 0, [[10, 20, 30]]), false));
+  xf = [1, 0 - 5, 100, 0 - 1000000007, 77777, 4611686018427387];
+  rf = vk.run_site(mf(), noitems(), 0, 0, 0, xf, notabs());
+  t9 = pass("a max fold with shifts, negate and xor", same(rf, gk.reference(mf(), noitems(), xf, 0, notabs()), true));
+  rg = vk.run_site(mg(), noitems(), 0, 1, 11, noitems(), [[1, 2, 3]]);
+  t10 = pass("an index outside its list: the GPU gives the site back", not rg.gpu and rg.why == "an item failed a check on the GPU");
+  rh = vk.run_site(ma(0, 1000), noitems(), 0, 1, 3000000000, noitems(), notabs());
+  t11 = pass("a range past 32 bits: the CPU works it out", not rh.gpu);
+  need t1 + t2 + t3 + t4 + t5 + t6 + t7 + t8 + t9 + t10 + t11 == 11 !Failed;
+  0
