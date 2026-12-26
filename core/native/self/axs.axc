@@ -2173,7 +2173,7 @@ emit(g, o, i:N) =
       | 18 -> [wd(pop(0)), jcbnz(0, plab(o.a))]
       | 19 -> [lab(plab(o.a))]
       | 20 -> [jbl(plab(o.a)), wd(push(0))]
-      | 21 -> (o.b <= 24 ? true -> [wd(pop(0)), wd(str(0, 28, 0))] ++ [x | k <- 0..o.b - 1, x <- [wd(ldr(0, 27, 8 * k)), wd(skipint()), jbl(500)]] ++
+      | 21 -> (o.b <= 0 ? true -> [wd(pop(0)), wd(str(0, 28, 0))] ++ [x | k <- 0..o.b - 1, x <- [wd(ldr(0, 27, 8 * k)), wd(skipint()), jbl(500)]] ++
                                 W([ldr(0, 28, 0), movr(28, 27), hx("A8C17BFB"), ret()])
                  | false -> W([pop(0), movz(1, o.b, 0)]) ++ [jbl(2400)] ++ W([movr(28, 27), hx("A8C17BFB"), ret()]))
       | 22 -> [wd(movz(0, o.a, 0)), jb(100)]
@@ -2298,7 +2298,7 @@ image(c, code, ds, mk:B, mainlab:N, nlab:N, ri) =
   lay = layout(c, code, ri);
   g = lay.g;
   bige = [df.entry | df <- ds, df.kind == 0, word(c, df.name) == bytes("rt_bigop")];
-  its = start(plab(mainlab), c.bud) ++ runtime(ri.nf, 0, plab(bige[0]), c.bud) ++ [it | i <- 0..len(code) - 1, it <- emit(g, arm_op(code, i), i)];
+  its = start(plab(mainlab), c.bud) ++ runtime(ri.nf, 0, plab(bige[0]), c.bud) ++ fuse([emit(g, arm_op(code, i), i) | i <- 0..len(code) - 1]);
   nw = codewords(its);
   codeend = codeoff() + 4 * nw;
   doff = (codeend + 16383) // 16384 * 16384;
