@@ -591,36 +591,32 @@ untilgrow(d:N, c, sc, p:N, l:N, isgrow:B) : R =
 # step; the record is built once, at the end. Anything else keeps the record (norec()).
 norec() = {ok: false, s0: ([] : Seq[Op]), pb: ([] : Seq[Op]), sb: ([] : Seq[Op]), fin: ([] : Seq[Op])}
 untilrec(c, s:N, s0, mm, pb, sb) =
-  f0 = recfields(s0);
-  len(f0) == 0 ? true -> norec() | false ->
-  (names = [word(c, s0[q].a as N) | q <- f0];
+  n = rectail(s0);
+  n == 0 ? true -> norec() | false ->
+  (nm = [word(c, s0[(len(s0) - 1 - n + k) as N].a as N) | k <- 0..n - 1];
    sbase = slotmax(s0 ++ mm ++ pb ++ sb, s + 1);
-   okuse = slotuses(c, s, names, pb) and slotuses(c, s, names, sb);
-   not okuse or len(dedupw(names)) != len(names) ? true -> norec() | false ->
-   (pb2 = slotrw(c, s, names, sbase, pb);
-    sb2 = slotrw(c, s, names, sbase, sb);
-    f1 = recfields(sb2);
-    n1 = [word(c, sb2[q].a as N) | q <- f1];
-    len(f1) != len(f0) or len([w | w <- n1, idxw(names, w) < 0]) > 0 ? true -> norec() | false ->
-    {ok: true,
-     s0: unrec(s0, f0) ++ [op(3, sbase + (len(f0) - 1 - j), 0) | j <- 0..len(f0) - 1],
-     pb: pb2,
-     sb: unrec(sb2, f1) ++ [op(3, sbase + idxw(names, n1[(len(f1) - 1 - j) as N]), 0) | j <- 0..len(f1) - 1],
-     fin: [s0[0]] ++ [x | j <- 0..len(f0) - 1, x <- [op(34, sbase + j, 0), s0[f0[j]]]] ++ [lastt(s0)]}))
-# The places of the top-level field writes (RECSET) of code that is exactly one record literal, else [].
-recfields(code) : Seq[N] =
-  n = len(code);
-  n < 2 ? true -> [] | false ->
-  (code[0].o != 38 or code[n - 1].o != 40 ? true -> [] | false ->
-   (dp = fold({d: 0, ds: ([] : Seq[I])}, code, (z, o) ->
-      (e = (o.o == 38 ? true -> z.d + 1 | false -> (o.o == 40 ? true -> z.d - 1 | false -> z.d));
-       {d: e, ds: z.ds ++ [e]})).ds;
-    len([i | i <- 0..n - 2, dp[i] <= 0]) > 0 ? true -> [] | false ->
-    (fs = [i | i <- 0..n - 1, code[i].o == 39, dp[i] == 1];
-     len([i | i <- fs, code[i].a < 0]) > 0 ? true -> [] | false -> fs)))
-# The code without the literal's own RECNEW, top-level RECSETs and RECDONE: the field values stay on
-# the value stack, in order.
-unrec(code, fs:Seq[N]) = [code[i] | i <- 1..len(code) - 2, idxn(fs, i) < 0]
+   okuse = slotuses(c, s, nm, pb) and slotuses(c, s, nm, sb);
+   not okuse or len(dedupw(nm)) != n ? true -> norec() | false ->
+   (pb2 = slotrw(c, s, nm, sbase, pb);
+    sb2 = slotrw(c, s, nm, sbase, sb);
+    n1 = rectail(sb2);
+    m1 = [word(c, sb2[(len(sb2) - 1 - n1 + k) as N].a as N) | k <- 0..n1 - 1];
+    n1 != n or len([w | w <- m1, idxw(nm, w) < 0]) > 0 ? true -> norec() | false ->
+    {ok: true, s0: untail(s0, n, nm, nm, sbase), pb: pb2, sb: untail(sb2, n, m1, nm, sbase),
+     fin: [op(34, sbase + (n - 1 - j), 0) | j <- 0..n - 1] ++ slice(s0, len(s0) - n - 2, len(s0))}))
+# A record literal compiles to its field values, then RECNEW, one RECSET per field (the last value
+# first) and RECDONE. The number of fields when the code ends that way (any code may come before),
+# else 0.
+rectail(code) : I =
+  ln = len(code);
+  ln < 3 or lastt(code).o != 40 ? true -> 0 | false ->
+  (k = until(j -> j + 2 > ln or code[(ln - 1 - j) as N].o != 39, j -> j + 1, 1, ln + 1) - 1;
+   k >= 1 and ln - 2 - k >= 0 and code[(ln - 2 - k) as N].o == 38 and code[(ln - 2 - k) as N].b == k and
+   len([j | j <- 1..k, code[(ln - 1 - j) as N].a < 0]) == 0 ? true -> k | false -> 0)
+# The literal's RECNEW, RECSETs and RECDONE become stores of the values into the field slots: the
+# RECSET of field w (names ms in RECSET order) stores into the slot of w (slot sbase + its place in nm).
+untail(code, n:I, ms, nm, sbase:I) =
+  slice(code, 0, len(code) - n - 2) ++ [op(3, sbase + idxw(nm, ms[k as N]), 0) | k <- 0..n - 1]
 idxn(xs:Seq[N], v:I) : I = first([k | k <- 0..len(xs) - 1, xs[k] == v])
 idxw(xs, w) : I = first([k | k <- 0..len(xs) - 1, xs[k] == w])
 first(ks:Seq[I]) : I = len(ks) == 0 ? true -> 0 - 1 | false -> ks[0]
