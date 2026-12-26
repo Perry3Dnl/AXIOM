@@ -1,6 +1,0 @@
-.gradle/
-.cxx/
-**/build/
-app/src/main/assets/programs/
-app/src/androidTest/assets/programs/
-local.properties
