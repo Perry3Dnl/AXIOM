@@ -425,7 +425,7 @@ send_verts(nv:I) =
 # start, in exact mode (see escale).
 export start_exact(w:I, h:I) : I !Range >Platform = (a = sethv(h_exact(), 1); start(w, h))
 # Exact mode: shows the app's frame as it is now (no scene, the slots are the app's own), at a whole
-# scale, centred on a black card. Answers 1.
+# scale, centred on a black card, then naps 16 ms (a software card does not wait for the screen). Answers 1.
 export present() : I !Range >Platform =
   prw = hv(h_rw()); prh = hv(h_rh()); pfw = hv(h_fw()); pfh = hv(h_fh());
   psc = escale(prw, prh);
@@ -442,6 +442,7 @@ export present() : I !Range >Platform =
   p = c2(f_gl_uniform1i(), hv(h_loc() + 6), 1);
   q = quad(hv(h_quad()));
   r = c1(f_egl_swap(), hv(h_dpy()));
+  nap = c1(f_usleep(), 16000);
   pnd = hv(h_drawn()) + 1;
   s = sethv(h_drawn(), pnd);
   t = (pnd <= 3 or pnd % 600 == 0 ? true -> say("presented " ++ num(pnd) ++ " frames, scale " ++ num(psc)) | false -> 0);

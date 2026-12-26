@@ -95,6 +95,8 @@ jobs:
         if: always()
         run: |
           timeout 10 adb logcat -d > ui-logcat.txt || true
+          grep -E ' (I|W|E) axiom ' ui-logcat.txt | grep -v presented | head -40 || true
+          p=$(timeout 5 adb shell pidof nl.perry3d.axiom.ui.testapp | tr -d '\r' || true); [ -n "$p" ] && grep " $p " ui-logcat.txt | cut -c19- | sort | uniq -c | sort -rn | head -30 || true
           grep -iE 'axiom|linker|dlopen|NativeActivity|FATAL|DEBUG|ANR' ui-logcat.txt | tail -200 || true
           timeout 10 adb exec-out screencap -p > ui-final.png || true
       - uses: actions/upload-artifact@v4
