@@ -1,0 +1,30 @@
+# A --dynamic Linux executable (axs "--dynamic" input line): the loader fills dlopen and dlsym into
+# the import table (native_c 16 + 97 and 16 + 98, as in the Android library); native_c 14 calls a
+# function by its address with up to 14 arguments (here snprintf with 14: six in registers, two as
+# extra arguments 0 and 1, six on the stack), 15 stores a 64-bit word at an address and 13 reads it.
+# An import the platform did not give (the Android ones) fails, and a failure still exits with 1.
+#dynamic
+#> handle ok
+#> getpid ok
+#> labs 12345
+#> 1 2 3 4 5 6 7 8 9 10 11 (23)
+#> stored 987654321
+#> not given: refused
+nc(f:I, a:I, b:I, c:I) : I = native_c(f, a, b, c, 0, 0, 0, 0)
+put(at:I, t:Text) : I = (bs = enc(Utf8, t); fold(0, 0..len(bs), (a, i) -> nc(2, at + i, (i < len(bs) ? true -> bs[i] as I | false -> 0), 0)))
+text(at:I, n:I) : Text = dec(Utf8, [(nc(4, at + i, 0, 0) as U8) | i <- 0..n - 1, nc(4, at + i, 0, 0) != 0])
+refused(f) = (r = f() ? !Range -> 1 | _ -> 0; r)
+main =
+  sc = nc(1, 2, 0, 0);
+  a = put(0, "libc.so.6"); b = put(64, "getpid"); c = put(96, "labs"); d = put(128, "snprintf"); e = put(160, "%d %d %d %d %d %d %d %d %d %d %d");
+  h = nc(16 + 97, sc, 2, 0);
+  >Out "handle " ++ (h != 0 ? true -> "ok" | false -> "0") ++ "\n";
+  pid = nc(14, nc(16 + 98, h, sc + 64, 0), 0, 0);
+  >Out "getpid " ++ (pid > 0 ? true -> "ok" | false -> "bad") ++ "\n";
+  >Out "labs " ++ enc(Dec, nc(14, nc(16 + 98, h, sc + 96, 0), 0 - 12345, 0)) ++ "\n";
+  ex = fold(0, 0..7, (z, k) -> nc(3, k, 4 + k, 0));
+  n = native_c(14, nc(16 + 98, h, sc + 128, 0), sc + 512, 100, sc + 160, 1, 2, 3);
+  >Out text(512, 100) ++ " (" ++ enc(Dec, n) ++ ")\n";
+  s = nc(15, sc + 256, 987654321, 0);
+  >Out "stored " ++ enc(Dec, nc(13, sc + 256, 0, 0)) ++ "\n";
+  >Out "not given: " ++ (refused(() -> nc(16 + 4, 0, 0, 0)) == 1 ? true -> "refused" | false -> "called") ++ "\n"
