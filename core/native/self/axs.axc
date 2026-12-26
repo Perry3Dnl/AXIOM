@@ -2061,6 +2061,30 @@ start(mainlab:I, bud:B) =
   [lab(50)] ++ W([hx("910003FA")] ++ imm64(9, argsat()) ++ [str(26, 9, 0), hx("D15C035A")] ++ imm64(28, evalat()) ++ imm64(25, evalend() - hx("100000")) ++
   imm64(24, heapat()) ++ imm64(23, heapend()) ++
   (bud ? true -> [movz(9, 16, 2)] ++ imm64(10, 1152921504606846976) ++ [str(10, 9, 2312), str(10, 9, 2344)] | false -> [])) ++ [jbl(mainlab)] ++ W([movz(0, 0, 0)] ++ imm64(12, importsat()) ++ [ldr(13, 12, 32)]) ++ [jcbz(13, 51)] ++ W([movz(8, 93, 0), svc()]) ++ [lab(51)] ++ W([movz(8, 94, 0), svc()])
+# 4100 first tries the bitwise operations band, bor, xor and shr (13, 14, 15, 35) in machine code when
+# every operand lies in the 64-bit two's complement range: a tagged integer, or a big integer of three
+# limbs whose value fits 64 bits. Words of 64 bits (a bit table's words, whose bits 62 and 63 leave the
+# tagged range) then cost a few instructions and at most one 3-limb object, not a call to rt_bigop.
+# Anything else goes on to the general code at 4110 with x0, x1 and x3 as they came.
+w64(r:N, d:N, t:I) =
+  [jtbnz(r, 0, t)] ++ W([asri(d, r, 1)]) ++ [jb(t + 1), lab(t)] ++
+  W([ldur(7, r, 7), ubfx(8, 7, 0, 8), ldur(9, r, 15), cmpi(9, 3)]) ++ [jbc(1, 4110)] ++
+  W([ldur(9, r, 47), cmpi(9, 32)]) ++ [jbc(2, 4110)] ++
+  W([lsri(9, 9, 1), lsli(d, 9, 60), ldur(9, r, 39), lsri(9, 9, 1), lsli(9, 9, 30), orrr(d, d, 9), ldur(9, r, 31), lsri(9, 9, 1), orrr(d, d, 9), cmpi(8, 5)]) ++
+  [jbc(1, t + 2), jtbnz(d, 63, 4110), jb(t + 1), lab(t + 2), wd(cmpi(8, 6)), jbc(1, 4110)] ++
+  W([subi(9, d, 1)]) ++ [jtbnz(9, 63, 4110)] ++ W([subr(d, 31, d)]) ++ [lab(t + 1)]
+r_w64() =
+  W([cmpi(3, 35)]) ++ [jbc(0, 4111), wd(subi(9, 3, 13)), wd(cmpi(9, 2)), jbc(8, 4110)] ++
+  w64(0, 10, 4120) ++ w64(1, 11, 4150) ++ W([cmpi(3, 13), andr(12, 10, 11)]) ++ [jbc(0, 4112), wd(cmpi(3, 14)), wd(orrr(12, 10, 11))] ++ [jbc(0, 4112)] ++
+  W([eorr(12, 10, 11)]) ++ [jb(4112), lab(4111), jtbnz(1, 0, 4110), jtbnz(1, 63, 4110)] ++ w64(0, 10, 4180) ++
+  W([asri(11, 1, 1), movz(12, 63, 0), cmpi(11, 63), csel(11, 11, 12, 13), asrv(12, 10, 11)]) ++
+  [lab(4112)] ++ W([stpre(29, 30), stpre(12, 1)]) ++ [jbl(500)] ++ W([ldr(0, 31, 8)]) ++ [jbl(500)] ++
+  W([ldr(12, 31, 0), hx("AB0C0182")]) ++ [jbc(6, 4113)] ++ W([ldpost(12, 1), ldpost(29, 30), ret()]) ++
+  [lab(4113)] ++ W([movz(0, 3, 0), lsri(1, 12, 63), addi(1, 1, 5)]) ++ [jbl(300)] ++
+  W([ldr(12, 31, 0), cmpi(12, 0), subr(9, 31, 12), csel(9, 9, 12, 11),
+     ubfx(10, 9, 0, 30), lsli(10, 10, 1), stur(10, 0, 31), ubfx(10, 9, 30, 30), lsli(10, 10, 1), stur(10, 0, 39),
+     lsri(10, 9, 60), lsli(10, 10, 1), stur(10, 0, 47), movz(10, 3, 0), stur(10, 0, 15), movr(2, 0),
+     ldpost(12, 1), ldpost(29, 30), ret()]) ++ [lab(4110)]
 # Big integers (kind 5 at least 2^62, kind 6 below -2^62; items: tagged limbs base 2^30, least significant
 # first, the top limb not 0). 4100: x0 a, x1 b, x3 op: call rt_bigop(op, a, b) (it takes the operands),
 # result in x2. 4200 __bigsign(v): 0 not a big integer, 1 positive, 2 negative. 4300: object x0 as kind
@@ -2070,7 +2094,7 @@ start(mainlab:I, bud:B) =
 # no rationals or big integers yet). 4700 __mkq([n, d]): the pair
 # as an exact rational (kind 7).
 r_big(entry:I) =
-  [lab(4100)] ++ W([stpre(29, 30), lsli(3, 3, 1), push(3), push(0), push(1)]) ++ [jbl(entry)] ++ W([movr(2, 0), ldpost(29, 30), ret()]) ++
+  [lab(4100)] ++ r_w64() ++ W([stpre(29, 30), lsli(3, 3, 1), push(3), push(0), push(1)]) ++ [jbl(entry)] ++ W([movr(2, 0), ldpost(29, 30), ret()]) ++
   [lab(4200), wd(movz(4, 0, 0)), jtbz(0, 0, 4201)] ++
   W([ldur(7, 0, 7), ubfx(8, 7, 0, 8), cmpi(8, 5), cset(4, 0), cmpi(8, 6), cset(5, 0), lsli(5, 5, 1), addr(4, 4, 5), lsli(4, 4, 1)]) ++
   [lab(4201)] ++ W([stpre(30, 4)]) ++ [jbl(500)] ++ W([ldpost(30, 4), movr(0, 4), ret()]) ++
