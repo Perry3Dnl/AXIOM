@@ -7,7 +7,10 @@
 # and skipped for the larger inputs of that workload.
 # Built on top of axui's definitions (for its small helpers), from the repository root:
 #   sh ui/axui/build.sh --program benchmarks/languages/compare.axc build/compare
-#   build/compare [--runs=R] [--limit=SECONDS] [--quick] [--only=EXONOMS,C,...] [--runner=qemu-aarch64] OUT.json
+#   build/compare [--runs=R] [--limit=SECONDS] [--quick] [--only=EXONOMS,C,...] [--runner=qemu-aarch64]
+#                 [--axs=PATH] [--work=queens,matrix] [--sizes=14,512] OUT.json
+# --axs builds the EXONOMS programs with another axs (to compare two compiler versions); --work and
+# --sizes keep only those workloads and sizes.
 # --runner runs the EXONOMS programs through qemu off ARM64 (output checks only; such timings
 # mean nothing). Needs tools/test/build/axs1 and axcheck (sh tools/test/build.sh).
 # The Python reference program (reference.py) is not run from here: running it would be a Python
@@ -29,7 +32,8 @@ bx_sorted(xs:Seq[I]) : Seq[I] = [xs[i] | k <- 0..len(xs) - 1, i <- 0..len(xs) - 
 bx_median(xs:Seq[I]) : I = (s = bx_sorted(xs); n = len(s); n % 2 == 1 ? true -> s[n // 2] | false -> (n < 2 ? true -> s[0] | false -> (s[(n - 2) // 2] + s[n // 2]) // 2))
 bx_min(xs:Seq[I]) : I = fold(xs[0], xs, (m, v) -> v < m ? true -> v | false -> m)
 
-Cfg = {root:Text, build:Text, empty:Text, axs:Text, axcheck:Text, run:Seq[Text], runner:Seq[Text], runs:I, limit:Text, quick:B, only:Seq[Text]}
+Cfg = {root:Text, build:Text, empty:Text, axs:Text, axcheck:Text, run:Seq[Text], runner:Seq[Text], runs:I, limit:Text, quick:B, only:Seq[Text],
+       work:Seq[Text], sizes:Seq[I]}
 # An EXONOMS program built by axs (with the checker's hints, as every axs build): its command.
 bx_axiom(c:Cfg, name:Text, prog:Text) : Seq[Text] =
   src = c.build ++ "/" ++ name ++ ".axc"; hints = src ++ ".hints"; exe = c.build ++ "/" ++ name;
@@ -44,6 +48,8 @@ bx_axiom(c:Cfg, name:Text, prog:Text) : Seq[Text] =
   c.runner ++ [exe]
 # Whether a program of this name runs (--only=A,B,... picks some; default all).
 bx_inc(c:Cfg, name:Text) : B = len(c.only) == 0 or len([1 | x <- c.only, x == name]) > 0
+# A comma-separated option value as a list (empty for "").
+bx_csv(t:Text) : Seq[Text] = t == "" ? true -> ([] : Seq[Text]) | false -> [txt(x) | x <- splitb(tb(t), 44)]
 bx_must(r:BxP, what:Text) : N =
   m = (>Out (r.exit != 0 ? true -> "failed: " ++ what ++ "\n" ++ r.out ++ r.err | false -> ""); 0);
   need r.exit == 0 !Failed;
@@ -157,10 +163,11 @@ main =
   runner = bx_opt(args, "--runner=", "");
   here = bx_line1(bx_sh(["uname", "-m"], "").out);
   run = (here == "aarch64" or here == "arm64" ? true -> ([] : Seq[Text]) | false -> ["qemu-aarch64"]);
-  c = {root: root, build: tmp ++ "/build", empty: tmp ++ "/empty", axs: root ++ "/tools/test/build/axs1", axcheck: root ++ "/tools/test/build/axcheck",
+  c = {root: root, build: tmp ++ "/build", empty: tmp ++ "/empty", axs: bx_opt(args, "--axs=", root ++ "/tools/test/build/axs1"), axcheck: root ++ "/tools/test/build/axcheck",
        run: run, runner: (runner == "" ? true -> ([] : Seq[Text]) | false -> [bx_which(runner)]), runs: bx_int(bx_opt(args, "--runs=", "3")),
        limit: bx_opt(args, "--limit=", "120"), quick: len([a | a <- args, a == "--quick"]) > 0,
-       only: (bx_opt(args, "--only=", "") == "" ? true -> ([] : Seq[Text]) | false -> [txt(x) | x <- splitb(tb(bx_opt(args, "--only=", "")), 44)])};
+       only: bx_csv(bx_opt(args, "--only=", "")), work: bx_csv(bx_opt(args, "--work=", "")),
+       sizes: [bx_int(x) | x <- bx_csv(bx_opt(args, "--sizes=", ""))]};
   need len(c.runner) > 0 or here == "aarch64" or here == "arm64" !Failed;
   names = ["cc", "rustc", "go", "javac", "java", "node"];
   tools = [bx_which(t) | t <- names];
@@ -173,8 +180,8 @@ main =
   vs = [[lang[k], bx_line1((r.out == "" ? true -> r.err | false -> r.out))] | k <- 0..4, bx_inc(c, lang[k]), r <- [bx_sh([tools[ti[k]], vflag[k]], "")]];
   s = {sieve: tb_text(root ++ "/benchmarks/segmented-sieve/solver.axc"), queens: tb_text(root ++ "/benchmarks/nqueens/nqueens.axc"),
        matrix: tb_text(root ++ "/benchmarks/matrix-product/solver.axc"), ntpin: bx_pin(c, "axiom.number_theory")};
-  allres = fold({lines: ([] : Seq[Text]), skipped: ([] : Seq[Text])}, works(), (all, w) ->
-          (r = fold({lines: ([] : Seq[Text]), skipped: ([] : Seq[Text])}, (c.quick ? true -> w.quick | false -> w.sizes), (acc, n) -> bx_size(c, s, f, w, acc, n));
+  allres = fold({lines: ([] : Seq[Text]), skipped: ([] : Seq[Text])}, [w | w <- works(), len(c.work) == 0 or len([1 | x <- c.work, x == w.id]) > 0], (all, w) ->
+          (r = fold({lines: ([] : Seq[Text]), skipped: ([] : Seq[Text])}, [n | n <- (c.quick ? true -> w.quick | false -> w.sizes), len(c.sizes) == 0 or len([1 | x <- c.sizes, x == n]) > 0], (acc, n) -> bx_size(c, s, f, w, acc, n));
            {lines: all.lines ++ r.lines, skipped: all.skipped}));
   summary = "{\"machine\": " ++ bx_jstr(here) ++ ", \"cpu\": " ++ bx_jstr(bx_cpu(here)) ++ ", \"cores\": " ++ bx_line1(bx_sh(["nproc"], "").out) ++
             ", \"runs\": " ++ enc(Dec, c.runs) ++ ", \"limit_s\": " ++ c.limit ++
