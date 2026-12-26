@@ -70,10 +70,6 @@ def reads(i):
         return list(i.a[2])
     if i.name == 'IDXC':
         return [i.a[0], i.a[1]]
-    if i.name == 'GPU':
-        return [i.a[3], i.a[4]] + list(i.a[5]) + list(i.a[6])
-    if i.name == 'GPUGET':
-        return [i.a[1], i.a[2]]
     if i.name == 'TRYOK':
         return []
     return [r for r, _ in F.reads('IDX' if i.name == 'IDXU' else i.name, i.a)]
@@ -131,10 +127,6 @@ def rename(i, reg, tgt):
         b = list(a)
     elif n == 'SEQ':
         b = [reg(a[0]), [reg(r) for r in a[1]]]
-    elif n == 'GPU':                        # ok, value, site number, range, count, captured values, lists
-        b = [reg(a[0]), reg(a[1]), a[2], reg(a[3]), reg(a[4]), [reg(r) for r in a[5]], [reg(r) for r in a[6]]]
-    elif n == 'GPUGET':                     # value, results address, index, width in bits
-        b = [reg(a[0]), reg(a[1]), reg(a[2]), a[3]]
     else:                                   # d, operands...: every operand a register
         b = [reg(x) for x in a]
     return Ins(n, b, i.safe, i.mask)
@@ -225,8 +217,6 @@ class Lowered:
         self.flagged = {r for r in f.need_def if r >= f.nparams}
         self.code = from_bytecode(f)
         self.nreg = max([f.nregs] + [r + 1 for r in self.K if isinstance(r, int)])
-        for sid, site in sorted(getattr(f, 'gpu_sites', ()), key=lambda x: -x[1].loop[0]):
-            self.gpu_site(sid, site)
         self.by_index = by_index
         self.inline(by_index, inline_ok, sccs, kinds_of)
         self.scalar_replace()
@@ -266,84 +256,6 @@ class Lowered:
                 break
         if self.prove_bounds():
             self.cleanup()
-
-    def gpu_site(self, sid, site):
-        """A loop core/gpu/kernel.py found (map or fold over a range) gets a GPU path in front of it:
-            GPU ok, v <- site(range, count, captured values)
-            JF ok -> the loop as it was (the CPU path: also taken whenever the GPU declines)
-            fold:  s = s OP v; jump past the loop
-            map:   for i in 0..n-1: out ++= results[i]   (the loop's own counter, list and append)
-        The GPU path gives exactly the loop's result (core/gpu/README.md), so nothing after the loop
-        can tell which path ran."""
-        code = self.code
-        h, k = site.loop
-        lt, idx, last, inc = code[h], code[h + 2], code[k - 2], code[k - 1]
-        i, n = lt.a[1], lt.a[2]
-        xs = idx.a[1]
-        end = k + 1
-
-        def new(kind):
-            r = self.nreg
-            self.nreg += 1
-            self.K[r] = kind
-            return r
-        ok, v = new(F.B), new(F.I)
-        filt = site.kind == 'map' and site.keep is not None
-        if site.kind == 'repeat':
-            return self.gpu_repeat(sid, site)
-        m = 13 if filt else 8 if site.kind == 'map' else 6 if site.fold_op in ('MAX', 'MIN') else 4
-        block = [Ins('GPU', [ok, v, sid, xs, n, list(site.caps), list(site.tables)]), Ins('JF', [ok, h + m])]
-        if site.kind == 'fold' and site.fold_op in ('MAX', 'MIN'):
-            s = last.a[0]
-            t = new(F.B)
-            less = [t, s, v] if site.fold_op == 'MAX' else [t, v, s]   # take v when it wins
-            block += [Ins('LT', less), Ins('JF', [t, end + m]), Ins('MOVE', [s, v]), Ins('JMP', [end + m])]
-        elif site.kind == 'fold':
-            s = last.a[0]
-            block += [Ins(site.fold_op, [s, s, v]), Ins('JMP', [end + m])]
-        elif filt:     # results are (value, kept) pairs: append the kept values, in order
-            t, x, j, j1, kk, sk = new(F.B), new(F.I), new(F.I), new(F.I), new(F.I), new(F.B)
-            out, one = last.a[0], inc.a[2]
-            block += [Ins('LT', [t, i, n]), Ins('JF', [t, end + m]),
-                      Ins('ADD', [j, i, i]), Ins('ADD', [j1, j, one]),
-                      Ins('GPUGET', [kk, v, j1, site.width]), Ins('EVEN', [sk, kk]), Ins('JT', [sk, h + 11]),
-                      Ins('GPUGET', [x, v, j, site.width]), Ins('PUSH', [out, out, x], last.safe, last.mask),
-                      Ins('ADD', [i, i, one], inc.safe), Ins('JMP', [h + 2])]
-        else:
-            t, x = new(F.B), new(F.I)
-            out = last.a[0]
-            block += [Ins('LT', [t, i, n]), Ins('JF', [t, end + m]),
-                      Ins('GPUGET', [x, v, i, site.width]), Ins('PUSH', [out, out, x], last.safe, last.mask),
-                      Ins('ADD', [i, i, inc.a[2]], inc.safe), Ins('JMP', [h + 2])]
-        shifted = [rename(x, lambda r: r, lambda tg: tg + m if tg >= h else tg) for x in code]
-        self.code = shifted[:h] + block + shifted[h:]
-
-    def gpu_repeat(self, sid, site):
-        """fold(s, a..b, (s, t) -> step(s)) with a GPU path: every step runs on the GPU, and the list
-        comes back once:
-            GPU ok, v <- site(steps, captured values, s); JF ok -> the fold as it was
-            out = []; for i in 0..len(s)-1: out ++= v[i]; s = out; jump past the fold"""
-        code = self.code
-        h, k = site.loop
-        lt, last = code[h], code[k - 2]
-        n, s, xs = lt.a[2], last.a[0], code[h + 2].a[1]
-        end = k + 1
-        m = 14
-
-        def new(kind):
-            r = self.nreg
-            self.nreg += 1
-            self.K[r] = kind
-            return r
-        ok, v, cnt, out, i, one, t, x = (new(kd) for kd in (F.B, F.I, F.I, self.K[s], F.I, F.I, F.B, F.I))
-        block = [Ins('GPU', [ok, v, sid, xs, n, list(site.caps), [s]]), Ins('JF', [ok, h + m]),
-                 Ins('LEN', [cnt, s]), Ins('SEQ', [out, []]), Ins('LINT', [i, 0]), Ins('LINT', [one, 1]),
-                 Ins('LT', [t, i, cnt]), Ins('JF', [t, h + 12]),
-                 Ins('GPUGET', [x, v, i, site.width]), Ins('PUSH', [out, out, x]),
-                 Ins('ADD', [i, i, one], True), Ins('JMP', [h + 6]),
-                 Ins('MOVE', [s, out]), Ins('JMP', [end + m])]
-        shifted = [rename(y, lambda r: r, lambda tg: tg + m if tg >= h else tg) for y in code]
-        self.code = shifted[:h] + block + shifted[h:]
 
     def borrowable(self):
         """Positions (in param_regs) of the sequence parameters this function only reads: the caller
@@ -560,15 +472,12 @@ class Lowered:
             self.code = [rename(x, lambda r: r, resolve) for x in out]
 
     def callee_code(self, g, gk):
-        """A callee's code for inlining, with its GPU paths (gpu_site), its kinds and its register count."""
+        """A callee's code for inlining: its code, its kinds and its register count."""
         class Body:
             pass
         b = Body()
         b.code, b.K = from_bytecode(g), dict(gk)
         b.nreg = max([g.nregs] + [r + 1 for r in gk if isinstance(r, int)])
-        b.gpu_repeat = lambda sid, site: Lowered.gpu_repeat(b, sid, site)
-        for sid, site in sorted(getattr(g, 'gpu_sites', ()), key=lambda x: -x[1].loop[0]):
-            Lowered.gpu_site(b, sid, site)
         return b.code, b.K, b.nreg
 
     def call_args(self, i, g):

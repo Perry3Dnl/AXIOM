@@ -77,7 +77,7 @@ gp_size(g:GGeo, k:I, n:Text) : B =
   s = gp_save("gpu-" ++ n ++ ".png");
   >Out (len(w) < 1 ? true -> "" | false ->
         n ++ " items: " ++ gp_yes(same, "same result", "the engine and the CPU-only loop disagree") ++ "; GPU line " ++
-        gp_yes(gp_has(w[0], g, 40, gp_good()), "ready", "none/not yet") ++ "; engine chose " ++ gp_yes(gp_has(w[0], g, 76, gp_good()), "GPU", "CPU") ++ "\n");
+        gp_yes(gp_has(w[0], g, 40, gp_good()), "ready", gp_yes(gp_has(w[0], g, 40, gp_danger()), "none (no usable Vulkan)", "not tried yet")) ++ "; engine chose " ++ gp_yes(gp_has(w[0], g, 76, gp_good()), "GPU", "CPU") ++ "\n");
   same
 gp_bytes(name:Text) : Bytes =
   r = gp_sh(["sh", "-c", "adb exec-out run-as " ++ gp_pkg() ++ " cat files/9.axw > " ++ name]);

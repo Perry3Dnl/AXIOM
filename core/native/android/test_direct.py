@@ -868,18 +868,4 @@ class EngineTests(unittest.TestCase):
         m=Machine(src,engine=True)
         for _ in range(3): m.call('axiom:ui_frame'); self.assertFalse(m.fault,m.logs)
         self.assertEqual(m.get(3),3*49*49); self.assertNotEqual(m.word(backend.ENGINE),0); self.assertEqual(m.word(backend.LOCK),0)
-    def test_gpu_site_without_vulkan(self):
-        # A GPU site in an app: the host copies its records into fresh memory on first use, asks for
-        # libvulkan.so through dlopen and, without it, the loop runs on the CPU with the same answer.
-        _,bn=backend.engine_modules(); saved=bn.GPU_MIN; bn.GPU_MIN=1
-        try:
-            src="sq(n:I) = [i*i - 3*i | i <- 0..n-1]\nui_init() = 0\nui_frame() = (xs=sq(300); native_set(3,native_get(3)+xs[299]+len(xs)))\nui_touch(x:I,y:I) = 0\n"
-            m=Machine(src,engine=True); opened=[]
-            m.platform_stubs({"dlopen":lambda name,*_:opened.append(m.text(name)) or 0})
-            for _ in range(2): m.call('axiom:ui_frame'); self.assertFalse(m.fault,m.logs)
-        finally: bn.GPU_MIN=saved
-        self.assertEqual(m.get(3),2*(299*299-3*299+300))
-        self.assertEqual(opened,["libvulkan.so"])                 # asked once: a failed start is remembered
-        self.assertNotEqual(m.word(backend.GPU_SLOT),0)
-        self.assertEqual((m.get(30),m.get(31)),(0,2))              # no GPU answers; the GPU did not start
 if __name__=="__main__": unittest.main()
