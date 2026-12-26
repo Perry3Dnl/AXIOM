@@ -1,0 +1,116 @@
+# Hosted adb checks of the AXIOM GPU test app on an Android emulator: finds the 180x320 frame on
+# screen, waits for each run to finish, checks that both loops agreed (the green SAME RESULT line),
+# taps through every size, reads the crash record (file 9) and checks that a start which stopped
+# inside a loop is reported on the next start. Writes gpu-*.png screenshots.
+# Built on top of axui's definitions (for its small helpers):
+#   sh ui/axui/build.sh --program ui/apps/gpu/check_emulator.axc build/check_gpu
+#   qemu-aarch64 build/check_gpu        (from the repository root, with adb on the PATH)
+# Replaces ui/apps/gpu/check_emulator.py.
+GpP = {exit:I, out:Text}
+gp_sh(args:Seq[Text]) : GpP = (run_process("/usr/bin/env", args, "") ? r -> {exit: r.exit, out: r.out} | !Parse -> {exit: 0 - 2, out: ""})
+gp_adb(args:Seq[Text]) : GpP = gp_sh(["adb"] ++ args)
+gp_pkg() : Text = "nl.perry3d.axiom.gputest"
+gp_sleep(t:Text) : N = (r = gp_sh(["sleep", t]); 0)
+gp_fw() : I = 180
+gp_fh() : I = 320
+gp_rgb(v:I) : Rgb = [band(v, 255) as N, band(shr(v, 8), 255) as N, band(shr(v, 16), 255) as N]
+gp_bg() : Rgb = gp_rgb(4280227600)
+gp_panel() : Rgb = gp_rgb(4281673500)
+gp_good() : Rgb = gp_rgb(4286895978)
+gp_danger() : Rgb = gp_rgb(4286219766)
+gp_accent() : Rgb = gp_rgb(4294490475)
+# Rows y0 .. y0 + h - 1 of a screen w wide; off is where the first of them starts in b.
+GImg = {w:N, h:N, y0:I, off:N, b:Bytes}
+GGeo = {ox:I, oy:I, s:I, w:I, off:I}
+gp_u32(b:Bytes, i:N) : N = (b[i] as N) + (b[i + 1] as N) * 256 + (b[i + 2] as N) * 65536 + (b[i + 3] as N) * 16777216
+gp_shot() : GImg =
+  r1 = gp_adb(["shell", "screencap", "/sdcard/axiom-g.raw"]);
+  r2 = gp_adb(["pull", "/sdcard/axiom-g.raw", "build/axiom-g-screen.raw"]);
+  b = @Bytes["build/axiom-g-screen.raw"];
+  need len(b) >= 16 !Io;
+  w = gp_u32(b, 0); h = gp_u32(b, 4);
+  need len(b) >= w * h * 4 !Io;
+  {w: w, h: h, y0: 0, off: (len(b) - w * h * 4) as N, b: b}
+# Frame rows r0 .. r1 - 1 only, cut out on the device.
+gp_rows(g:GGeo, r0:I, r1:I) : GImg =
+  a = mx(0, g.oy + r0 * g.s); n = mx(1, (r1 - r0) * g.s);
+  q1 = gp_adb(["shell", "screencap", "/sdcard/axiom-g.raw"]);
+  q2 = gp_adb(["shell", "dd", "if=/sdcard/axiom-g.raw", "of=/sdcard/axiom-g-part.raw", "bs=4", "skip=" ++ txt(num(g.off // 4 + a * g.w)), "count=" ++ txt(num(n * g.w))]);
+  q3 = gp_adb(["pull", "/sdcard/axiom-g-part.raw", "build/axiom-g-part.raw"]);
+  b = @Bytes["build/axiom-g-part.raw"];
+  {w: g.w as N, h: (len(b) // (g.w * 4)) as N, y0: a, off: 0, b: b}
+gp_save(name:Text) : N =
+  r1 = gp_adb(["shell", "screencap", "-p", "/sdcard/axiom-g.png"]);
+  r2 = gp_adb(["pull", "/sdcard/axiom-g.png", name]);
+  0
+gp_at(im:GImg, X:I, Y:I) : Rgb =
+  inb = X >= 0 and Y >= im.y0 and X < im.w and Y < im.y0 + im.h;
+  i = inb ? true -> (im.off + ((Y - im.y0) * im.w + X) * 4) as N | false -> 0;
+  inb ? true -> [(im.b[i] as N), (im.b[i + 1] as N), (im.b[i + 2] as N)] | false -> [999, 999, 999]
+gp_px(im:GImg, g:GGeo, x:I, y:I) : Rgb = gp_at(im, g.ox + x * g.s + g.s // 2, g.oy + y * g.s + g.s // 2)
+gp_fits(im:GImg, g:GGeo) : B =
+  len([1 | p <- [[1, 1], [gp_fw() - 2, 1], [1, 260], [gp_fw() - 2, 260]], gp_px(im, g, p[0], p[1]) == gp_bg()]) == 4 and gp_px(im, g, 1, 284) == gp_panel()
+gp_locate(im:GImg) : Seq[GGeo] =
+  top = mn(im.w // gp_fw(), im.h // gp_fh());
+  [g | k <- 0..top - 1, s <- [top - k], ox <- [(im.w - gp_fw() * s) // 2], oy <- 0..im.h - gp_fh() * s,
+       g <- [{ox: ox, oy: oy, s: s, w: im.w, off: im.off}], gp_fits(im, g)]
+gp_findgeo(fuel:N) : Seq[GGeo] =
+  fuel ? 0 -> ([] : Seq[GGeo])
+       | m -> (im = gp_shot(); gs = gp_locate(im); len(gs) > 0 ? true -> [gs[0]] | false -> (z = gp_sleep("4"); gp_findgeo(m - 1)))
+gp_tap(g:GGeo, x:I, y:I) : N =
+  r = gp_adb(["shell", "input", "tap", txt(num(g.ox + x * g.s + g.s // 2)), txt(num(g.oy + y * g.s + g.s // 2))]);
+  0
+# Does the text line at frame row y (7 rows high) hold colour c?
+gp_has(im:GImg, g:GGeo, y:I, c:Rgb) : B = len([1 | x <- 4..175, yy <- y..y + 6, gp_px(im, g, x, yy) == c]) > 0
+# A run has finished: RUNNING is gone and the result line (row 140) is green or red.
+gp_done(im:GImg, g:GGeo) : B = not gp_has(im, g, 84, gp_accent()) and (gp_has(im, g, 140, gp_good()) or gp_has(im, g, 140, gp_danger()))
+# Wait for a finished run (rows 38 .. 247: every line a check reads); also the crash line when crash.
+gp_wait(fuel:N, g:GGeo, crash:B, what:Text) : Seq[GImg] =
+  fuel ? 0 -> (s = gp_save("gpu-failed.png"); >Out "not reached: " ++ what ++ "\n"; ([] : Seq[GImg]))
+       | m -> (im = gp_rows(g, 38, 248);
+               gp_done(im, g) and (not crash or gp_has(im, g, 228, gp_danger())) ? true -> [im] | false -> (z = gp_sleep("0.5"); gp_wait(m - 1, g, crash, what)))
+gp_yes(b:B, t:Text, f:Text) : Text = b ? true -> t | false -> f
+gp_size(g:GGeo, k:I, n:Text) : B =
+  t = (k > 0 ? true -> gp_tap(g, 90, 160) + gp_sleep("1") | false -> 0);
+  w = gp_wait(300, g, false, "run with " ++ n ++ " items finished");
+  same = len(w) > 0 and not gp_has(w[0], g, 140, gp_danger());
+  s = gp_save("gpu-" ++ n ++ ".png");
+  >Out (len(w) < 1 ? true -> "" | false ->
+        n ++ " items: " ++ gp_yes(same, "same result", "the engine and the CPU-only loop disagree") ++ "; GPU line " ++
+        gp_yes(gp_has(w[0], g, 40, gp_good()), "ready", "none/not yet") ++ "; engine chose " ++ gp_yes(gp_has(w[0], g, 76, gp_good()), "GPU", "CPU") ++ "\n");
+  same
+gp_bytes(name:Text) : Bytes =
+  r = gp_sh(["sh", "-c", "adb exec-out run-as " ++ gp_pkg() ++ " cat files/9.axw > " ++ name]);
+  @Bytes[name]
+gp_steps(g:GGeo) : B =
+  sizes = ["1000", "10000", "100000", "1000000", "4000000"];
+  runs = fold(true, 0..4, (a, k) -> a and gp_size(g, k, sizes[k]));
+  # Nothing on record after clean runs: the file says no loop is running.
+  rec = gp_bytes("build/gpu-9.axw");
+  a1 = runs and len(rec) == 16 and len([1 | i <- 8..15, rec[i] != 0]) == 0;
+  m1 = (>Out (runs and not a1 ? true -> "not reached: files/9.axw says no loop runs (16 bytes, word 1 zero)\n" | false -> ""); 0);
+  last = gp_rows(g, 38, 248);
+  a2 = a1 and not gp_has(last, g, 228, gp_danger());
+  m2 = (>Out (a1 and not a2 ? true -> "not reached: no crash line after clean runs\n" | false -> ""); 0);
+  # A start that ended inside the engine's loop (word 1 = 1) with the GPU's state 1: the next
+  # start says so.
+  r1 = gp_adb(["shell", "am", "force-stop", gp_pkg()]);
+  r2 = gp_sh(["sh", "-c", "printf '\\001\\000\\000\\000\\000\\000\\000\\000\\001\\000\\000\\000\\000\\000\\000\\000' > build/gpu-crash.axw"]);
+  r3 = gp_adb(["push", "build/gpu-crash.axw", "/data/local/tmp/axiom-gpu-9.axw"]);
+  r4 = gp_adb(["shell", "chmod", "644", "/data/local/tmp/axiom-gpu-9.axw"]);
+  r5 = gp_adb(["shell", "run-as", gp_pkg(), "cp", "/data/local/tmp/axiom-gpu-9.axw", "files/9.axw"]);
+  fake = gp_bytes("build/gpu-9b.axw");
+  a3 = a2 and len(fake) == 16 and fake[0] == 1 and fake[8] == 1;
+  m3 = (>Out (a2 and not a3 ? true -> "not reached: the fake crash record written to files/9.axw\n" | false -> ""); 0);
+  r6 = gp_sh(["timeout", "60", "adb", "shell", "am", "start", "-W", "-n", gp_pkg() ++ "/android.app.NativeActivity"]);
+  w4 = (a3 ? true -> gp_wait(300, g, true, "the last start reported") | false -> ([] : Seq[GImg]));
+  s4 = gp_save("gpu-last-start.png");
+  a3 and len(w4) > 0
+main =
+  mk = gp_sh(["mkdir", "-p", "build"]);
+  gs = gp_findgeo(15);
+  >Out (len(gs) > 0 ? true -> "app frame found: scale " ++ txt(num(gs[0].s)) ++ " at " ++ txt(num(gs[0].ox)) ++ "," ++ txt(num(gs[0].oy)) ++ "\n" | false -> "not reached: app frame on screen\n");
+  need len(gs) > 0 !Failed;
+  passed = gp_steps(gs[0]);
+  need passed !Failed;
+  >Out "PASS AXIOM GPU test on Android: 5 sizes with the same exact result, a clean crash record, a stopped start reported\n"

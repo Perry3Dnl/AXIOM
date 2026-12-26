@@ -1,0 +1,44 @@
+vt => axiom.test#fffa9012b3381fdb >Out
+# gv (axiom.gpu.vulkan) is the alias in gpu.axc's header.
+#dynamic
+#with ui/apps/gpu/gpu.axc
+#timeout 900
+# The GPU test app itself (gpu.axc), run natively through its UI entries, built the way the phone
+# build is (axcheck hints, axs --dynamic): its work(n) loop goes to the GPU (lavapipe here) when n is
+# past the break-even point, and both loops must give the test's own exact answer at every size.
+# File 9 is the test's own: app-buffer words 40, 41 hold its two words, 42 how many it has (-1 none).
+# (Moved from ui/apps/gpu/check_app.py, which ran the Android direct compiler's code in Unicorn.)
+device_file_size(f:I) : I = f == 9 ? true -> native_load(42) | false -> 0 - 1
+device_file_read(f:I, i:I) : I = f == 9 and i >= 0 and i < 2 ? true -> native_load(40 + i) | false -> 0
+device_file_write(f:I, i:I, v:I) : I = f == 9 and i >= 0 and i < 2 ? true -> (a = native_store(40 + i, v); b = native_store(42, 2); 1) | false -> 0
+# The reference: the same sixteen rounds, as a fold over the round numbers.
+ga_round(v:I, a:I, b:I, r:I) : I = xor((v * 31421 + (r % 2 == 0 ? true -> b | false -> a)) % 32768, v // 64)
+ga_h(x:I) : I = fold(x % 32768, 0..15, (v, r) -> ga_round(v, x % 32768, x // 32768, r))
+ga_want(n:I) : I = fold(0, 0..n - 1, (s, x) -> s < 0 ? true -> s | false -> xor(s, ga_h(x)))
+# Run the size the app shows: a frame marks it running, the next one runs it.
+ga_run() : Seq[I] =
+  a = ui_frame(); b = ui_frame();
+  n = size(native_load(0));
+  [native_load(1), native_load(5), native_load(6), native_load(7), (native_load(5) == ga_want(n) ? true -> 1 | false -> 0)]
+ga_next() : Seq[I] = (t = ui_touch(90, 160); ga_run())
+main =
+  fsz = native_c(0, 180, 320, 0, 0, 0, 0, 0);
+  e0 = native_store(42, 0 - 1);
+  i0 = ui_init(); clean = [native_load(10), native_load(0), native_load(1)];
+  r1 = ga_run(); s1 = gv.state(); g1 = gv.answers();
+  r2 = ga_next(); r3 = ga_next(); g3 = gv.answers(); s3 = gv.state();
+  tp = ui_touch(90, 160); idx = [native_load(0), native_load(1)];
+  rec = [native_load(40), native_load(41)];
+  # A start that ended inside the engine's loop: the next start says so, and clears the record.
+  c1 = native_store(41, 1); c2 = native_store(40, 1);
+  i1 = ui_init(); f1 = ui_frame();
+  last = [native_load(10), native_load(11), native_load(41)];
+  vt.report("GPU test app", [
+    vt.eq_ints("no record: a clean start, first size, a run waiting", clean, [0, 0, 1]),
+    vt.eq_ints("1,000 items: the engine keeps them on the CPU, and the GPU never starts", r1 ++ [s1, g1], [0, ga_want(1000), ga_want(1000), 0, 1, 0, 0]),
+    vt.eq_ints("10,000 items: the GPU runs it, same exact result", r2, [0, ga_want(10000), ga_want(10000), 1, 1]),
+    vt.eq_ints("100,000 items: the GPU runs it, same exact result", r3, [0, ga_want(100000), ga_want(100000), 1, 1]),
+    vt.eq_ints("the GPU answered twice and started once (state 1 or 5)", [g3, s3 % 4], [2, 1]),
+    vt.eq_ints("a tap moves to the next size and asks for a run", idx, [3, 1]),
+    vt.eq_ints("after clean runs the file says no loop is running, and the GPU's state", rec, [s3, 0]),
+    vt.eq_ints("a start stopped inside the engine's loop is reported", last, [1, 1, 0])])

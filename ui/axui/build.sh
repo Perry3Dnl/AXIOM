@@ -28,8 +28,8 @@ if [ "${1:-}" = "--android" ]; then
   cd "$root"; mkdir -p "$(dirname "$3")"; prog="${3%.so}.axc"
   app=$2; lib=$3; shift 3
   case "$app" in *.axc) $run "$out/axui" --wrap "$app" "$@" -o "$prog" ;; *) $run "$out/axui" "$app" --target android -o "$prog" ;; esac
-  $run "$root/tools/test/build/axcheck" --modules="$root/compiler/modules" "$prog"
-  printf -- '--path=%s\n%s\n%s\n' "$root/compiler/modules" "$prog" "$lib" | $run "$root/tools/test/build/axs1"
+  $run "$root/tools/test/build/axcheck" --modules="$root/compiler/modules" --hints="$prog.hints" "$prog"
+  printf -- '--path=%s\n--hints=%s\n%s\n%s\n' "$root/compiler/modules" "$prog.hints" "$prog" "$lib" | $run "$root/tools/test/build/axs1"
   exit 0
 fi
 if [ "${1:-}" = "--run" ]; then shift; cd "$root"; exec $run "$out/axui" "$@"; fi

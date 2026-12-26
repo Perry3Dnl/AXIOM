@@ -168,9 +168,12 @@ runit(cfg:Cfg, w:Want, exe:Text, fdir:Text) : Res =
    withfiles(judge(cfg, w, r), filesbad(dir, w)))
 # With "#with PATH" lines (PATH from the repository root) the program compiled is the test program
 # followed by those files: for definitions that are not a module (no exports), such as the physics kernels.
+# Their header lines (alias => full.name#pin) go first, since headers come before any definition.
+hdrline(l:Seq[N]) : B = (sp = spacepos(l); len(sp) > 0 and len(l) > 0 and l[0] != 35 and startsw(after(l, sp[0] + 1), tb("=> ")))
 combined(cfg:Cfg, w:Want, src:Text, out:Text) : Text =
   len(w.with) < 1 ? true -> src | false ->
-  (>File[out] txt(tb(@File[src]) ++ [x | p <- w.with, x <- [10] ++ tb(@File[cfg.root ++ "/" ++ txt(p)])]);
+  (ws = [lines(tb(@File[cfg.root ++ "/" ++ txt(p)])) | p <- w.with];
+   >File[out] txt([x | ls <- ws, l <- ls, hdrline(l), x <- l ++ [10]] ++ tb(@File[src]) ++ [x | ls <- ws, l <- ls, not hdrline(l), x <- [10] ++ l]);
    out)
 runone(cfg:Cfg, k:N, src:Text) : Res =
   w = wantof(tb(@File[src]));

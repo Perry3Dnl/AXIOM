@@ -1,25 +1,26 @@
 # AXIOM GPU test: one loop, and the engine decides by itself whether the phone's GPU runs it.
-# Build: direct.py --engine ui/apps/gpu/gpu.axc --buffer-words 64 --frame 180x320 --fps-cap 30
+# Build: sh ui/axui/build.sh --android ui/apps/gpu/gpu.axc build/libaxiom_native.so --frame 180x320 --package nl.perry3d.axiom.gputest
 #
 # The program has no GPU code. work(n) is an ordinary fold; the engine sees that its items are
-# independent, writes a GPU kernel for it and, on the phone, runs it through Vulkan when n is past
-# the break-even point (and when the phone has a GPU). Every other case runs on the CPU, with the
-# same exact answer. cpu_only(n) is the same sum written so that each step reads the running total,
-# which no GPU can split up: it always runs on the CPU, for comparison.
+# independent (axcheck), axs writes the GPU kernel for it and, on the phone, runs it through
+# Vulkan (axiom.gpu.vulkan) when n is past the break-even point (and when the phone has a GPU).
+# Every other case runs on the CPU, with the same exact answer. cpu_only(n) is the same sum
+# written so that each step reads the running total, which no GPU can split up: it always runs
+# on the CPU, for comparison.
 #
-# The screen shows how the GPU started (native_get 31: 0 not yet, 1 ready, 2 none; +4 with 64-bit
-# integers), whether this run went to the GPU (native_get 30 counts the GPU's answers), the time of
+# The screen shows how the GPU started (gv.state(): 0 not yet, 1 ready, 2 none; +4 with 64-bit
+# integers), whether this run went to the GPU (gv.answers() counts the GPU's answers), the time of
 # the engine's choice and of the CPU-only loop, and whether both results agree. Tap: next size.
 #
 # Buffer words: 0 size index, 1 state (1 run on the next frame, 2 running, 0 shown), 2 runs,
 # 3 engine us, 4 cpu-only us, 5 engine result, 6 cpu-only result, 7 this run on the GPU (0/1),
 # 8 first engine us (includes the GPU's start: shaders, pipeline), 10/11 how the last start ended
-# when it did not end well (the loop it was in: 1 engine, 2 CPU only; the GPU's step), 24/25 the pen.
+# when it did not end well (the loop it was in: 1 engine, 2 CPU only; the GPU's state), 24/25 the pen.
 #
-# File 9: word 0 the GPU's latest step (written by the platform until the GPU first answers; see
-# Host.step in core/gpu/host_arm64.py: 1 dlopen, 2 dlsym, 3/4 instance, 10 + k the k-th Vulkan
-# entry), word 1 the loop running now (0 none). Both survive a crash, so the next start can say
-# where the phone stopped. The app starts with 1,000 items (the CPU's size); GPU sizes run on a tap.
+# File 9: word 0 the GPU's state when the loop started (gv.state()), word 1 the loop running now
+# (0 none). Both survive a crash, so the next start can say where the phone stopped. The app
+# starts with 1,000 items (the CPU's size); GPU sizes run on a tap.
+gv => axiom.gpu.vulkan#6f6e18f842bfa677 >Platform
 
 bg() = 4280227600
 panel() = 4281673500
@@ -143,9 +144,10 @@ cpu_only(n:N) : I =
 # Few items: the GPU's start-up costs more than it saves, and the engine keeps them on the CPU.
 size(i:I) = i ? 0 -> 1000 | 1 -> 10000 | 2 -> 100000 | 3 -> 1000000 | _ -> 4000000
 
-run() >File >AppState @AppState @Clock =
+run() >File >AppState >Platform @AppState @Clock =
   n = size(native_load(0));
-  before = native_get(30);
+  before = gv.answers();
+  s0 = device_file_write(9, 0, gv.state());
   s1 = device_file_write(9, 1, 1);
   t0 = native_us(); r = work(n); t1 = native_us();
   s2 = device_file_write(9, 1, 2);
@@ -153,7 +155,8 @@ run() >File >AppState @AppState @Clock =
   s3 = device_file_write(9, 1, 0);
   a = native_store(3, t1 - t0); b = native_store(4, t2 - t3);
   d = native_store(5, r); e = native_store(6, c);
-  f = native_store(7, native_get(30) > before ? true -> 1 | false -> 0);
+  s4 = device_file_write(9, 0, gv.state());
+  f = native_store(7, gv.answers() > before ? true -> 1 | false -> 0);
   g = native_load(2) == 0 ? true -> native_store(8, t1 - t0) | false -> 0;
   k = native_store(2, native_load(2) + 1);
   native_store(1, 0)
@@ -164,11 +167,11 @@ ms(x:I, us:I) =
   a = num(x, us // 1000, 1); b = ch(a, '.'); c = ch(b, digit((us % 1000) // 100));
   put3(c, ' ', 'M', 'S')
 gpu_line(y:I) =
-  s = native_get(31);
+  s = gv.state();
   p = pen(y, muted()); a = put4(4, 'G', 'P', 'U', ':') + 6;
   b = s % 4 ?
     1 -> (q = pen(y, good()); put5(a, 'R', 'E', 'A', 'D', 'Y')) |
-    2 -> (q = pen(y, danger()); w = put6(a, 'N', 'O', 'N', 'E', ' ', 'S'); w1 = put4(w, 'T', 'E', 'P', ' '); num(w1, native_get(29), 1)) |
+    2 -> (q = pen(y, danger()); put4(a, 'N', 'O', 'N', 'E')) |
     _ -> (q = pen(y, muted()); ch(put6(a, 'N', 'O', 'T', ' ', 'Y', 'E'), 'T'));
   s >= 4 ? true -> (q = pen(y, muted()); put6(b + 6, '6', '4', '-', 'B', 'I', 'T')) | false -> b
 
@@ -199,7 +202,7 @@ results() =
   f = same ? true -> put6(put6(4, 'S', 'A', 'M', 'E', ' ', 'R'), 'E', 'S', 'U', 'L', 'T', ' ') | false -> put6(put6(4, 'D', 'I', 'F', 'F', 'E', 'R'), 'E', 'N', 'T', '!', ' ', ' ');
   p4 = pen(152, muted()); g = put6(4, 'R', 'E', 'S', 'U', 'L', 'T'); g1 = num(g + 6, native_load(5), 1);
   p5 = pen(172, muted()); k = put6(4, 'G', 'P', 'U', ' ', 'A', 'N'); k1 = put6(k, 'S', 'W', 'E', 'R', 'S', ':');
-  k2 = num(k1 + 6, native_get(30), 1);
+  k2 = num(k1 + 6, gv.answers(), 1);
   p6 = pen(184, muted()); m = put6(4, 'F', 'I', 'R', 'S', 'T', ' '); m1 = put6(m, 'R', 'U', 'N', ':', ' ', ' ');
   m2 = ms(m1, native_load(8));
   speed = native_load(3) > 0 ? true -> (native_load(4) * 10) // native_load(3) | false -> 0;
@@ -214,11 +217,11 @@ crashed() =
   b = native_load(10) == 1 ? true -> put6(4, 'E', 'N', 'G', 'I', 'N', 'E') | false -> put6(4, 'C', 'P', 'U', ' ', 'O', 'N');
   b1 = native_load(10) == 1 ? true -> put5(b, ' ', 'L', 'O', 'O', 'P') | false -> put5(b, 'L', 'Y', ' ', 'L', 'O');
   b2 = native_load(10) == 1 ? true -> b1 | false -> put2(b1, 'O', 'P');
-  b3 = put6(b2, ',', ' ', 'G', 'P', 'U', ' '); b4 = put5(b3, 'S', 'T', 'E', 'P', ' ');
+  b3 = put6(b2, ',', ' ', 'G', 'P', 'U', ' '); b4 = put6(b3, 'S', 'T', 'A', 'T', 'E', ' ');
   num(b4, native_load(11), 1)
 
 # ---- UI entries --------------------------------------------------------------------------------
-ui_init() @File >File >AppState =
+ui_init() @File >File >AppState @AppState =
   had = device_file_size(9) >= 2;
   stage = had ? true -> device_file_read(9, 1) | false -> 0;
   step = had ? true -> device_file_read(9, 0) | false -> 0;
@@ -228,7 +231,7 @@ ui_init() @File >File >AppState =
   native_store(1, 1)
 ui_touch(x:I, y:I) =
   native_load(1) != 0 ? true -> 0 | false -> (a = native_store(0, (native_load(0) + 1) % 5); native_store(1, 1))
-ui_frame() >File >AppState >Frame @AppState @Clock =
+ui_frame() >File >AppState >Frame >Platform @AppState @Clock =
   st = native_load(1);
   w = st == 2 ? true -> run() | false -> 0;
   n = st == 1 ? true -> native_store(1, 2) | false -> 0;
