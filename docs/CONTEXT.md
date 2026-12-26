@@ -1,18 +1,20 @@
 # Context queries: what can be written here
 
-`axc FILE --at=LINE:COL` compiles the program and prints, as JSON on stdout, what a writer (a person or a model) can use at that position: the names in scope with their types, the linear facts the checker knows there, the functions and builtins that can be called and their signatures, and the checks there that the checker could not prove. LINE and COL count from 1.
+`axcheck --at=LINE:COL FILE` checks the program and prints, as JSON on stdout, what a writer (a person or a model) can use at that position: the names in scope with their types, the linear facts the checker knows there, the functions and builtins that can be called and their signatures, and the checks there that the checker could not prove. LINE and COL count from 1.
 
 It answers from the checker itself, not from a separate index, so the answer is what the compiler will accept. Positions are in the root file; definitions from modules and the prelude appear as callables.
 
 ```
-python3 compiler/axc.py prog.axc --at=12:3
+tools/test/build/axcheck --at=12:3 prog.axc
 ```
+
+`--path=DIR` and `--modules=DIR` give module roots as for a check; `--registry=FILE` names the registry tables (default `compiler/axc_registry.json`, written by `tools/gen_registry.axc`).
 
 | Exit | Meaning |
 |---:|---|
 | 0 | the program compiles; full answer |
 | 1 | the program does not compile; the answer has `"error"` (the compiler's message, unchanged) and whatever the checker learned before it stopped. Usually that includes the scope at the position, when the error is later in the program. |
-| 2 | the position is not inside the file (message on stderr, no JSON) |
+| 1, no JSON | the position is not inside the file (a one-line message instead of JSON) |
 
 ## The answer (`"format": "axiom-context/1"`)
 
@@ -26,7 +28,7 @@ python3 compiler/axc.py prog.axc --at=12:3
 | `instances[].facts` | linear facts known there, in source names: `k >= 3`, `len(xs) == k`, `n != 0`. Facts about values without a name are left out. `need k > 2` shows as `k >= 3` (integer strengthening). |
 | `instances[].open` | open obligations in that instance: `{kind: "need", fail, text, line, col}` for a `need` the checker could not prove (it becomes a runtime check that can fail), `{kind: "precondition", callee, fail, text, line, col}` for a call whose callee's leading `need` was not proven at the call (the caller then has that failure). `{kind: "check", fail, text, line, col}` for a builtin check that was not proven: a divisor not shown `!= 0` (`!Div0`), an index not shown within bounds (`!Oob`), an `as` narrowing not shown to fit (`!Range`). A leading `need` of the function itself is not open: it is in `requires`. |
 | `note` | when the definition was not compiled (not reached from `main` and parameters not all annotated) |
-| `callables` | every definition of this file, every imported function under its local name (`from`: the use path), and the prelude (`sum`, `mean`, `split`, `join`). Each with `params`, `result`, `requires`, the `instances` compiled in this program, and `declared` failure/effect bounds when provided |
+| `callables` | every definition of this file and the prelude (`sum`, `mean`, `split`, `join`). Each with `params`, `result`, `requires`, the `instances` compiled in this program, and `declared` failure/effect bounds when provided |
 | `builtins` | signature, failures and effects of each builtin, from `registry/registry.json` |
 | `app_calls` | every registered app/device capability: `name`, stable `code`, ABI `arity`, `sig`, `fails`, `effects`, `domain`, `ownership`, `precision`, `contract` reference and `note`, from the generated registry tables |
 | `forms` | the observation and write forms (`@In.line`, `@Rnd[n]`, `>Out`, `>File[path]`, …) and `enc`/`dec` |
@@ -50,7 +52,7 @@ capability, as it does during compilation.
 
 ## How it works
 
-With `--at`, the compiler keeps a probe (`ContextProbe` in `compiler/axc.py`). It is off otherwise, and a normal compile emits the same bytes as before.
+With `--at`, the checker keeps a probe (`Pb` in `core/native/self/axcheck.axc`, after axc.py's `ContextProbe`). It is off otherwise and changes no verdict.
 - Before each expression is generated, and after each `;`-terminated statement, the probe records the scope when the position is at or after that point and it lies in the target definition. The last record at the greatest such position wins.
 - A definition can be generated several times while its result domain reaches a fixed point. Each generation resets the probe for that instance, so the answer comes from the final one.
 - An unproven `need` or call precondition is recorded where the compiler emits its runtime check.
@@ -62,6 +64,8 @@ wrong arity and Boolean arguments where the ABI requires integers.
 
 ## Limits
 
+- Functions imported with `use "path"` are not listed in `callables` yet (modules named in header lines are reached as `alias.name`).
+- `compiler/tests/native/axcheck_context_test.axc` checks the answer (scope, facts, open checks, callables, errors, positions).
 - "Nearest preceding point" is positional. At the very start of a match arm, the scope reported can be that of the previous arm.
 - Facts are those of the linear checker (Fourier–Motzkin over integers). Non-linear facts are not represented, so they cannot be listed.
 - A builtin check is located at the operation (the `[` of an index, the start of a division or `as`), not at its operand.

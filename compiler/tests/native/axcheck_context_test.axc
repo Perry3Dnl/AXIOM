@@ -1,0 +1,69 @@
+# axcheck --at=LINE:COL (docs/CONTEXT.md), the answer of the tool server's axiom_context: the scope at a
+# position (names, types, kinds, facts), the checks there that were not proven, the callables with
+# their requires lines, the registry parts, a program that does not compile, and a position outside.
+t => axiom.test#fffa9012b3381fdb >Out
+CxP = {exit:I, out:Text}
+cx_sh(args:Seq[Text]) : CxP =
+  (run_process("/usr/bin/env", args, "") ? r -> {exit: r.exit, out: r.out} | !Parse -> {exit: 0 - 2, out: ""})
+cx_at(qemu:B, pos:Text, src:Text) : CxP =
+  cx_sh((qemu ? true -> ["qemu-aarch64"] | false -> ([] : Seq[Text])) ++ ["tools/test/build/axcheck", "--at=" ++ pos, src])
+Ans = {format:Text, instances:Seq[Json], callables:Seq[Json], builtins:Seq[Json], app_calls:Seq[Json], forms:Seq[Json]}
+Inst = {args:Seq[Text], names:Seq[Json], facts:Seq[Text], open:Seq[Json]}
+Nm = {name:Text, type:Text, kind:Text}
+Op = {kind:Text, fail:Text, text:Text, line:N, col:N}
+Cl = {name:Text, from:Text, requires:Seq[Text]}
+Er = {format:Text, error:Text}
+cx_names(j:Text) : Seq[Text] = [(nm = dec(Json[Nm], x); nm.name ++ ":" ++ nm.type ++ ":" ++ nm.kind) | x <- dec(Json[Inst], j).names]
+cx_op(x:Text) : Text =
+  op = dec(Json[Op], x);
+  op.kind ++ " " ++ op.fail ++ " " ++ enc(Dec, op.line) ++ ":" ++ enc(Dec, op.col) ++ " " ++ op.text
+cx_open(j:Text) : Seq[Text] = [cx_op(x) | x <- dec(Json[Inst], j).open]
+cx_lines(s:Text) : Seq[Text] = split(s, '\n')
+main =
+  u = cx_sh(["uname", "-m"]);
+  qemu = u.out != "aarch64\n";
+  src = "compiler/tests/native/context/sample.axc";
+  a = cx_at(qemu, "6:3", src);
+  ans = dec(Json[Ans], a.out);
+  i0 = (len(ans.instances) > 0 ? true -> ans.instances[0] | false -> "{\"args\": [], \"names\": [], \"facts\": [], \"open\": []}");
+  b = cx_at(qemu, "3:10", src);
+  b0 = cx_at(qemu, "3:3", src);
+  bi = dec(Json[Ans], b.out).instances;
+  cls = [dec(Json[Cl], x) | x <- ans.callables];
+  bad = cx_at(qemu, "99:1", src);
+  wide = cx_at(qemu, "2:200", src);
+  mk = cx_sh(["mktemp", "-d"]);
+  need mk.exit == 0 !Io;
+  work = slice(mk.out, 0, len(mk.out) - 1);
+  >File[work ++ "/bad.axc"] "main = >Out 5\n";
+  er = cx_at(qemu, "1:3", work ++ "/bad.axc");
+  >File[work ++ "/parse.axc"] "main = >Out (\n";
+  pe = cx_at(qemu, "1:3", work ++ "/parse.axc");
+  rm = cx_sh(["rm", "-r", work]);
+  pj = dec(Json[Er], pe.out);
+  t.report("context", [
+    t.eq_int("the program compiles: exit 0", a.exit, 0),
+    t.eq_text("format", ans.format, "axiom-context/1"),
+    t.eq_int("one instance of g", len(ans.instances), 1),
+    t.eq_texts("its argument domains", dec(Json[Inst], i0).args, ["Seq[I]", "N"]),
+    t.eq_texts("names in scope after line 5 (a later rebinding is not yet seen)", cx_names(i0), ["xs:Seq[I]:parameter", "k:N:parameter", "a:I:local", "b:N:local"]),
+    t.eq_texts("facts in source names, the leading need strengthened", dec(Json[Inst], i0).facts, ["k >= 0", "k >= 3", "b >= 0"]),
+    t.eq_texts("checks not proven, at the operation", cx_open(i0),
+               ["check Oob 4:9 index is not proven within 0 .. len - 1", "check Div0 4:13 divisor of '//' is not proven != 0",
+                "check Range 5:10 'as N' value is not proven >= 0", "need Empty 6:3 need a > 0 !Empty", "precondition Bound 7:3 need n > 5 !Bound"]),
+    t.is_true("before the first expression no scope is recorded", len([l | l <- cx_lines(b0.out), l == "   \"scope_at\": {"]) == 0 and len([l | l <- cx_lines(b0.out), l == "   \"open\": ["]) == 1),
+    t.eq_texts("inside the leading need only the parameters are in scope", (len(bi) > 0 ? true -> cx_names(bi[0]) | false -> ([] : Seq[Text])), ["xs:Seq[I]:parameter", "k:N:parameter"]),
+    t.eq_texts("callables of this module, then the prelude", [c.name ++ " " ++ c.from | c <- cls, c.from == "this module"], ["g this module", "h this module", "main this module"]),
+    t.is_true("the prelude is listed", len([c | c <- cls, c.from == "prelude", c.name == "mean"]) == 1),
+    t.eq_texts("requires lines", [r | c <- cls, c.name == "h", r <- c.requires], ["need n > 5 !Bound"]),
+    t.is_true("builtins from the registry", len(ans.builtins) > 20),
+    t.is_true("app calls from the registry", len(ans.app_calls) > 10),
+    t.is_true("forms from the registry", len(ans.forms) > 5),
+    t.is_true("laid out as json.dumps with indent 1", len([l | l <- cx_lines(a.out), l == " \"format\": \"axiom-context/1\","]) == 1),
+    t.eq_int("a line outside the file is refused", bad.exit, 1),
+    t.eq_text("and says so", bad.out, src ++ ": --at needs LINE:COL inside the file, got '99:1'\n"),
+    t.eq_int("a column past the line end is refused", wide.exit, 1),
+    t.eq_int("a program that does not compile: exit 1", er.exit, 1),
+    t.is_true("with the scope and the error", len([l | l <- cx_lines(er.out), l == " \"error\": \"line 1:8: >Out expects Text or Bytes, got N\""]) == 1),
+    t.eq_int("a program that does not parse: exit 1", pe.exit, 1),
+    t.eq_text("the answer is only the error", pj.error, "line 2:1: expected an expression, found 'end of file'")])

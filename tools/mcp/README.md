@@ -37,7 +37,7 @@ shared checker checks the server, and `axs1` compiles it. The same steps are in
 | `axiom_check` | the shared checker (axcheck, written in AXIOM: `core/native/self/axcheck.axc`): ok, or errors with line:column, plus a hint for the usual fix |
 | `axiom_run` | check, compile to native ARM64 code (or WebAssembly with `target: "wasm"`), run under bounds; stdout, stderr, exit code, `kind` and meaning, which compiler built it |
 | `axiom_test` | run test programs (`axiom.test`, or `#>`/`#<`/`#exit` lines) with the AXIOM test runner `tools/test/axiom_test.axc`; per program `ok`, `kind`, checks and every failed check with got/expected |
-| `axiom_context` | what can be written at a line:column (`axc.py --at`): names, domains, facts, callables, unproven checks |
+| `axiom_context` | what can be written at a line:column (`axcheck --at`): names, domains, facts, callables, unproven checks |
 | `axiom_modules` | every module full name (`axcheck --list-modules`) |
 | `axiom_interface` | a module's identity, exact pinned header line, uses, exports and preconditions (`axcheck --interface`) |
 | `axiom_guide`, `axiom_examples` | the guide and its examples |
@@ -99,9 +99,8 @@ Run the server only for programs you are willing to run on that machine.
 
 ## What is still not AXIOM
 
-The server is AXIOM, and so are the checker (axcheck), the compiler (axs) and the test runner it
-starts. One tool still starts Python: `axiom_context` runs `compiler/axc.py --at` until axcheck has
-the position probe (docs/NO_PYTHON.md, W-0057). Starting the tools now goes through
+The server is AXIOM, and so are all the tools it starts: the checker (axcheck, also for
+`axiom_context`, `axiom_modules` and `axiom_interface`), the compiler (axs) and the test runner. Starting the tools now goes through
 `run_process`, so nothing in the server has to change except the command it starts.
 
 ## Protocol
