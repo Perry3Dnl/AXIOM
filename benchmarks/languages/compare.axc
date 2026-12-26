@@ -1,0 +1,187 @@
+# EXONOMS (AXIOM native, built by axs) against C, Rust, Go, Java and JavaScript on one
+# ARM64 worker. Every language runs the same algorithm as the C references of
+# benchmarks/{segmented-sieve,nqueens,matrix-product}; see README.md here.
+# Method: every program runs once untimed, then R timed runs in rotating order. Wall time per
+# process, so start-up (JVM, Node) and output are included for all. Every output is
+# checked against the known answer. A program past the time limit is recorded as over the limit
+# and skipped for the larger inputs of that workload.
+# Built on top of axui's definitions (for its small helpers), from the repository root:
+#   sh ui/axui/build.sh --program benchmarks/languages/compare.axc build/compare
+#   build/compare [--runs=R] [--limit=SECONDS] [--quick] [--only=EXONOMS,C,...] [--runner=qemu-aarch64] OUT.json
+# --runner runs the EXONOMS programs through qemu off ARM64 (output checks only; such timings
+# mean nothing). Needs tools/test/build/axs1 and axcheck (sh tools/test/build.sh).
+# The Python reference program (reference.py) is not run from here: running it would be a Python
+# call in this file, which tools/lang/allowed.txt would have to allow (owner approval).
+# Replaces compare_arm64.py.
+BxP = {exit:I, out:Text, err:Text}
+bx_sh(args:Seq[Text], input:Text) : BxP = (run_process("/usr/bin/env", args, input) ? r -> {exit: r.exit, out: r.out, err: r.err} | !Parse -> {exit: 0 - 2, out: "", err: "could not start"})
+bx_line1(t:Text) : Text = (ls = [l | l <- splitb(tb(t), 10), len(l) > 0]; len(ls) > 0 ? true -> txt(ls[0]) | false -> "")
+bx_words(t:Text) : Seq[Bs] = [w | w <- splitb([(b == 10 or b == 9 or b == 13 ? true -> 32 | false -> b) | b <- tb(t)], 32), len(w) > 0]
+bx_which(name:Text) : Text = bx_line1(bx_sh(["which", name], "").out)
+bx_opt(args:Seq[Text], key:Text, dflt:Text) : Text =
+  vs = [txt(slice(tb(a), len(tb(key)), len(tb(a)))) | a <- args, starts(tb(a), tb(key))];
+  len(vs) > 0 ? true -> vs[len(vs) - 1] | false -> dflt
+bx_int(t:Text) : I = (bs = tb(t); neg = len(bs) > 0 and bs[0] == 45; v = fold(0, [b | b <- bs, b >= 48 and b <= 57], (a, d) -> a * 10 + (d as I) - 48); neg ? true -> 0 - v | false -> v)
+# Microseconds as milliseconds with three decimals.
+bx_ms(us:I) : Text = (f = us % 1000; enc(Dec, us // 1000) ++ "." ++ (f < 100 ? true -> "0" | false -> "") ++ (f < 10 ? true -> "0" | false -> "") ++ enc(Dec, f))
+bx_jstr(t:Text) : Text = txt([34] ++ [x | b <- tb(t), x <- (b == 34 or b == 92 ? true -> [92, b] | false -> (b < 32 ? true -> [32] | false -> [b]))] ++ [34])
+bx_sorted(xs:Seq[I]) : Seq[I] = [xs[i] | k <- 0..len(xs) - 1, i <- 0..len(xs) - 1, len([1 | j <- 0..len(xs) - 1, xs[j] < xs[i] or (xs[j] == xs[i] and j < i)]) == k]
+bx_median(xs:Seq[I]) : I = (s = bx_sorted(xs); n = len(s); n % 2 == 1 ? true -> s[n // 2] | false -> (n < 2 ? true -> s[0] | false -> (s[(n - 2) // 2] + s[n // 2]) // 2))
+bx_min(xs:Seq[I]) : I = fold(xs[0], xs, (m, v) -> v < m ? true -> v | false -> m)
+
+Cfg = {root:Text, build:Text, empty:Text, axs:Text, axcheck:Text, run:Seq[Text], runner:Seq[Text], runs:I, limit:Text, quick:B, only:Seq[Text]}
+# An EXONOMS program built by axs (with the checker's hints, as every axs build): its command.
+bx_axiom(c:Cfg, name:Text, prog:Text) : Seq[Text] =
+  src = c.build ++ "/" ++ name ++ ".axc"; hints = src ++ ".hints"; exe = c.build ++ "/" ++ name;
+  w = (>File[src] prog; 0);
+  k = bx_sh(c.run ++ [c.axcheck, "--modules=" ++ c.root ++ "/compiler/modules", "--hints=" ++ hints, src], "");
+  m1 = (>Out (k.exit != 0 ? true -> "the checker refused " ++ name ++ ":\n" ++ k.out ++ k.err | false -> ""); 0);
+  need k.exit == 0 !Failed;
+  a = bx_sh(c.run ++ [c.axs], "--path=" ++ c.root ++ "/compiler/modules\n--hints=" ++ hints ++ "\n" ++ src ++ "\n" ++ exe ++ "\n");
+  x = bx_sh(["chmod", "+x", exe], "");
+  m2 = (>Out (a.exit != 0 or x.exit != 0 ? true -> "axs did not build " ++ name ++ ":\n" ++ a.out ++ a.err | false -> ""); 0);
+  need a.exit == 0 and x.exit == 0 !Failed;
+  c.runner ++ [exe]
+# Whether a program of this name runs (--only=A,B,... picks some; default all).
+bx_inc(c:Cfg, name:Text) : B = len(c.only) == 0 or len([1 | x <- c.only, x == name]) > 0
+bx_must(r:BxP, what:Text) : N =
+  m = (>Out (r.exit != 0 ? true -> "failed: " ++ what ++ "\n" ++ r.out ++ r.err | false -> ""); 0);
+  need r.exit == 0 !Failed;
+  0
+# A program to time: its name, command and which output word is its answer.
+Prog = {name:Text, cmd:Seq[Text], word:N}
+BxT = {over:B, us:I}
+bx_time(c:Cfg, p:Prog, want:I) : BxT =
+  t0 = native_us();
+  r = bx_sh(["timeout", c.limit, "/usr/bin/env", "PATH=" ++ c.empty] ++ p.cmd, "");
+  t1 = native_us();
+  ws = bx_words(r.out);
+  got = (len(ws) > p.word ? true -> txt(ws[p.word]) | false -> "");
+  good = r.exit == 124 or (r.exit == 0 and got == enc(Dec, want));
+  m = (>Out (good ? true -> "" | false -> "wrong answer from " ++ p.name ++ ": exit " ++ enc(Dec, r.exit) ++ ", got '" ++ got ++ "', want " ++ enc(Dec, want) ++ "\n" ++ r.err ++ "\n"); 0);
+  need good !Failed;
+  {over: r.exit == 124, us: t1 - t0}
+# One size of a workload: every program once untimed, then the timed runs in rotating order.
+Acc = {samples:Seq[Seq[I]], over:Seq[B]}
+bx_rot(n:I, i:I) : Seq[I] = (k = (i % n + n) % n; [j % n | j <- k..k + n - 1])
+bx_step(c:Cfg, ps:Seq[Prog], want:I, a:Acc, ij:Seq[I]) : Acc =
+  need len(ij) == 2 and ij[1] >= 0 !Bound;
+  k = ij[1] as N;
+  a.over[k] ? true -> a | false ->
+  (t = bx_time(c, ps[k], want);
+   {samples: [(j == k and ij[0] >= 0 and not t.over ? true -> a.samples[j] ++ [t.us] | false -> a.samples[j]) | j <- 0..len(ps) - 1],
+    over: [(j == k ? true -> t.over | false -> a.over[j]) | j <- 0..len(ps) - 1]})
+bx_measure(c:Cfg, ps:Seq[Prog], want:I) : Acc =
+  pairs = [[i, k] | i <- (0 - 1)..c.runs - 1, k <- (i < 0 ? true -> [j | j <- 0..len(ps) - 1] | false -> bx_rot(len(ps), i))];
+  fold({samples: [([] : Seq[I]) | p <- ps], over: [false | p <- ps]}, pairs, (a, ij) -> bx_step(c, ps, want, a, ij))
+bx_obj(ps:Seq[Prog], a:Acc, med:B) : Text =
+  "{" ++ txt(joinb([tb(bx_jstr(ps[k].name) ++ ": " ++ bx_ms(med ? true -> bx_median(a.samples[k]) | false -> bx_min(a.samples[k]))) | k <- 0..len(ps) - 1, len(a.samples[k]) > 0, not a.over[k]], tb(", "))) ++ "}"
+bx_list(xs:Seq[Text]) : Text = "[" ++ txt(joinb([tb(bx_jstr(x)) | x <- xs], tb(", "))) ++ "]"
+bx_record(work:Text, title:Text, n:I, want:I, ps:Seq[Prog], a:Acc, skipped:Seq[Text]) : Text =
+  "{\"workload\": " ++ bx_jstr(work) ++ ", \"title\": " ++ bx_jstr(title) ++ ", \"n\": " ++ enc(Dec, n) ++ ", \"result\": " ++ enc(Dec, want) ++
+  ", \"best_ms\": " ++ bx_obj(ps, a, false) ++ ", \"median_ms\": " ++ bx_obj(ps, a, true) ++
+  ", \"over_limit\": " ++ bx_list([ps[k].name | k <- 0..len(ps) - 1, a.over[k]]) ++ ", \"not_run\": " ++ bx_list(skipped) ++
+  ", \"samples_ms\": {" ++ txt(joinb([tb(bx_jstr(ps[k].name) ++ ": [" ++ txt(joinb([tb(bx_ms(v)) | v <- a.samples[k]], tb(", "))) ++ "]") | k <- 0..len(ps) - 1, len(a.samples[k]) > 0], tb(", "))) ++ "}}"
+
+# ---- The references and the workloads -----------------------------------------------------------
+Refs = {sieve:Text, queens:Text, matrix:Text, rust:Text, go:Text, java:Seq[Text], node:Seq[Text]}
+bx_cc(c:Cfg, cc:Text, src:Text, name:Text, extra:Seq[Text]) : Text =
+  exe = c.build ++ "/" ++ name;
+  r = bx_must(bx_sh([cc, "-O3", "-march=native", "-std=c11"] ++ extra ++ [c.root ++ "/" ++ src, "-o", exe], ""), "cc " ++ src);
+  exe
+bx_refs(c:Cfg, t:Seq[Text]) : Refs =
+  h = c.root ++ "/benchmarks/languages/";
+  rs1 = (not bx_inc(c, "Rust") ? true -> 0 | false -> bx_must(bx_sh([t[1], "-C", "opt-level=3", "-C", "target-cpu=native", "-o", c.build ++ "/rust_ref", h ++ "reference.rs"], ""), "rustc"));
+  go1 = (not bx_inc(c, "Go") ? true -> 0 | false -> bx_must(bx_sh(["GOFLAGS=-trimpath", "CGO_ENABLED=0", t[2], "build", "-o", c.build ++ "/go_ref", h ++ "reference.go"], ""), "go build"));
+  jv1 = (not bx_inc(c, "Java") ? true -> 0 | false -> bx_must(bx_sh([t[3], "-d", c.build, h ++ "Reference.java"], ""), "javac"));
+  {sieve: bx_cc(c, t[0], "benchmarks/segmented-sieve/reference.c", "c_sieve", ([] : Seq[Text])),
+   queens: bx_cc(c, t[0], "benchmarks/nqueens/reference.c", "c_queens", ["-pthread"]),
+   matrix: bx_cc(c, t[0], "benchmarks/matrix-product/reference.c", "c_matrix", ([] : Seq[Text])),
+   rust: c.build ++ "/rust_ref", go: c.build ++ "/go_ref", java: [t[4], "-cp", c.build, "Reference"],
+   node: [t[5], h ++ "reference.mjs"]}
+bx_others(f:Refs, args:Seq[Text]) : Seq[Prog] =
+  [{name: "Rust", cmd: [f.rust] ++ args, word: 0}, {name: "Go", cmd: [f.go] ++ args, word: 0}, {name: "Java", cmd: f.java ++ args, word: 0},
+   {name: "JavaScript", cmd: f.node ++ args, word: 0}]
+bx_pin(c:Cfg, m:Text) : Text =
+  r = bx_sh(c.run ++ [c.axcheck, "--modules=" ++ c.root ++ "/compiler/modules", "--interface", m], "");
+  ls = [l | l <- splitb(tb(r.out), 10), starts(l, tb("module identity "))];
+  len(ls) > 0 ? true -> txt(slice(ls[0], 16, 32)) | false -> ""
+Work = {id:Text, title:Text, sizes:Seq[I], quick:Seq[I]}
+works() : Seq[Work] =
+  [{id: "sieve-bytes", title: "Segmented prime count, 32 KiB byte window", sizes: [1000000, 10000000, 100000000, 10000000000], quick: [1000000]},
+   {id: "sieve-bits", title: "Segmented prime count, 4 KiB bit window", sizes: [10000000, 100000000, 10000000000], quick: [10000000]},
+   {id: "queens", title: "N-Queens, eight-way symmetry, one thread", sizes: [8, 12, 14, 16, 17], quick: [8, 12]},
+   {id: "matrix", title: "Exact integer matrix product, rank 4 factors", sizes: [64, 128, 256, 512, 1024], quick: [64]}]
+primes(n:I) : I = n ? 1000000 -> 78498 | 10000000 -> 664579 | 100000000 -> 5761455 | _ -> 455052511
+queens(n:I) : I = n ? 8 -> 92 | 10 -> 724 | 12 -> 14200 | 14 -> 365596 | 15 -> 2279184 | 16 -> 14772512 | _ -> 95815104
+Srcs = {sieve:Text, queens:Text, matrix:Text, ntpin:Text}
+BxCase = {want:I, progs:Seq[Prog]}
+bx_case(c:Cfg, s:Srcs, f:Refs, w:Work, n:I) : BxCase =
+  nn = enc(Dec, n);
+  w.id == "queens" ? true ->
+    {want: queens(n), progs: [{name: "EXONOMS", cmd: bx_axiom(c, "ax", s.queens ++ "\nmain = >Out enc(Dec, nqsym(" ++ nn ++ "))\n"), word: 0},
+                              {name: "EXONOMS + EAM", cmd: bx_axiom(c, "eam", s.queens ++ "\nmain = >Out enc(Dec, nqsym_aam(" ++ nn ++ "))\n"), word: 0},
+                              {name: "C", cmd: [f.queens, nn, "sym"], word: 1}] ++ bx_others(f, ["queens", nn])}
+  | false -> (w.id == "matrix" ? true ->
+    (args = [nn, "4", "3"];
+     d = bx_sh([f.matrix] ++ args ++ ["digest"], "");
+     {want: bx_int(bx_line1(d.out)),
+      progs: [{name: "EXONOMS", cmd: bx_axiom(c, "ax", s.matrix ++ "\nmain = >Out enc(Dec, ordinary_digest(" ++ nn ++ ",4,3))\n"), word: 0},
+              {name: "EXONOMS + EAM", cmd: bx_axiom(c, "eam", s.matrix ++ "\nmain = >Out enc(Dec, adaptive_digest(" ++ nn ++ ",4,3))\n"), word: 0},
+              {name: "C", cmd: [f.matrix] ++ args ++ ["digest"], word: 0}, {name: "C (factored)", cmd: [f.matrix] ++ args ++ ["digest", "factored"], word: 0}]
+             ++ bx_others(f, ["matrix"] ++ args)})
+  | false ->
+    (bits = w.id == "sieve-bits"; win = (bits ? true -> "512" | false -> "32768"); kind = (bits ? true -> "bits" | false -> "bytes");
+     {want: primes(n),
+      progs: [{name: "EXONOMS", cmd: bx_axiom(c, "ax", s.sieve ++ "\nmain = >Out enc(Dec, " ++ (bits ? true -> "segbits(" | false -> "segbytes(") ++ nn ++ ", " ++ win ++ "))\n"), word: 0},
+              {name: "EXONOMS + EAM", cmd: bx_axiom(c, "eam", "nt => axiom.number_theory#" ++ s.ntpin ++ "\nmain = >Out enc(Dec, nt.prime_count(" ++ nn ++ "))\n"), word: 0},
+              {name: "C", cmd: [f.sieve, kind, nn, win], word: 0}] ++ bx_others(f, [kind, nn, win])}))
+BxRun = {lines:Seq[Text], skipped:Seq[Text]}
+bx_size(c:Cfg, s:Srcs, f:Refs, w:Work, r:BxRun, n:I) : BxRun =
+  cs = bx_case(c, s, f, w, n);
+  ps = [p | p <- cs.progs, bx_inc(c, p.name), len([1 | x <- r.skipped, x == p.name]) == 0];
+  a = bx_measure(c, ps, cs.want);
+  line = bx_record(w.id, w.title, n, cs.want, ps, a, r.skipped);
+  m = (>Out line ++ "\n"; 0);
+  {lines: r.lines ++ [line], skipped: r.skipped ++ [ps[k].name | k <- 0..len(ps) - 1, a.over[k]]}
+bx_cpu(machine:Text) : Text =
+  r = bx_sh(["cat", "/proc/cpuinfo"], "");
+  ls = [l | l <- splitb(tb(r.out), 10), starts(l, tb("model name")) or starts(l, tb("CPU part"))];
+  len(ls) < 1 ? true -> machine | false -> (l = ls[0]; cut = [i | i <- 0..len(l) - 1, l[i] == 58]; len(cut) < 1 ? true -> machine | false -> txt([b | b <- slice(l, cut[0] + 1, len(l))]))
+main =
+  args = program_args();
+  outs = [a | a <- args, not starts(tb(a), tb("--"))];
+  root = bx_line1(bx_sh(["pwd"], "").out);
+  tmp = bx_line1(bx_sh(["mktemp", "-d"], "").out);
+  mk = bx_sh(["mkdir", "-p", tmp ++ "/build", tmp ++ "/empty"], "");
+  runner = bx_opt(args, "--runner=", "");
+  here = bx_line1(bx_sh(["uname", "-m"], "").out);
+  run = (here == "aarch64" or here == "arm64" ? true -> ([] : Seq[Text]) | false -> ["qemu-aarch64"]);
+  c = {root: root, build: tmp ++ "/build", empty: tmp ++ "/empty", axs: root ++ "/tools/test/build/axs1", axcheck: root ++ "/tools/test/build/axcheck",
+       run: run, runner: (runner == "" ? true -> ([] : Seq[Text]) | false -> [bx_which(runner)]), runs: bx_int(bx_opt(args, "--runs=", "3")),
+       limit: bx_opt(args, "--limit=", "120"), quick: len([a | a <- args, a == "--quick"]) > 0,
+       only: (bx_opt(args, "--only=", "") == "" ? true -> ([] : Seq[Text]) | false -> [txt(x) | x <- splitb(tb(bx_opt(args, "--only=", "")), 44)])};
+  need len(c.runner) > 0 or here == "aarch64" or here == "arm64" !Failed;
+  names = ["cc", "rustc", "go", "javac", "java", "node"];
+  tools = [bx_which(t) | t <- names];
+  needs = ["C", "Rust", "Go", "Java", "Java", "JavaScript"];
+  missing = [names[k] | k <- 0..len(names) - 1, tools[k] == "", bx_inc(c, needs[k])];
+  m0 = (>Out (len(missing) > 0 ? true -> "missing tools: " ++ txt(joinb([tb(x) | x <- missing], tb(", "))) ++ "\n" | false -> ""); 0);
+  need len(missing) == 0 !Failed;
+  f = bx_refs(c, tools);
+  lang = ["C", "Rust", "Go", "Java", "JavaScript"]; ti = [0, 1, 2, 4, 5]; vflag = ["--version", "--version", "version", "-version", "--version"];
+  vs = [[lang[k], bx_line1((r.out == "" ? true -> r.err | false -> r.out))] | k <- 0..4, bx_inc(c, lang[k]), r <- [bx_sh([tools[ti[k]], vflag[k]], "")]];
+  s = {sieve: tb_text(root ++ "/benchmarks/segmented-sieve/solver.axc"), queens: tb_text(root ++ "/benchmarks/nqueens/nqueens.axc"),
+       matrix: tb_text(root ++ "/benchmarks/matrix-product/solver.axc"), ntpin: bx_pin(c, "axiom.number_theory")};
+  allres = fold({lines: ([] : Seq[Text]), skipped: ([] : Seq[Text])}, works(), (all, w) ->
+          (r = fold({lines: ([] : Seq[Text]), skipped: ([] : Seq[Text])}, (c.quick ? true -> w.quick | false -> w.sizes), (acc, n) -> bx_size(c, s, f, w, acc, n));
+           {lines: all.lines ++ r.lines, skipped: all.skipped}));
+  summary = "{\"machine\": " ++ bx_jstr(here) ++ ", \"cpu\": " ++ bx_jstr(bx_cpu(here)) ++ ", \"cores\": " ++ bx_line1(bx_sh(["nproc"], "").out) ++
+            ", \"runs\": " ++ enc(Dec, c.runs) ++ ", \"limit_s\": " ++ c.limit ++
+            ", \"versions\": {" ++ txt(joinb([tb(bx_jstr(v[0]) ++ ": " ++ bx_jstr(v[1])) | v <- vs], tb(", "))) ++ "}" ++
+            ", \"method\": \"one untimed run, then rotating timed runs; wall time per process incl. start-up and output; best and median\"" ++
+            ", \"compiler\": \"axs\", \"results\": [\n" ++ txt(joinb([tb(l) | l <- allres.lines], tb(",\n"))) ++ "\n]}\n";
+  w = (len(outs) > 0 ? true -> (>File[outs[0]] summary; 0) | false -> 0);
+  cl = bx_sh(["rm", "-rf", tmp], "");
+  0
+tb_text(p:Text) : Text = txt(tb(@File[p]))
