@@ -1,0 +1,53 @@
+name: Profile axs programs on ARM64
+# Where an EXONOMS program spends its time on real ARM64: builds a benchmark program with axs (and its
+# label map), samples it with perf, and prints the most sampled code addresses. The same axs builds
+# the same bytes anywhere, so the addresses can be read against a local build's disassembly and map.
+on:
+  workflow_dispatch:
+    inputs:
+      ref_axs:
+        description: 'Commit whose axs.axc builds the programs (default: this ref)'
+        default: ''
+permissions:
+  contents: read
+jobs:
+  profile:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install perf
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q linux-tools-common "linux-tools-$(uname -r)" || sudo apt-get install -y -q linux-tools-azure
+          sudo sysctl -w kernel.perf_event_paranoid=-1
+      - name: Build axs and the programs
+        env:
+          REF_AXS: ${{ inputs.ref_axs }}
+        run: |
+          sh tools/test/build.sh
+          axs=tools/test/build/axs1
+          if [ -n "$REF_AXS" ]; then
+            git show "$REF_AXS:core/native/self/axs.axc" > build-axs.axc
+            printf '%s\n%s\n' build-axs.axc build-axs | core/native/self/seed/axs >/dev/null
+            chmod +x build-axs; axs=./build-axs
+          fi
+          mkdir -p prof
+          { cat benchmarks/nqueens/nqueens.axc; printf '\nmain = >Out enc(Dec, nqsym(14))\n'; } > prof/queens.axc
+          { cat benchmarks/matrix-product/solver.axc; printf '\nmain = >Out enc(Dec, ordinary_digest(512,4,3))\n'; } > prof/matrix.axc
+          for p in queens matrix; do
+            printf -- '--path=compiler/modules\n--map=prof/%s.map\nprof/%s.axc\nprof/%s\n' $p $p $p | $axs
+            chmod +x prof/$p
+          done
+      - name: Sample
+        run: |
+          for p in queens matrix; do
+            echo "== $p"; cat prof/$p.map | sort -k2 -n | tail -n +1 > prof/$p.sorted
+            perf record -q -o prof/$p.data -F 20000 prof/$p
+            perf script -i prof/$p.data -F ip | sort | uniq -c | sort -rn > prof/$p.ips
+            echo "samples: $(awk '{s+=$1} END {print s}' prof/$p.ips)"
+            head -n 80 prof/$p.ips
+            echo "-- map"; cat prof/$p.map
+          done
