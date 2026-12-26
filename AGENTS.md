@@ -49,3 +49,17 @@ Worker shells provide GNU `patch` and `git apply`, not `apply_patch`. Make edits
 `git apply` or `patch -p1` (for example `patch -p1 <<'EOF' ... EOF`), and chain the build with
 `&&` (or check `git diff --quiet`) so a failed edit stops the sequence instead of building
 unchanged sources. Confirm the edit landed with `git diff --stat` before running tests.
+
+## Roadmap entries
+
+The public roadmap on exonoms.com is built once a day from `docs/development-roadmap.json` on main.
+A change that advances an objective there updates that objective in the same pull request:
+
+- Add evidence: one sentence on what works and what is still missing, and the test files.
+- Set `status` only as far as the evidence goes: `in development` for a first step, `implemented` when
+  a usable part works. `verified` needs an independent check of the whole recorded scope.
+- Edit only that objective's `status` and `evidence`. New or renamed objectives need public text in the
+  website repository first, so propose those separately.
+
+A change that advances no objective leaves the file alone. Whoever checks a change that does advance
+one also checks its entry against the evidence.
