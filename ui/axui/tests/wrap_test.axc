@@ -3,7 +3,7 @@
 #with ui/axui/axui.axc
 #timeout 600
 wt_has(s:Bs, k:Bs) : B = len(replk(s, k, nob())) < len(s)
-wt(name:Text, ok:B) : N = (>Out (ok ? true -> "PASS " | false -> "FAIL ") ++ name ++ "\n"; 1)
+wt(name:Text, ok:B) : N = (>Out (ok ? true -> "PASS " | false -> "FAIL ") ++ name ++ "\n"; ok ? true -> 0 | false -> 1)
 wt_line(s:Bs, i:N) : Bs = (ls = splitb(s, 10); i < len(ls) ? true -> ls[i] | false -> nob())
 main =
   two = androidsrc(tb("# a\n# b\nui_init() = 0\nui_frame() = 0\nui_touch(x:I,y:I) = 0\n"), 160, 128);
@@ -26,4 +26,5 @@ main =
   lk = androidsrc(tb("ui_init() = 0\nui_frame() = 0\nui_touch(x:I,y:I) = 0\nui_lifecycle(e:I) = 0\nui_key(k:I,a:I,r:I,m:I) = 0\n"), 160, 128);
   wd7 = wt("lifecycle events and keys go to ui_lifecycle and ui_key", wt_has(lk, tb("z = ui_lifecycle(e)")) and wt_has(lk, tb("z = ui_key(q.code,q.action,q.rep,q.mods)")) and wt_has(lk, tb("droid.keys_on(1)")) and not wt_has(two, tb("keys_on")) and not wt_has(two, tb("ui_lifecycle")));
   wd3 = wt("files folder", wt_has(axwfiles(tb("/data/data/p/files")), tb("axw_dir() : Text = \"/data/data/p/files\"")));
+  need wa1 + wa2 + wa3 + wa4 + wa5 + wb1 + wb2 + wb3 + wc1 + wd1 + wd2 + wd3 + wd4 + wd5 + wd6 + wd7 == 0 !Failed;
   0

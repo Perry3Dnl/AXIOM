@@ -1,0 +1,50 @@
+# The SPIR-V writer (axiom.gpu.spirv): exact words for the pieces, and a whole compute kernel that
+# spirv-val accepts (out[i] = 7 i - 3 over a storage buffer). Needs spirv-val on the PATH.
+sp => axiom.gpu.spirv#ebdfe51adbb4c224
+st(name:Text, ok:B) : N = (>Out (ok ? true -> "PASS " | false -> "FAIL ") ++ name ++ "\n"; ok ? true -> 1 | false -> 0)
+# out[gid.x] = int(gid.x) * 7 - 3, 64 items per group, as AXIOM's GPU map kernels are laid out.
+kernel() : Seq[I] =
+  m0 = sp.new();
+  vd = sp.void(m0); u32 = sp.int(vd.m, 32, 0); i32 = sp.int(u32.m, 32, 1);
+  v3 = sp.vec(i32.m, u32.id, 3); pin = sp.ptr(v3.m, sp.sc_input(), v3.id);
+  gid = sp.variable(pin.m, pin.id, sp.sc_input());
+  m1 = sp.decorate(gid.m, gid.id, [sp.dec_builtin(), sp.builtin_global_invocation_id()]);
+  arr = sp.runtime_array(m1, i32.id, 4);
+  blk = sp.struct(arr.m, [arr.id], [0], true);
+  pblk = sp.ptr(blk.m, sp.sc_storage_buffer(), blk.id);
+  buf = sp.variable(pblk.m, pblk.id, sp.sc_storage_buffer());
+  m2 = sp.decorate(sp.decorate(buf.m, buf.id, [sp.dec_set(), 0]), buf.id, [sp.dec_binding(), 0]);
+  pel = sp.ptr(m2, sp.sc_storage_buffer(), i32.id);
+  pu = sp.ptr(pel.m, sp.sc_input(), u32.id);
+  ft = sp.fn_type(pu.m, vd.id);
+  c0 = sp.const(ft.m, i32.id, 32, 0); c7 = sp.const(c0.m, i32.id, 32, 7); c3 = sp.const(c7.m, i32.id, 32, 3);
+  u0 = sp.const(c3.m, u32.id, 32, 0);
+  ep = sp.fresh(u0.m);
+  m3 = sp.emit(ep.m, sp.op_function(), [vd.id, ep.id, 0, ft.id]);
+  l0 = sp.label(m3);
+  px = sp.op(l0.m, sp.op_access_chain(), pu.id, [gid.id, u0.id]);
+  x = sp.op(px.m, sp.op_load(), u32.id, [px.id]);
+  xi = sp.op(x.m, sp.op_bitcast(), i32.id, [x.id]);
+  a = sp.op(xi.m, sp.op_imul(), i32.id, [xi.id, c7.id]);
+  b = sp.op(a.m, sp.op_isub(), i32.id, [a.id, c3.id]);
+  pe = sp.op(b.m, sp.op_access_chain(), pel.id, [buf.id, c0.id, x.id]);
+  m4 = sp.emit(sp.emit(sp.emit(pe.m, sp.op_store(), [pe.id, b.id]), sp.op_return(), ([] : Seq[I])), sp.op_function_end(), ([] : Seq[I]));
+  sp.words(m4, ep.id, "main", [gid.id], [64, 1, 1], false)
+main =
+  m = sp.new();
+  i1 = sp.int(m, 64, 1); i2 = sp.int(i1.m, 64, 1); i3 = sp.int(i2.m, 32, 1);
+  t1 = st("types are interned", i1.id == 1 and i2.id == 1 and i3.id == 2 and i3.m.globals == [262165, 1, 64, 1, 262165, 2, 32, 1]);
+  k1 = sp.const(i3.m, i1.id, 64, 0 - 1); k2 = sp.const(k1.m, i1.id, 64, 18446744073709551615);
+  t2 = st("a 64-bit constant is taken modulo 2^64, low word first", k1.id == k2.id and slice(k2.m.globals, 8, 13) == [327723, 1, 3, 4294967295, 4294967295]);
+  k3 = sp.const(k2.m, i3.id, 32, 0 - 3);
+  t3 = st("a 32-bit constant", slice(k3.m.globals, 13, 17) == [262187, 2, 4, 4294967293]);
+  t4 = st("literal strings: NUL-terminated, padded to whole words", sp.text("main") == [1852399981, 0] and sp.text("abc") == [6513249] and len(sp.text("")) == 1);
+  t5 = st("bytes are little-endian", sp.bytes([119734787]) == [3, 2, 35, 7]);
+  ws = kernel();
+  t6 = st("header: magic, version 1.3, bound", slice(ws, 0, 5) == [119734787, 66304, 0, ws[3], 0] and ws[3] > 20 and slice(ws, 5, 7) == [131089, 1]);
+  mk = (make_dir("build") ? u -> 1 | !Io -> 0);
+  w = (>File["build/spirv-test.spv"] sp.bytes(ws) ? u -> 1 | !Io -> 0);
+  r = run_process("/usr/bin/env", ["spirv-val", "--target-env", "vulkan1.1", "build/spirv-test.spv"], "") ? p -> p.exit | !Parse -> 0 - 2;
+  t7 = st("spirv-val accepts a whole compute kernel", w == 1 and r == 0);
+  need t1 + t2 + t3 + t4 + t5 + t6 + t7 == 7 !Failed;
+  0

@@ -24,7 +24,7 @@
 #> ui/axui/tests/cases/badpin.axu:2: theme axiom.theme pin does not match: the theme changed
 #>   fix: theme => axiom.theme#bdb702cbe140a3c8
 gold(n:Text) : Bs = tb(@File["ui/axui/tests/golden/cases/" ++ n])
-same(name:Text, got:Bs, want:Bs) : N = (>Out (got == want ? true -> "PASS " | false -> "FAIL ") ++ name ++ "\n"; 1)
+same(name:Text, got:Bs, want:Bs) : N = (>Out (got == want ? true -> "PASS " | false -> "FAIL ") ++ name ++ "\n"; got == want ? true -> 0 | false -> 1)
 # What the command line prints with --report: the error lines, the checks and, when nothing failed, the resource report.
 clitext(c:{a:App, r:Rep}) : Bs =
   e = [emitapp(c.a, c.r.es) | k <- [0], len(c.r.errs) < 1];
@@ -36,4 +36,5 @@ stops(name:Text) : N = (compileapp(loadapp(tb("ui/axui/tests/cases/" ++ name ++ 
 main =
   n = fold(0, ["range", "label", "overflow", "wrap", "overlap", "mixed", "text"], (z, c) -> z + checked(c));
   m = fold(0, ["look", "unknown", "badpin"], (z, c) -> z + stops(c));
+  need n == 0 and m == 3 !Failed;
   0
