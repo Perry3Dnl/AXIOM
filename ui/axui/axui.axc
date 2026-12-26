@@ -2298,7 +2298,7 @@ apparg() : Seq[Bs] =
 # A program whose ui_touch takes (x, y, phase) gets every touch there instead (phases as the host
 # gives them). --wrap SRC [--with FILE]... --frame WxH does the same for a hand-written UI program (the FILEs
 # first, as kernels it builds on). Repin the header when axiom.game.android changes.
-androidpin() : Text = "axiom.game.android#98f735ffe6dcb466"
+androidpin() : Text = "axiom.game.android#3bff87ef85a33bda"
 androiddriver(fw:I, fh:I, mv:B, cn:B, t3:B, lf:B, ky:B) : Bs =
   lns((t3 ? true -> [tb("android_touch(g:I,x:I,y:I,ph:I) : I = (z = ui_touch(x,y,ph); g)")] | false -> [tb("android_touch(g:I,x:I,y:I,ph:I) : I ="), tb("  ph ?"),
        (mv ? true -> tb("    0 -> (m = g+1; z = ui_move(x,y,m); m) |") | false -> tb("    0 -> g+1 |")),

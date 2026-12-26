@@ -724,7 +724,9 @@ present1() : I =
 # later clock (slot 27); slot 29 the version of the app's own frame (the same: not copied again).
 # Answers 1 when it drew; with nothing new it naps 8 ms (the loop then runs about as often as a
 # browser frame, not as fast as it can).
-export show(drew:I) : I !Range >Platform >AppState @AppState @Clock =
+export show(drew:I) : I !Range >Platform >AppState @AppState @Clock = (awake() ? false -> (z = c1(f_usleep(), 8000); 0) | true -> show1(drew))
+# Not live (poll answered a lifecycle change while the app has no surface): nothing is drawn.
+show1(drew:I) : I =
   shown = native_get(28);
   now = native_ms();
   replay = shown < 0 and hv(h_again()) == 0 and hv(h_moving()) == 1 and now - hv(h_moved()) >= 33;
