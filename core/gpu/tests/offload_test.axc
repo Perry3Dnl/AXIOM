@@ -2,7 +2,7 @@
 # axs, building a --dynamic executable, rewrites each into a call that runs it through Vulkan from its
 # break-even item count on (lavapipe in CI), else on the CPU. Each answer is compared with the same
 # loop written as a chain (each step reads the running total), which is no GPU site and runs on the
-# CPU; the Vulkan host's own count shows that the GPU answered the three sites.
+# CPU; the Vulkan host's own count shows that the GPU answered every site.
 #dynamic
 #timeout 900
 gv => axiom.gpu.vulkan#6f6e18f842bfa677 >Platform
@@ -21,6 +21,22 @@ tsumc(n:I, t:Seq[I]) : I = fold(0, 0..n - 1, (s, j) -> s < 0 - 1000000000 ? true
 # a filter over a list with a captured value
 sq(xs:Seq[I], c:I) : Seq[I] = [x * x + c | x <- xs, x % 3 != 0]
 total(vs:Seq[I]) : I = fold(0, vs, (s, v) -> s < 0 - 1000000000000 ? true -> s | false -> s + v)
+# a 2-D grid, row by row, through a call that takes the grid (w wide): each cell reads its four
+# neighbours in the old grid
+cell(g:Seq[I], w:N, i:N) : I = (i >= w and i + w < len(g) and i >= 1 and i + 1 < len(g)) ? true -> (g[i - w] + g[i + w] + g[i - 1] + g[i + 1]) // 4 - g[i] % 5 | false -> g[i]
+grid(g:Seq[I], w:N) : Seq[I] = [cell(g, w, i) | i <- 0..len(g) - 1]
+# a particle step: new positions from the old positions, speeds and both neighbours
+moved(ps:Seq[I], vs:Seq[I]) : Seq[I] = [(i >= 1 and i + 1 < len(ps) and i < len(vs)) ? true -> ps[i] + vs[i] + (ps[i - 1] - 2 * ps[i] + ps[i + 1]) // 8 | false -> ps[i] | i <- 0..len(ps) - 1]
+# a step repeated k times: each run of the step is a map the GPU runs
+stepq(qs:Seq[I]) : Seq[I] = [(qs[i] * 3 + i % 11) % 100003 | i <- 0..len(qs) - 1]
+rep(ps:Seq[I], k:I) : Seq[I] = fold(ps, 1..k, (qs, t) -> stepq(qs))
+# checksums written as chains (each step reads the running total): no GPU site
+chk(vs:Seq[I]) : I = fold(0, 0..len(vs) - 1, (s, i) -> s < 0 - 1000000000000000 ? true -> s | false -> s + vs[i] * (i % 7 + 1))
+gridc(g:Seq[I], w:N) : I = fold(0, 0..len(g) - 1, (s, i) -> s < 0 - 1000000000000000 ? true -> s | false -> s + cell(g, w, i) * (i % 7 + 1))
+movedc(ps:Seq[I], vs:Seq[I]) : I = fold(0, 0..len(ps) - 1, (s, i) -> s < 0 - 1000000000000000 ? true -> s | false ->
+  s + ((i >= 1 and i + 1 < len(ps) and i < len(vs)) ? true -> ps[i] + vs[i] + (ps[i - 1] - 2 * ps[i] + ps[i + 1]) // 8 | false -> ps[i]) * (i % 7 + 1))
+repc(ps:Seq[I], k:I) : I = fold(0, 0..len(ps) - 1, (s, i) -> s < 0 - 1000000000000000 ? true -> s | false ->
+  s + fold(ps[i], 1..k, (v, t) -> v < 0 ? true -> v | false -> (v * 3 + i % 11) % 100003) * (i % 7 + 1))
 main =
   n1 = 20000;
   t1 = pass("a fold over 20000 items", work(n1) == workc(n1));
@@ -32,6 +48,13 @@ main =
   kept = fold(0, xs, (s, x) -> s < 0 ? true -> s | false -> (x % 3 != 0 ? true -> s + 1 | false -> s));
   want = fold(0, xs, (s, x) -> s < 0 - 1000000000000 ? true -> s | false -> (x % 3 != 0 ? true -> s + x * x + 17 | false -> s));
   t3 = pass("a filter over 300000 items with a captured value", len(ys) == kept and total(ys) == want);
-  t4 = pass("the GPU answered the three sites (state " ++ enc(Dec, gv.state()) ++ ", answers " ++ enc(Dec, gv.answers()) ++ ")", gv.answers() == 3);
-  need t1 + t2 + t3 + t4 == 4 !Failed;
+  g0 = [(k * 37) % 1009 - 400 | k <- 0..199999];
+  t5 = pass("a 2-D grid of 200000 cells, 400 wide, through a call", chk(grid(g0, 400)) == gridc(g0, 400));
+  v0 = [(k * 11) % 23 - 11 | k <- 0..199999];
+  t6 = pass("a particle step over 200000 particles reading both neighbours", chk(moved(g0, v0)) == movedc(g0, v0));
+  q0 = [(k * 7) % 100003 | k <- 0..199999];
+  t7 = pass("a step over 200000 items repeated 5 times", chk(rep(q0, 5)) == repc(q0, 5));
+  # 13 GPU runs: the sites above (the repeated step once per run) and the large maps in main
+  t4 = pass("the GPU answered every site (state " ++ enc(Dec, gv.state()) ++ ", answers " ++ enc(Dec, gv.answers()) ++ ")", gv.answers() == 13);
+  need t1 + t2 + t3 + t4 + t5 + t6 + t7 == 7 !Failed;
   0

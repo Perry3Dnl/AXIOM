@@ -65,10 +65,16 @@ gp_has(im:GImg, g:GGeo, y:I, c:Rgb) : B = len([1 | x <- 4..175, yy <- y..y + 6, 
 # A run has finished: RUNNING is gone and the result line (row 140) is green or red.
 gp_done(im:GImg, g:GGeo) : B = not gp_has(im, g, 84, gp_accent()) and (gp_has(im, g, 140, gp_good()) or gp_has(im, g, 140, gp_danger()))
 # Wait for a finished run (rows 38 .. 247: every line a check reads); also the crash line when crash.
+# A loop, not a recursion, and small cuts of the rows it reads (a recursion kept every 5 MB cut
+# alive until the run finished, and the checker ran out of memory at the largest size).
+gp_seen(g:GGeo, crash:B) : B =
+  a = gp_rows(g, 84, 91); b = gp_rows(g, 140, 147);
+  not gp_has(a, g, 84, gp_accent()) and (gp_has(b, g, 140, gp_good()) or gp_has(b, g, 140, gp_danger())) and
+  (not crash or gp_has(gp_rows(g, 228, 235), g, 228, gp_danger()))
 gp_wait(fuel:N, g:GGeo, crash:B, what:Text) : Seq[GImg] =
-  fuel ? 0 -> (s = gp_save("gpu-failed.png"); >Out "not reached: " ++ what ++ "\n"; ([] : Seq[GImg]))
-       | m -> (im = gp_rows(g, 38, 248);
-               gp_done(im, g) and (not crash or gp_has(im, g, 228, gp_danger())) ? true -> [im] | false -> (z = gp_sleep("0.5"); gp_wait(m - 1, g, crash, what)))
+  k = until(j -> j >= fuel or gp_seen(g, crash), j -> (z = gp_sleep("0.5"); j + 1), 0, fuel + 1);
+  k >= fuel ? true -> (s = gp_save("gpu-failed.png"); >Out "not reached: " ++ what ++ "\n"; ([] : Seq[GImg]))
+            | false -> [gp_rows(g, 38, 248)]
 gp_yes(b:B, t:Text, f:Text) : Text = b ? true -> t | false -> f
 gp_size(g:GGeo, k:I, n:Text) : B =
   t = (k > 0 ? true -> gp_tap(g, 90, 160) + gp_sleep("1") | false -> 0);
@@ -77,7 +83,7 @@ gp_size(g:GGeo, k:I, n:Text) : B =
   s = gp_save("gpu-" ++ n ++ ".png");
   >Out (len(w) < 1 ? true -> "" | false ->
         n ++ " items: " ++ gp_yes(same, "same result", "the engine and the CPU-only loop disagree") ++ "; GPU line " ++
-        gp_yes(gp_has(w[0], g, 40, gp_good()), "ready", "none/not yet") ++ "; engine chose " ++ gp_yes(gp_has(w[0], g, 76, gp_good()), "GPU", "CPU") ++ "\n");
+        gp_yes(gp_has(w[0], g, 40, gp_good()), "ready", gp_yes(gp_has(w[0], g, 40, gp_danger()), "none (no usable Vulkan)", "not tried yet")) ++ "; engine chose " ++ gp_yes(gp_has(w[0], g, 76, gp_good()), "GPU", "CPU") ++ "\n");
   same
 gp_bytes(name:Text) : Bytes =
   r = gp_sh(["sh", "-c", "adb exec-out run-as " ++ gp_pkg() ++ " cat files/9.axw > " ++ name]);
