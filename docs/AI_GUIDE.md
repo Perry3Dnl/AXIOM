@@ -1,5 +1,7 @@
 # Writing AXIOM: a guide for AI models
 
+The syntax on one page, for models that never saw it, is [ai/SHEET.md](ai/SHEET.md).
+
 Read this once before writing AXIOM (EXONOMS) code. It is short on purpose. Every rule here was
 checked against the current compiler, and every example in [ai/examples](ai/examples) is compiled
 to native code and run by the tool server's own check (`tools/mcp/build/axiom-mcp ROOT --self-check`,
@@ -10,7 +12,8 @@ an AXIOM program). The full reference is the
 ## 1. How to work
 
 1. Write the program (`.axc` text; every program has a `main`).
-2. Check it: tool `axiom_check`, or `python3 compiler/axc.py prog.axc -o prog.axiom`.
+2. Check it: tool `axiom_check`, or `axcheck --explain prog.axc`. With `--explain` a refusal is followed
+   by how the thing is written in EXONOMS, for who knows other languages better.
 3. Read the error. It names line:column, what was needed, what was known and often a value that
    breaks it. Fix exactly that, then check again.
 4. Run it: tool `axiom_run`. Programs run as native machine code only. If a feature has no native
