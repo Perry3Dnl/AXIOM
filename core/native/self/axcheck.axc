@@ -1117,6 +1117,9 @@ wherep(pc:Pc, pos:I) : Seq[N] = pos < 0 or pos >= pc.plen ? true -> tb("prelude"
 segat(pc:Pc, pos:N) : Seg = fold({b: 0, e: pc.ulen, l: ([] : Seq[N])}, pc.segs, (a, x) -> (x.b <= pos ? true -> x | false -> a))
 findef(pc:Pc, n:Seq[N]) : I = (h = [j | j <- 0..len(pc.defs) - 1, pc.defs[j].name == n]; len(h) < 1 ? true -> 0 - 1 | false -> h[len(h) - 1])
 isdef(pc:Pc, n:Seq[N]) = findef(pc, n) >= 0
+# A local in a module (or the prelude) is checked against the definitions outside the program's own
+# source only: the program's names are not in the module's scope.
+clashdef(pc:Pc, p:N, n:Seq[N]) : B = (p < pc.ulen ? true -> isdef(pc, n) | false -> len([1 | d <- pc.defs, d.name == n, not d.user]) > 0)
 getdef(pc:Pc, n:Seq[N]) : Def = (k = findef(pc, n); need k >= 0 !Oob; pc.defs[k])
 builtins() : Seq[Seq[N]] = [tb(w) | w <- ["amend", "band", "bitlen", "bor", "budget", "cost", "dhmp_answer", "dhmp_close", "dhmp_connect", "dhmp_open", "dhmp_recv",
   "dhmp_request", "dhmp_send", "dhmp_serve", "even", "fold", "grow", "http", "isqrt", "len", "make_dir", "mbox_open", "mbox_recv", "mbox_send",
@@ -1666,7 +1669,7 @@ bitem(d:N, pc:Pc, st:BS, it:N, lead:N) : BS =
    | false ->
    (n.k == 34 ?
       true -> (w = tword(pc, n.t); e = kidat(pc, it, 0);
-               isbuiltin(w) or isdef(pc, w) ? true -> {g: gerr(pc, st.g, n.p, [39] ++ w ++ tb("' names a capability")), s: st.s, r: st.r, F: st.F, E: st.E, k: st.k + 1} | false ->
+               isbuiltin(w) or clashdef(pc, n.p, w) ? true -> {g: gerr(pc, st.g, n.p, [39] ++ w ++ tb("' names a capability")), s: st.s, r: st.r, F: st.F, E: st.E, k: st.k + 1} | false ->
                (x = ex(d - 1, pc, st.g, st.s, e);
                 g1 = fresh(x.g);
                 b = {n: w, t: x.r.t, atom: vnew(g1), fn: x.r.fn, nr: x.r.nr};
