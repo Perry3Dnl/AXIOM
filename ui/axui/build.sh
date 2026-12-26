@@ -5,6 +5,8 @@
 #   sh ui/axui/build.sh --run ARGS...       build it, then run it with ARGS from the repository root
 #   sh ui/axui/build.sh --program SRC OUT   build another program on top of axui's definitions:
 #                                           ui/axui/axui.axc followed by SRC (with its own main), to OUT
+#   sh ui/axui/build.sh --android APP OUT   build axui, then the app APP (.axu) as an Android library OUT
+#                                           (.so): axui --target android, axcheck, axs (no Python, no NDK)
 # Builds axs1 and axcheck first when they are missing (tools/test/build.sh). On a machine that is not
 # ARM64, qemu-aarch64 runs them and axui.
 set -eu
@@ -20,5 +22,12 @@ cat "$root/ui/axui/axui.axc" "$src" > "$out/$name.axc"
 $run "$root/tools/test/build/axcheck" "$out/$name.axc"
 printf '%s\n%s\n' "$out/$name.axc" "$out/$name" | $run "$root/tools/test/build/axs1" >/dev/null
 chmod +x "$out/$name"
+if [ "${1:-}" = "--android" ]; then
+  cd "$root"; mkdir -p "$(dirname "$3")"; prog="${3%.so}.axc"
+  $run "$out/axui" "$2" --target android -o "$prog"
+  $run "$root/tools/test/build/axcheck" --modules="$root/compiler/modules" "$prog"
+  printf -- '--path=%s\n%s\n%s\n' "$root/compiler/modules" "$prog" "$3" | $run "$root/tools/test/build/axs1"
+  exit 0
+fi
 if [ "${1:-}" = "--run" ]; then shift; cd "$root"; exec $run "$out/axui" "$@"; fi
 echo "built $out/$name"

@@ -1180,26 +1180,66 @@ KT = {key:Seq[N], ts:Seq[Ty]}
 # The whole state: err is the first error, skip says why axcheck stopped without judging (a rule of
 # a later slice), warns the warnings, uniq axc.py's counter of fresh atoms, live the scopes lambdas
 # were defined in (their current state), fnv axc.py's fnvals and dem its demand.
-G = {specs:Seq[Spec], uniq:N, warns:Seq[Seq[N]], err:Seq[N], skip:Seq[N], live:Seq[Sc], nsid:N, ncode:N, fnv:Seq[KF], dem:Seq[KT], orig:Seq[Org], rc:Seq[RCall]}
+G = {specs:Seq[Spec], uniq:N, warns:Seq[Seq[N]], err:Seq[N], skip:Seq[N], live:Seq[Sc], nsid:N, ncode:N, fnv:Seq[KF], dem:Seq[KT], orig:Seq[Org], rc:Seq[RCall], pb:Pb}
 halted(g:G) = len(g.err) > 0 or len(g.skip) > 0
 X = {g:G, s:Sc, r:Rx}
-seterr(g:G, e:Seq[N]) : G = {specs: g.specs, uniq: g.uniq, warns: g.warns, err: e, skip: g.skip, live: g.live, nsid: g.nsid, ncode: g.ncode, fnv: g.fnv, dem: g.dem, orig: g.orig, rc: g.rc}
+seterr(g:G, e:Seq[N]) : G = {specs: g.specs, uniq: g.uniq, warns: g.warns, err: e, skip: g.skip, live: g.live, nsid: g.nsid, ncode: g.ncode, fnv: g.fnv, dem: g.dem, orig: g.orig, rc: g.rc, pb: g.pb}
 gerr(pc:Pc, g:G, pos:I, msg:Seq[N]) : G = halted(g) ? true -> g | false -> seterr(g, wherep(pc, pos) ++ tb(": ") ++ msg)
 gerr0(g:G, msg:Seq[N]) : G = halted(g) ? true -> g | false -> seterr(g, msg)
 gskip(g:G, why:Text) : G =
-  halted(g) ? true -> g | false -> {specs: g.specs, uniq: g.uniq, warns: g.warns, err: g.err, skip: tb(why), live: g.live, nsid: g.nsid, ncode: g.ncode, fnv: g.fnv, dem: g.dem, orig: g.orig, rc: g.rc}
+  halted(g) ? true -> g | false -> {specs: g.specs, uniq: g.uniq, warns: g.warns, err: g.err, skip: tb(why), live: g.live, nsid: g.nsid, ncode: g.ncode, fnv: g.fnv, dem: g.dem, orig: g.orig, rc: g.rc, pb: g.pb}
 gwarn(pc:Pc, g:G, pos:I, msg:Seq[N]) : G =
   w = wherep(pc, pos) ++ tb(": ") ++ msg;
-  inlist(g.warns, w) ? true -> g | false -> {specs: g.specs, uniq: g.uniq, warns: g.warns ++ [w], err: g.err, skip: g.skip, live: g.live, nsid: g.nsid, ncode: g.ncode, fnv: g.fnv, dem: g.dem, orig: g.orig, rc: g.rc}
-fresh(g:G) : G = {specs: g.specs, uniq: g.uniq + 1, warns: g.warns, err: g.err, skip: g.skip, live: g.live, nsid: g.nsid, ncode: g.ncode, fnv: g.fnv, dem: g.dem, orig: g.orig, rc: g.rc}
-newsid(g:G) : G = {specs: g.specs, uniq: g.uniq, warns: g.warns, err: g.err, skip: g.skip, live: g.live, nsid: g.nsid + 1, ncode: g.ncode, fnv: g.fnv, dem: g.dem, orig: g.orig, rc: g.rc}
-newcode(g:G) : G = {specs: g.specs, uniq: g.uniq, warns: g.warns, err: g.err, skip: g.skip, live: g.live, nsid: g.nsid, ncode: g.ncode + 1, fnv: g.fnv, dem: g.dem, orig: g.orig, rc: g.rc}
-withspecs(g:G, sp:Seq[Spec]) : G = {specs: sp, uniq: g.uniq, warns: g.warns, err: g.err, skip: g.skip, live: g.live, nsid: g.nsid, ncode: g.ncode, fnv: g.fnv, dem: g.dem, orig: g.orig, rc: g.rc}
-withlive(g:G, lv:Seq[Sc]) : G = {specs: g.specs, uniq: g.uniq, warns: g.warns, err: g.err, skip: g.skip, live: lv, nsid: g.nsid, ncode: g.ncode, fnv: g.fnv, dem: g.dem, orig: g.orig, rc: g.rc}
-withfnv(g:G, f:Seq[KF]) : G = {specs: g.specs, uniq: g.uniq, warns: g.warns, err: g.err, skip: g.skip, live: g.live, nsid: g.nsid, ncode: g.ncode, fnv: f, dem: g.dem, orig: g.orig, rc: g.rc}
-withdem(g:G, dm:Seq[KT]) : G = {specs: g.specs, uniq: g.uniq, warns: g.warns, err: g.err, skip: g.skip, live: g.live, nsid: g.nsid, ncode: g.ncode, fnv: g.fnv, dem: dm, orig: g.orig, rc: g.rc}
-withorig(g:G, o:Seq[Org]) : G = {specs: g.specs, uniq: g.uniq, warns: g.warns, err: g.err, skip: g.skip, live: g.live, nsid: g.nsid, ncode: g.ncode, fnv: g.fnv, dem: g.dem, orig: o, rc: g.rc}
-withrc(g:G, r:Seq[RCall]) : G = {specs: g.specs, uniq: g.uniq, warns: g.warns, err: g.err, skip: g.skip, live: g.live, nsid: g.nsid, ncode: g.ncode, fnv: g.fnv, dem: g.dem, orig: g.orig, rc: r}
+  inlist(g.warns, w) ? true -> g | false -> {specs: g.specs, uniq: g.uniq, warns: g.warns ++ [w], err: g.err, skip: g.skip, live: g.live, nsid: g.nsid, ncode: g.ncode, fnv: g.fnv, dem: g.dem, orig: g.orig, rc: g.rc, pb: g.pb}
+fresh(g:G) : G = {specs: g.specs, uniq: g.uniq + 1, warns: g.warns, err: g.err, skip: g.skip, live: g.live, nsid: g.nsid, ncode: g.ncode, fnv: g.fnv, dem: g.dem, orig: g.orig, rc: g.rc, pb: g.pb}
+newsid(g:G) : G = {specs: g.specs, uniq: g.uniq, warns: g.warns, err: g.err, skip: g.skip, live: g.live, nsid: g.nsid + 1, ncode: g.ncode, fnv: g.fnv, dem: g.dem, orig: g.orig, rc: g.rc, pb: g.pb}
+newcode(g:G) : G = {specs: g.specs, uniq: g.uniq, warns: g.warns, err: g.err, skip: g.skip, live: g.live, nsid: g.nsid, ncode: g.ncode + 1, fnv: g.fnv, dem: g.dem, orig: g.orig, rc: g.rc, pb: g.pb}
+withspecs(g:G, sp:Seq[Spec]) : G = {specs: sp, uniq: g.uniq, warns: g.warns, err: g.err, skip: g.skip, live: g.live, nsid: g.nsid, ncode: g.ncode, fnv: g.fnv, dem: g.dem, orig: g.orig, rc: g.rc, pb: g.pb}
+withlive(g:G, lv:Seq[Sc]) : G = {specs: g.specs, uniq: g.uniq, warns: g.warns, err: g.err, skip: g.skip, live: lv, nsid: g.nsid, ncode: g.ncode, fnv: g.fnv, dem: g.dem, orig: g.orig, rc: g.rc, pb: g.pb}
+withfnv(g:G, f:Seq[KF]) : G = {specs: g.specs, uniq: g.uniq, warns: g.warns, err: g.err, skip: g.skip, live: g.live, nsid: g.nsid, ncode: g.ncode, fnv: f, dem: g.dem, orig: g.orig, rc: g.rc, pb: g.pb}
+withdem(g:G, dm:Seq[KT]) : G = {specs: g.specs, uniq: g.uniq, warns: g.warns, err: g.err, skip: g.skip, live: g.live, nsid: g.nsid, ncode: g.ncode, fnv: g.fnv, dem: dm, orig: g.orig, rc: g.rc, pb: g.pb}
+# axc --at (docs/CONTEXT.md), axc.py's ContextProbe: for one byte offset tgt of the root source and the
+# definition owner containing it, the scope of the nearest expression or statement boundary at or before
+# it, per compiled instance (spec index k; stk the instances being generated), and the checks there the
+# checker could not prove. Off unless axcheck --at is given; then it changes no verdict.
+PS = {k:N, pos:N, env:Seq[Bind], facts:Facts}
+OB = {k:N, kind:Seq[N], fail:Seq[N], text:Seq[N], callee:Seq[N], pos:N}
+Pb = {on:B, tgt:N, owner:Seq[N], stk:Seq[N], best:Seq[PS], open:Seq[OB], seen:Seq[N]}
+nopb() : Pb = {on: false, tgt: 0, owner: ([] : Seq[N]), stk: ([] : Seq[N]), best: ([] : Seq[PS]), open: ([] : Seq[OB]), seen: ([] : Seq[N])}
+withpb(g:G, p:Pb) : G = {specs: g.specs, uniq: g.uniq, warns: g.warns, err: g.err, skip: g.skip, live: g.live, nsid: g.nsid, ncode: g.ncode, fnv: g.fnv, dem: g.dem, orig: g.orig, rc: g.rc, pb: p}
+pbkey(g:G) : I =
+  p = g.pb;
+  ks = [k | k <- p.stk, k < len(g.specs), g.specs[k].name == p.owner];
+  sk = p.stk;
+  len(ks) > 0 ? true -> ks[len(ks) - 1] | false -> (len(sk) > 0 ? true -> sk[len(sk) - 1] | false -> 0 - 1)
+see(g:G, s:Sc, pos:I) : G =
+  p = g.pb;
+  not p.on or pos < 0 or pos > p.tgt or s.owner != p.owner ? true -> g | false ->
+  (k = pbkey(g);
+   k < 0 ? true -> g | false ->
+   (cur = [b | b <- p.best, b.k == k];
+    len(cur) > 0 and pos < cur[0].pos ? true -> g | false ->
+    withpb(g, {on: p.on, tgt: p.tgt, owner: p.owner, stk: p.stk, best: [b | b <- p.best, b.k != k] ++ [{k: (k as N), pos: (pos as N), env: s.home ++ s.env, facts: s.facts}], open: p.open, seen: p.seen})))
+oblig(g:G, s:Sc, kind:Text, fail:Seq[N], text:Seq[N], callee:Seq[N], pos:I) : G =
+  p = g.pb;
+  not p.on or s.owner != p.owner ? true -> g | false ->
+  (k = pbkey(g);
+   k < 0 ? true -> g | false ->
+   withpb(g, {on: p.on, tgt: p.tgt, owner: p.owner, stk: p.stk, best: p.best,
+              open: p.open ++ [{k: (k as N), kind: tb(kind), fail: fail, text: text, callee: callee, pos: (pos < 0 ? true -> 0 | false -> (pos as N))}], seen: p.seen}))
+ocheck(g:G, s:Sc, fail:Text, text:Seq[N], pos:I) : G = oblig(g, s, "check", tb(fail), text, ([] : Seq[N]), pos)
+pbenter(g:G, k:N) : G =
+  p = g.pb;
+  not p.on ? true -> g | false ->
+  withpb(g, {on: p.on, tgt: p.tgt, owner: p.owner, stk: p.stk ++ [k], best: [b | b <- p.best, b.k != k], open: [o | o <- p.open, o.k != k],
+             seen: [x | x <- p.seen, x != k] ++ [k]})
+pbleave(g:G) : G =
+  p = g.pb;
+  sk = p.stk;
+  not p.on or len(sk) < 1 ? true -> g | false ->
+  withpb(g, {on: p.on, tgt: p.tgt, owner: p.owner, stk: slice(sk, 0, len(sk) - 1), best: p.best, open: p.open, seen: p.seen})
+withorig(g:G, o:Seq[Org]) : G = {specs: g.specs, uniq: g.uniq, warns: g.warns, err: g.err, skip: g.skip, live: g.live, nsid: g.nsid, ncode: g.ncode, fnv: g.fnv, dem: g.dem, orig: o, rc: g.rc, pb: g.pb}
+withrc(g:G, r:Seq[RCall]) : G = {specs: g.specs, uniq: g.uniq, warns: g.warns, err: g.err, skip: g.skip, live: g.live, nsid: g.nsid, ncode: g.ncode, fnv: g.fnv, dem: g.dem, orig: g.orig, rc: r, pb: g.pb}
 # Where a failure (f) or an effect first arises in a function body, for messages (axc.py's
 # FnCode.origins): kind 0 an expression, 1 a call to fn, 2 a need that is not proven (its text, whether
 # it is a precondition, and the facts, names and goals that explain it).
@@ -1384,7 +1424,7 @@ opname(op:I) : Seq[N] = op ? 43 -> tb("+") | 45 -> tb("-") | 42 -> tb("*") | 47 
   | 15677 -> tb("==") | 8509 -> tb("!=") | 15421 -> tb("<=") | 15933 -> tb(">=") | 60 -> tb("<") | _ -> tb(">")
 ex(d:N, pc:Pc, g:G, s:Sc, i:N) : X =
   need d >= 1 !Bound;
-  x = exk(d - 1, pc, g, s, i);
+  x = exk(d - 1, pc, see(g, s, nd(pc, i).p), s, i);
   g1 = (halted(x.g) or len(x.r.F) + len(x.r.E) < 1 ? true -> x.g | false -> exorig(pc, x.g, x.s.code, i, x.r));
   {g: put(g1, x.s), s: x.s, r: x.r}
 exk(d:N, pc:Pc, g:G, s:Sc, i:N) : X =
@@ -1464,13 +1504,14 @@ xbin(d:N, pc:Pc, g:G, s:Sc, i:N) : X =
       (lb = lin(64, pc, x.s, kb);
        div0 = not (lb.ok and ne0(x.s.facts, lb.l));
        F2 = (div0 ? true -> setu(F, [tb("Div0")]) | false -> F);
-       op == 47 ? true -> xr(x.g, x.s, rx(tb("Q"), F2, E)) | false ->
+       op == 47 ? true -> xr((div0 ? true -> ocheck(x.g, x.s, "Div0", tb("divisor of '/' is not proven != 0"), n.p) | false -> x.g), x.s, rx(tb("Q"), F2, E)) | false ->
        (not bothi ? true -> xfail(pc, base, n.p, [39] ++ opname(op) ++ tb("' needs integers, got ") ++ sh(a.t) ++ tb(" and ") ++ sh(b.t)) | false ->
         (s2 = (op == 12079 ? true -> withfacts(x.s, idivfacts(pc, x.s, i)) | false -> withfacts(x.s, modfacts(pc, x.s, i)));
          t = (op == 12079 ? true -> (bothn ? true -> tb("N") | false -> tb("I")) | false -> tb("N"));
          lb2 = lin(64, pc, s2, kb);
-         F3 = (lb2.ok and ne0(s2.facts, lb2.l) ? true -> F | false -> setu(F, [tb("Div0")]));
-         xr(x.g, s2, rx(refine(64, pc, s2, t, i), F3, E))))))))))
+         dz = not (lb2.ok and ne0(s2.facts, lb2.l));
+         F3 = (dz ? true -> setu(F, [tb("Div0")]) | false -> F);
+         xr((dz ? true -> ocheck(x.g, s2, "Div0", tb("divisor of '") ++ opname(op) ++ tb("' is not proven != 0"), n.p) | false -> x.g), s2, rx(refine(64, pc, s2, t, i), F3, E))))))))))
 idivfacts(pc:Pc, s:Sc, i:N) : Facts =
   q = lin(64, pc, s, i); la = lin(64, pc, s, kidat(pc, i, 0));
   not (q.ok and la.ok) ? true -> s.facts | false ->
@@ -1565,7 +1606,7 @@ xindex(d:N, pc:Pc, g:G, s:Sc, i:N) : X =
      b.t == tb("I") and not (li.ok and ge0(x.s.facts, li.l)) ? true -> xfail(pc, base, n.p, tb("index is I and not proven >= 0 (manual 3: needs a fact or as N)") ++ whynot(x.s, li, 1)) | false ->
      (ext = extent(64, pc, x.s, ka);
       inb = li.ok and ext.ok and ge0(x.s.facts, li.l) and ge0(x.s.facts, lplus(lsub(ext.l, li.l), 0 - 1));
-      xr(x.g, x.s, rx(elem(a.t), (inb ? true -> base.r.F | false -> setu(base.r.F, [tb("Oob")])), base.r.E))))))
+      xr((inb ? true -> x.g | false -> ocheck(x.g, x.s, "Oob", tb("index is not proven within 0 .. len - 1"), n.p)), x.s, rx(elem(a.t), (inb ? true -> base.r.F | false -> setu(base.r.F, [tb("Oob")])), base.r.E))))))
 xas(d:N, pc:Pc, g:G, s:Sc, i:N) : X =
   need d >= 1 !Bound;
   n = nd(pc, i); ka = kidat(pc, i, 0);
@@ -1580,7 +1621,8 @@ xas(d:N, pc:Pc, g:G, s:Sc, i:N) : X =
       rng = (t == tb("I") ? true -> true | false ->
              (t == tb("N") ? true -> (a.r.t == tb("Q") ? true -> true | false -> not (l.ok and ge0(f, l.l))) | false ->
               a.r.t == tb("Q") or not (l.ok and ge0(f, l.l) and ge0(f, lsub(lconst(255), l.l)))));
-      xr(a.g, a.s, rx(t, (rng ? true -> setu(a.r.F, [tb("Range")]) | false -> a.r.F), a.r.E))))))
+      why = (t == tb("I") ? true -> "'as I' of a Q needs an integral value" | false -> (t == tb("N") ? true -> (a.r.t == tb("Q") ? true -> "'as N' of a Q needs an integral value >= 0" | false -> "'as N' value is not proven >= 0") | false -> "'as U8' value is not proven within 0 .. 255"));
+      xr((rng ? true -> ocheck(a.g, a.s, "Range", tb(why), n.p) | false -> a.g), a.s, rx(t, (rng ? true -> setu(a.r.F, [tb("Range")]) | false -> a.r.F), a.r.E))))))
 xassert(d:N, pc:Pc, g:G, s:Sc, i:N) : X =
   need d >= 1 !Bound;
   n = nd(pc, i); ka = kidat(pc, i, 0);
@@ -1597,8 +1639,17 @@ BS = {g:G, s:Sc, r:Rx, F:Seq[Seq[N]], E:Seq[Seq[N]], k:N}
 BR = {g:G, s:Sc, r:Rx, F:Seq[Seq[N]]}
 abody(d:N, pc:Pc, g:G, s:Sc, its:Seq[N], lead:N) : BR =
   need d >= 1 !Bound;
-  st = fold({g: g, s: s, r: unit(), F: nofail(), E: nofail(), k: 0}, its, (st, it) -> bitem(d - 1, pc, st, it, lead));
+  st = fold({g: g, s: s, r: unit(), F: nofail(), E: nofail(), k: 0}, 0..len(its) - 1, (st, j) -> (b = bitem(d - 1, pc, st, its[j], lead); j + 1 < len(its) ? true -> seeafter(pc, b, its[j + 1]) | false -> b));
   {g: st.g, s: st.s, r: {t: st.r.t, F: st.F, E: st.E, fn: st.r.fn, nr: st.r.nr}, F: st.F}
+# After a ';'-terminated item, axc.py's probe sees the scope just past the ';' (later names are in
+# scope there): the last ';' token before the next item nx. Root tokens are sorted by position.
+seeafter(pc:Pc, st:BS, nx:N) : BS =
+  p = st.g.pb; nxp = nd(pc, nx).p;
+  not p.on or st.s.owner != p.owner or nxp >= pc.ulen ? true -> st | false ->
+  (lo = until(r -> r.hi - r.lo <= 1, r -> (m = (r.lo + r.hi) // 2; pc.ts[m].s < nxp ? true -> {lo: m, hi: r.hi} | false -> {lo: r.lo, hi: m}), {lo: 0, hi: len(pc.ts)}, 64);
+   j = lo.lo;
+   j < len(pc.ts) and pc.ts[j].k == 7 and pc.ts[j].v == 59 and pc.ts[j].s < nxp ?
+     true -> {g: see(st.g, st.s, pc.ts[j].e), s: st.s, r: st.r, F: st.F, E: st.E, k: st.k} | false -> st)
 bitem(d:N, pc:Pc, st:BS, it:N, lead:N) : BS =
   need d >= 1 !Bound;
   n = nd(pc, it);
@@ -1610,7 +1661,8 @@ bitem(d:N, pc:Pc, st:BS, it:N, lead:N) : BS =
               F = setu(setu(st.F, x.r.F), (proven or st.k < lead ? true -> nofail() | false -> [tword(pc, n.t)]));
               s2 = (halted(g1) ? true -> x.s | false -> withfacts(x.s, addgn(x.s.facts, condfacts(64, pc, x.s, c, true))));
               g2 = (halted(g1) or proven or hasorig(g1, x.s.code, true, tword(pc, n.t)) ? true -> g1 | false -> addorig(g1, needorg(pc, x.s, it, c, st.k < lead)));
-              {g: put(g2, s2), s: s2, r: st.r, F: F, E: setu(st.E, x.r.E), k: st.k + 1})
+              g3 = (halted(g2) or proven or st.k < lead ? true -> g2 | false -> oblig(g2, x.s, "need", tword(pc, n.t), (n.p < pc.plen ? true -> slice(pc.bs, n.p, pc.ts[(n.t as N)].e) | false -> ([] : Seq[N])), ([] : Seq[N]), n.p));
+              {g: put(g3, s2), s: s2, r: st.r, F: F, E: setu(st.E, x.r.E), k: st.k + 1})
    | false ->
    (n.k == 34 ?
       true -> (w = tword(pc, n.t); e = kidat(pc, it, 0);
@@ -1880,7 +1932,14 @@ xcall(d:N, pc:Pc, g:G, s:Sc, i:N) : X =
                r.fn.k != 1 or len([1 | x <- g4.dem, x.key == slice(tk2.ts[j], 2, len(tk2.ts[j]))]) < 1 or liveof(g4, r.fn.sid).code == xs.s.code ? true -> g4 | false ->
                gerr(pc, g4, nd(pc, r.fn.node).p, tb("a function value must be passed on in the function that defines it"))));
        F = fold(setu(argF(xs), sp.sp.F), sp.sp.pre, (F, p) -> (preholds(pc, xs.s, f, p, as2) ? true -> F | false -> setu(F, [p.f])));
-       xr(recall(pc, g3, xs.s, f, as2, n.p), xs.s, rx(sp.sp.res, F, setu(argE(xs), sp.sp.E))))))))))
+       xr(recall(pc, (g3.pb.on ? true -> fold(g3, sp.sp.pre, (gg, p) -> (preholds(pc, xs.s, f, p, as2) ? true -> gg | false -> oblig(gg, xs.s, "precondition", p.f, pretext(pc, f, p.f), precallee(pc, f), n.p))) | false -> g3), xs.s, f, as2, n.p), xs.s, rx(sp.sp.res, F, setu(argE(xs), sp.sp.E))))))))))
+# For the probe: the callee's leading need that fails with fl, as written, and the callee's name.
+pretext(pc:Pc, f:Seq[N], fl:Seq[N]) : Seq[N] =
+  k = findef(pc, f);
+  k < 0 ? true -> ([] : Seq[N]) | false ->
+  (its = [it | it <- pc.defs[(k as N)].body, nd(pc, it).k == 33, tword(pc, nd(pc, it).t) == fl, nd(pc, it).p < pc.plen];
+   len(its) < 1 ? true -> ([] : Seq[N]) | false -> (n = nd(pc, its[0]); slice(pc.bs, n.p, pc.ts[(n.t as N)].e)))
+precallee(pc:Pc, f:Seq[N]) : Seq[N] = (k = findef(pc, f); k < 0 ? true -> f | false -> shownm(pc.defs[(k as N)]))
 # A call within the caller's recursion group, kept for the measure check (axc.py's recursive_calls).
 grpof(pc:Pc, w:Seq[N]) : Seq[Seq[N]] = (k = findef(pc, w); k < 0 ? true -> ([] : Seq[Seq[N]]) | false -> pc.rg[(k as N)])
 recall(pc:Pc, g:G, s:Sc, f:Seq[N], as2:Seq[N], pos:N) : G =
@@ -1971,7 +2030,7 @@ specpass(d:N, pc:Pc, st:SP, df:Def, k:N, pts:Seq[Ty]) : SP =
 # axc.py's gen_def: analyse the body of df for parameter domains pts; record the summary in spec k.
 gendef(d:N, pc:Pc, g:G, df:Def, pts:Seq[Ty], k:N) : G =
   need d >= 1 !Bound;
-  g1 = newsid(newcode(droporig(g, g.specs[k].code)));
+  g1 = pbenter(newsid(newcode(droporig(g, g.specs[k].code))), k);
   s0 = {sid: g1.nsid, env: ([] : Seq[Bind]), facts: nofacts(), owner: df.name, code: g1.ncode, home: ([] : Seq[Bind]), dims: nodims()};
   s1 = fold(s0, 0..len(pts) - 1, (s, j) ->
     (t = pts[j]; a = patom(df.name, j);
@@ -1982,7 +2041,7 @@ gendef(d:N, pc:Pc, g:G, df:Def, pts:Seq[Ty], k:N) : G =
   pre = [(c = condfacts(64, pc, s1, kidat(pc, df.body[j], 0), true); {f: tword(pc, nd(pc, df.body[j]).t), ge: c.ge, ne: c.ne}) | j <- 0..lead - 1];
   b = abody(d - 1, pc, g1, s1, df.body, lead);
   sp = b.g.specs[k];
-  setspec(b.g, k, {name: sp.name, ts: sp.ts, res: b.r.t, F: b.r.F, Fall: setu(b.F, [p.f | p <- pre]), E: b.r.E, pre: pre, done: sp.done, busy: sp.busy, sealed: sp.sealed, code: g1.ncode})
+  setspec(pbleave(b.g), k, {name: sp.name, ts: sp.ts, res: b.r.t, F: b.r.F, Fall: setu(b.F, [p.f | p <- pre]), E: b.r.E, pre: pre, done: sp.done, busy: sp.busy, sealed: sp.sealed, code: g1.ncode})
 leadneed(pc:Pc, it:N, names:Seq[Seq[N]]) = nd(pc, it).k == 33 and onlyparams(pc, kidat(pc, it, 0), names)
 onlyparams(pc:Pc, i:N, names:Seq[Seq[N]]) =
   len([j | j <- i..i + nd(pc, i).n - 1, n <- [nd(pc, j)],
@@ -2216,8 +2275,9 @@ bpowmod(d:N, pc:Pc, g:G, s:Sc, i:N) : X =
             (fa = addge(f0, lr.l);
              lm.ok and ge0(fa, lplus(lm.l, 0 - 1)) ? true -> addge(fa, lsub(lplus(lm.l, 0 - 1), lr.l)) | false ->
              (lm.ok and ge0(fa, lplus(lneg(lm.l), 0 - 1)) ? true -> addge(fa, lsub(lplus(lneg(lm.l), 0 - 1), lr.l)) | false -> fa)));
-      F = (lm.ok and ne0(f1, lm.l) ? true -> base.r.F | false -> setu(base.r.F, [tb("Div0")]));
-      xr(xs.g, withfacts(xs.s, f1), rx(tb("N"), F, base.r.E))))))
+      mz = not (lm.ok and ne0(f1, lm.l));
+      F = (mz ? false -> base.r.F | true -> setu(base.r.F, [tb("Div0")]));
+      xr((mz ? true -> ocheck(xs.g, xs.s, "Div0", tb("modulus of powmod is not proven != 0"), nd(pc, i).p) | false -> xs.g), withfacts(xs.s, f1), rx(tb("N"), F, base.r.E))))))
 bunary(d:N, pc:Pc, g:G, s:Sc, i:N, f:Seq[N]) : X =
   need d >= 1 !Bound;
   g1 = needargs(pc, g, i, f, 1);
@@ -2468,7 +2528,7 @@ jtdesc(d:N, pc:Pc, i:N) : Seq[N] =
 ghint(pc:Pc, g:G, pos:N, kind:N, desc:Seq[N]) : G =
   pos >= pc.ulen ? true -> g | false ->
   (w = [0, kind] ++ tb(enc(Dec, sitekey(pc, pos))) ++ [32] ++ desc;
-   inlist(g.warns, w) ? true -> g | false -> {specs: g.specs, uniq: g.uniq, warns: g.warns ++ [w], err: g.err, skip: g.skip, live: g.live, nsid: g.nsid, ncode: g.ncode, fnv: g.fnv, dem: g.dem, orig: g.orig, rc: g.rc})
+   inlist(g.warns, w) ? true -> g | false -> {specs: g.specs, uniq: g.uniq, warns: g.warns ++ [w], err: g.err, skip: g.skip, live: g.live, nsid: g.nsid, ncode: g.ncode, fnv: g.fnv, dem: g.dem, orig: g.orig, rc: g.rc, pb: g.pb})
 ishint(w:Seq[N]) : B = len(w) > 0 and w[0] == 0
 # dec(Json[T], …): the domain it reads into, or the error (json_target / json_read_desc).
 JT = {ok:B, t:Ty, e:Seq[N]}
@@ -2698,10 +2758,11 @@ prepass(pc:Pc, g:G) : G =
 sortdefs(ds:Seq[Def]) : Seq[Def] =
   rk = [len([j | j <- 0..len(ds) - 1, lexlt(ds[j].name, ds[i].name)]) | i <- 0..len(ds) - 1];
   [ds[k] | r <- 0..len(ds) - 1, k <- 0..len(ds) - 1, rk[k] == r]
-gzero() : G = {specs: ([] : Seq[Spec]), uniq: 0, warns: ([] : Seq[Seq[N]]), err: ([] : Seq[N]), skip: ([] : Seq[N]), live: ([] : Seq[Sc]), nsid: 0, ncode: 0, fnv: ([] : Seq[KF]), dem: ([] : Seq[KT]), orig: ([] : Seq[Org]), rc: ([] : Seq[RCall])}
+gzero() : G = {specs: ([] : Seq[Spec]), uniq: 0, warns: ([] : Seq[Seq[N]]), err: ([] : Seq[N]), skip: ([] : Seq[N]), live: ([] : Seq[Sc]), nsid: 0, ncode: 0, fnv: ([] : Seq[KF]), dem: ([] : Seq[KT]), orig: ([] : Seq[Org]), rc: ([] : Seq[RCall]), pb: nopb()}
 # axc.py's compile(): main, then every other fully annotated definition, sorted by name.
-analyse(pc:Pc, needmain:B) : G =
-  g1 = prepass(pc, gzero());
+analyse(pc:Pc, needmain:B) : G = analysepb(pc, needmain, nopb())
+analysepb(pc:Pc, needmain:B, pb:Pb) : G =
+  g1 = prepass(pc, withpb(gzero(), pb));
   udefs = [x | x <- pc.defs, x.user];
   mains = [x | x <- udefs, x.name == tb("main")];
   halted(g1) ? true -> g1 | false ->
@@ -2901,7 +2962,8 @@ Src = {label:Seq[N], path:Seq[N], bs:Seq[N], ts:Seq[Tok], ns:Seq[Node], rw:Seq[S
 # An exported definition (source name, internal name, declared effects) or type (source, internal).
 XN = {n:Seq[N], i:Seq[N], effs:Seq[Seq[N]]}
 XT = {n:Seq[N], i:Seq[N]}
-Md = {k:N, path:Seq[N], disp:Seq[N], ident:Seq[N], ex:Seq[XN], tx:Seq[XT], priv:Seq[Seq[N]]}
+DU = {p:Seq[N], id:Seq[N]}
+Md = {k:N, path:Seq[N], disp:Seq[N], ident:Seq[N], us:Seq[DU], ex:Seq[XN], tx:Seq[XT], priv:Seq[Seq[N]]}
 PM = {p:Seq[N], m:N}
 LS = {srcs:Seq[Src], mods:Seq[Md], bp:Seq[PM], disps:Seq[Seq[N]], err:Seq[N], skip:Seq[N],
       home:Seq[N], cwd:Seq[N], roots:Seq[Seq[N]], shown:Seq[Seq[N]], pre:Seq[Seq[N]]}
@@ -3106,6 +3168,7 @@ finish(st:MS2, s:Src, k:N, pc:Pc, path:Seq[N], root:B, full:Seq[N]) : LR =
           {ls: {srcs: ls.srcs, mods: ls.mods, bp: ls.bp ++ [{p: path, m: same[0]}], disps: ls.disps, err: ls.err, skip: ls.skip, home: ls.home, cwd: ls.cwd, roots: ls.roots, shown: ls.shown, pre: ls.pre}, m: same[0]} | false ->
         (rw = [rwname(st, pc, dn, tn, root, disp, j) | j <- 0..len(pc.ns) - 1];
          md = {k: k, path: path, disp: disp, ident: ident,
+               us: [{p: tokval(s.bs, s.ts[d.t]), id: d.id} | d <- st.dep, d.t < len(s.ts), s.ts[d.t].k == 4] ++ [{p: h.name, id: mdof(st.ls, h.m).ident} | h <- st.hm],
                ex: [{n: x.name, i: (root ? true -> x.name | false -> disp ++ [46] ++ x.name), effs: x.effs} | x <- pc.defs, x.export],
                tx: [{n: t.n, i: (root ? true -> t.n | false -> disp ++ [46] ++ t.n)} | t <- pc.tys, nd(pc, t.i).v == 1],
                priv: [x.name | x <- pc.defs, not x.export] ++ [t.n | t <- pc.tys, nd(pc, t.i).v != 1]};
@@ -3169,19 +3232,214 @@ shiftns(s:Src, b:N, tb0:N, c0:N) : Seq[Node] =
     {k: n.k, p: n.p + b, t: syn[j], v: (n.k == 5 or n.k == 23 or n.k == 40 ? true -> 0 - 1 | false -> v2), n: n.n, m: n.m})
    | j <- 1..len(s.ns) - 1, n <- [s.ns[j]]]
 
+# ============================================================== context queries (axc.py --at)
+# axcheck --at=LINE:COL source.axc: the JSON answer of docs/CONTEXT.md (format axiom-context/1), laid out
+# as axc.py prints it (json.dumps, indent 1). The registry tables (builtins, app calls, forms, failure
+# codes) are read from compiler/axc_registry.json, which tools/gen_registry.axc writes.
+# JSON is built compact; jpretty lays it out.
+jesc(c:N) : Seq[N] =
+  c == 34 ? true -> [92, 34] | false -> (c == 92 ? true -> [92, 92] | false -> (c >= 32 ? true -> [c] | false ->
+  (c == 10 ? true -> [92, 110] | false -> (c == 9 ? true -> [92, 116] | false -> (c == 13 ? true -> [92, 114] | false ->
+  (c == 8 ? true -> [92, 98] | false -> (c == 12 ? true -> [92, 102] | false -> tb("\\u00") ++ hexw(c, 2))))))))
+jq(s:Seq[N]) : Seq[N] = [34] ++ [b | c <- s, b <- jesc(c)] ++ [34]
+jlist(o:N, c:N, xs:Seq[Seq[N]]) : Seq[N] = [o] ++ [b | j <- 0..len(xs) - 1, b <- (j > 0 ? true -> [44] | false -> ([] : Seq[N])) ++ xs[j]] ++ [c]
+jarr(xs:Seq[Seq[N]]) : Seq[N] = jlist(91, 93, xs)
+jobj(fs:Seq[Seq[N]]) : Seq[N] = jlist(123, 125, fs)
+jf(k:Text, v:Seq[N]) : Seq[N] = jq(tb(k)) ++ [58] ++ v
+jqs(xs:Seq[Seq[N]]) : Seq[N] = jarr([jq(x) | x <- xs])
+jnull() : Seq[N] = tb("null")
+jint(v:I) : Seq[N] = tb(enc(Dec, v))
+# Layout: whitespace outside strings is dropped, then each { [ opens a line one space deeper, each
+# item ends with ",\n", ": " after keys, and an empty {} or [] stays on its line.
+JS = {s:B, e:B, d:I}
+jstep(q:JS, c:N) : JS =
+  q.s ? true -> (q.e ? true -> {s: true, e: false, d: q.d} | false -> (c == 92 ? true -> {s: true, e: true, d: q.d} | false -> (c == 34 ? true -> {s: false, e: false, d: q.d} | false -> q)))
+  | false -> (c == 34 ? true -> {s: true, e: false, d: q.d} | false -> (c == 123 or c == 91 ? true -> {s: false, e: false, d: q.d + 1} | false -> (c == 125 or c == 93 ? true -> {s: false, e: false, d: q.d - 1} | false -> q)))
+jind(k:I) : Seq[N] = [32 | x <- 0..k - 1]
+jpretty(raw:Seq[N]) : Seq[N] =
+  q0 = {s: false, e: false, d: 0};
+  st = scan(q0, raw, (q, c) -> jstep(q, c));
+  cs = [raw[j] | j <- 0..len(raw) - 1, st[j].s or raw[j] == 34 or not (raw[j] == 32 or raw[j] == 10 or raw[j] == 9 or raw[j] == 13)];
+  sc2 = scan(q0, cs, (q, c) -> jstep(q, c));
+  [b | j <- 0..len(cs) - 1, q <- [sc2[j]], c <- [cs[j]],
+       b <- (q.s ? true -> [c] | false ->
+             (c == 123 or c == 91 ? true -> (at(cs, j + 1) == c + 2 ? true -> [c] | false -> [c, 10] ++ jind(q.d + 1)) | false ->
+              (c == 125 or c == 93 ? true -> (j > 0 and cs[j - 1] == c - 2 ? true -> [c] | false -> [10] ++ jind(q.d - 1) ++ [c]) | false ->
+               (c == 44 ? true -> [44, 10] ++ jind(q.d) | false -> (c == 58 ? true -> [58, 32] | false -> [c])))))]
+# Reading JSON (the registry tables): the end of the value starting at i, and the items of a container.
+jws(bs:Seq[N], i:N) : N = until(j -> not (at(bs, j) == 32 or at(bs, j) == 10 or at(bs, j) == 9 or at(bs, j) == 13), j -> j + 1, i, len(bs) + 1)
+JE = {j:N, d:N, s:B, e:B, end:I}
+jend(bs:Seq[N], i:N) : N =
+  r = until(q -> q.end >= 0 or q.j >= len(bs), q ->
+        (c = bs[q.j]; j1 = q.j + 1;
+         q.s ? true -> (q.e ? true -> {j: j1, d: q.d, s: true, e: false, end: 0 - 1} | false ->
+                        (c == 92 ? true -> {j: j1, d: q.d, s: true, e: true, end: 0 - 1} | false ->
+                         (c == 34 ? true -> {j: j1, d: q.d, s: false, e: false, end: (q.d == 0 ? true -> j1 | false -> 0 - 1)} | false -> {j: j1, d: q.d, s: true, e: false, end: 0 - 1})))
+         | false ->
+         (c == 34 ? true -> {j: j1, d: q.d, s: true, e: false, end: 0 - 1} | false ->
+          (c == 123 or c == 91 ? true -> {j: j1, d: q.d + 1, s: false, e: false, end: 0 - 1} | false ->
+           (c == 125 or c == 93 ? true -> (q.d == 0 ? true -> {j: q.j, d: 0, s: false, e: false, end: q.j} | false -> {j: j1, d: q.d - 1, s: false, e: false, end: (q.d == 1 ? true -> j1 | false -> 0 - 1)}) | false ->
+            (q.d == 0 and q.j > i and (c == 44 or c == 32 or c == 10 or c == 9 or c == 13) ? true -> {j: q.j, d: 0, s: false, e: false, end: q.j} | false -> {j: j1, d: q.d, s: false, e: false, end: 0 - 1}))))),
+        {j: i, d: 0, s: false, e: false, end: 0 - 1}, len(bs) + 2);
+  r.end >= 0 ? true -> (r.end as N) | false -> len(bs)
+# Items of the object or array at i: key (with its quotes, objects only) and value as byte ranges.
+JI = {ks:N, ke:N, vs:N, ve:N}
+JIT = {j:N, its:Seq[JI], stop:B}
+jitems(bs:Seq[N], i:N) : Seq[JI] =
+  obj = at(bs, i) == 123;
+  j0 = jws(bs, i + 1);
+  at(bs, j0) == 125 or at(bs, j0) == 93 ? true -> ([] : Seq[JI]) | false ->
+  (r = until(q -> q.stop or q.j >= len(bs), q ->
+         (ke = (obj ? true -> jend(bs, q.j) | false -> q.j);
+          vs = (obj ? true -> jws(bs, jws(bs, ke) + 1) | false -> q.j);
+          ve = jend(bs, vs);
+          nx = jws(bs, ve);
+          it = {ks: q.j, ke: ke, vs: vs, ve: ve};
+          at(bs, nx) == 44 ? true -> {j: jws(bs, nx + 1), its: q.its ++ [it], stop: false} | false -> {j: nx, its: q.its ++ [it], stop: true}),
+       {j: j0, its: ([] : Seq[JI]), stop: false}, len(bs) + 1);
+   r.its)
+jkey(bs:Seq[N], m:JI) : Seq[N] = slice(bs, m.ks + 1, (m.ke > m.ks + 1 ? true -> m.ke - 1 | false -> m.ks + 1))
+jval(bs:Seq[N], m:JI) : Seq[N] = slice(bs, m.vs, m.ve)
+jmember(bs:Seq[N], i:N, k:Text) : Seq[JI] = [m | m <- jitems(bs, i), jkey(bs, m) == tb(k)]
+jsortk(bs:Seq[N], ms:Seq[JI]) : Seq[JI] =
+  rk = [len([j | j <- 0..len(ms) - 1, lexlt(jkey(bs, ms[j]), jkey(bs, ms[i]))]) | i <- 0..len(ms) - 1];
+  [ms[k] | r <- 0..len(ms) - 1, k <- 0..len(ms) - 1, rk[k] == r]
+jdig(v:Seq[N]) : N = fold(0, [c | c <- v, isdig(c)], (a, c) -> a * 10 + ((c - 48) as N))
+# The four registry parts of the answer, from the tables file (empty when it cannot be read).
+regpart(bs:Seq[N], k:Text) : Seq[JI] = (top = jws(bs, 0); at(bs, top) == 123 ? true -> jmember(bs, top, k) | false -> ([] : Seq[JI]))
+regval(bs:Seq[N], k:Text) : N = (ms = regpart(bs, k); len(ms) > 0 ? true -> ms[0].vs | false -> len(bs))
+truthy(v:Seq[N]) = not (v == tb("null") or v == tb("\"\"") or v == tb("false") or v == tb("[]") or v == tb("0"))
+ctxbuiltins(bs:Seq[N]) : Seq[N] =
+  jarr([(xs = jitems(bs, m.vs);
+         jobj([jf("sig", jval(bs, xs[0])), jf("fails", jval(bs, xs[1])), jf("effects", jval(bs, xs[2]))] ++
+              (len(xs) > 3 and truthy(jval(bs, xs[3])) ? true -> [jf("note", jval(bs, xs[3]))] | false -> ([] : Seq[Seq[N]]))))
+        | m <- jsortk(bs, jitems(bs, regval(bs, "BUILTIN_SIGS"))), len(jitems(bs, m.vs)) >= 3])
+ctxapps(bs:Seq[N]) : Seq[N] =
+  calls = jitems(bs, regval(bs, "APP_CALLS"));
+  jarr([(nm = jkey(bs, m); cs = [x | x <- calls, jkey(bs, x) == nm];
+         ab = (len(cs) > 0 ? true -> jitems(bs, cs[0].vs) | false -> ([] : Seq[JI]));
+         jobj([jf("name", jq(nm))] ++ (len(ab) >= 2 ? true -> [jf("code", jval(bs, ab[0])), jf("arity", jval(bs, ab[1]))] | false -> ([] : Seq[Seq[N]])) ++
+              [slice(bs, x.ks, x.ve) | x <- jitems(bs, m.vs)]))
+        | m <- jsortk(bs, jitems(bs, regval(bs, "APP_CONTRACTS")))])
+ctxforms(bs:Seq[N]) : Seq[N] =
+  jarr([(xs = jitems(bs, m.vs);
+         jobj([jf("form", jval(bs, xs[0])), jf("sig", jval(bs, xs[1])), jf("fails", jval(bs, xs[2])), jf("effects", jval(bs, xs[3]))] ++
+              (len(xs) > 4 and truthy(jval(bs, xs[4])) ? true -> [jf("note", jval(bs, xs[4]))] | false -> ([] : Seq[Seq[N]]))))
+        | m <- jitems(bs, regval(bs, "FORMS")), len(jitems(bs, m.vs)) >= 4])
+ctxbfails(bs:Seq[N]) : Seq[Seq[N]] =
+  ms = jitems(bs, regval(bs, "BUILTIN_FAIL"));
+  vs = [jdig(jval(bs, m)) | m <- ms];
+  rk = [len([j | j <- 0..len(ms) - 1, vs[j] < vs[i] or (vs[j] == vs[i] and j < i)]) | i <- 0..len(ms) - 1];
+  [jkey(bs, ms[k]) | r <- 0..len(ms) - 1, k <- 0..len(ms) - 1, rk[k] == r]
+# Positions and definitions.
+ctxlc(pc:Pc, pos:N) : Seq[Seq[N]] =
+  pos < pc.ulen ? true -> [jf("line", num(lineof(pc.bs, pos))), jf("col", num(colof(pc.bs, pos)))] | false -> [jf("where", jq(wherep(pc, pos)))]
+ctxparam(pc:Pc, p:N) : Seq[N] =
+  a = pann(pc, p);
+  jobj([jf("name", jq(pname(pc, p))), jf("type", (nd(pc, a).k == 0 ? true -> jnull() | false -> jq(sh(ta(pc, a).t))))])
+ctxinst(sp:Spec) : Seq[Seq[N]] =
+  [jf("args", jqs([sh(t) | t <- sp.ts])), jf("result", (sp.done ? true -> jq(sh(sp.res)) | false -> jnull())), jf("fails", jqs(sorts(sp.Fall))), jf("effects", jqs(sorts(sp.E)))]
+ctxcall(pc:Pc, g:G, df:Def, shown:Seq[N], from:Text, inst:B) : Seq[N] =
+  jobj([jf("name", jq(shown)), jf("from", jq(tb(from))), jf("params", jarr([ctxparam(pc, p) | p <- df.ps])),
+        jf("result", (df.ann < 0 ? true -> jnull() | false -> jq(sh(ta(pc, (df.ann as N)).t)))), jf("requires", jqs(ifacereq(pc, df)))] ++
+       (df.export or df.hasf or df.hase ?
+          true -> [jf("declared", jobj([jf("fails", (df.export or df.hasf ? true -> jqs(sorts(df.fails)) | false -> jnull())),
+                                         jf("effects", (df.export or df.hase ? true -> jqs(sorts(df.effs)) | false -> jnull()))]))]
+          | false -> ([] : Seq[Seq[N]])) ++
+       (inst ? true -> [jf("instances", jarr([jobj(ctxinst(sp)) | sp <- g.specs, sp.name == df.name, sp.done]))] | false -> ([] : Seq[Seq[N]])))
+# The scope recorded for one instance: its names (home scope first, then the body's; a rebinding keeps
+# the place of the first), with type and kind, and the facts in source names.
+ctxnames(env:Seq[Bind]) : Seq[Bind] =
+  firsts = [j | j <- 0..len(env) - 1, len([k | k <- 0..j - 1, env[k].n == env[j].n]) < 1];
+  [fold(env[j], env, (z, b) -> (b.n == env[j].n ? true -> b | false -> z)) | j <- firsts]
+isparam(a:Seq[N]) = haspre(a, tb("('p',"))
+ctxfacts(env:Seq[Bind], f:Facts) : Seq[Seq[N]] =
+  bs2 = [b | j <- 0..len(env) - 1, b <- [env[j]], len(b.atom) > 0, len([k | k <- j + 1..len(env) - 1, env[k].n == b.n]) < 1];
+  names = [x | b <- bs2, x <- [{a: b.atom, n: b.n}, {a: lenatom(b.atom), n: tb("len(") ++ b.n ++ tb(")")}]];
+  gs = f.ge;
+  ts = [facttext(gs[i], names, (eq ? true -> 2 | false -> 1)) | i <- 0..len(gs) - 1, ng <- [lneg(gs[i])], eq <- [len([1 | x <- gs, lsame(x, ng)]) > 0],
+        not (eq and len([1 | j <- 0..i - 1, lsame(gs[j], ng)]) > 0)];
+  out = [ts[i] | i <- 0..len(ts) - 1, len(ts[i]) > 0, len([1 | j <- 0..i - 1, ts[j] == ts[i]]) < 1];
+  fold(out,f.ne, (o, l) -> (s = facttext(l, names, 3); len(s) > 0 and not inlist(o, s) ? true -> o ++ [s] | false -> o))
+ctxscope(pc:Pc, ps:PS) : Seq[Seq[N]] =
+  [jf("scope_at", jobj(ctxlc(pc, ps.pos))),
+   jf("names", jarr([jobj([jf("name", jq(b.n)), jf("type", jq((b.fn.k == 3 ? true -> tb("function parameter") | false -> (b.fn.k != 0 ? true -> tb("function value") | false -> sh(b.t))))),
+                           jf("kind", jq(tb(isparam(b.atom) ? true -> "parameter" | false -> "local")))]) | b <- ctxnames(ps.env)])),
+   jf("facts", jqs(ctxfacts(ps.env, ps.facts)))]
+ctxopen(pc:Pc, o:OB) : Seq[N] =
+  jobj([jf("kind", jq(o.kind)), jf("fail", jq(o.fail))] ++ (len(o.callee) > 0 ? true -> [jf("callee", jq(o.callee))] | false -> ([] : Seq[Seq[N]])) ++
+       [jf("text", jq(o.text))] ++ ctxlc(pc, o.pos))
+# The user failure names of the program: every need's and every declared failure that is not built in.
+ctxufails(pc:Pc, bf:Seq[Seq[N]]) : Seq[Seq[N]] =
+  sorts([w | w <- [tword(pc, nd(pc, j).t) | j <- 0..len(pc.ns) - 1, nd(pc, j).k == 33, nd(pc, j).p < pc.plen] ++ [x | df <- pc.defs, df.pos < pc.plen, x <- df.fails], not inlist(bf, w)])
+ctxanswer(pc:Pc, g:G, tgt:N, owner:I, err:Seq[N], reg:Seq[N]) : Seq[N] =
+  p = g.pb;
+  fn = (owner < 0 ? true -> ([] : Seq[Seq[N]]) | false ->
+        (df = pc.defs[(owner as N)];
+         ks = [k | k <- 0..len(g.specs) - 1, g.specs[k].name == df.name, inlist([[x] | x <- p.seen], [k])];
+         insts = [jobj(ctxinst(g.specs[k]) ++ [x | b <- [y | y <- p.best, y.k == k], x <- ctxscope(pc, b)] ++ [jf("open", jarr([ctxopen(pc, o) | o <- p.open, o.k == k]))]) | k <- ks];
+         [jf("function", ctxcall(pc, g, df, df.name, "this module", false)), jf("instances", jarr(insts))] ++
+         (len(ks) < 1 ? true -> [jf("note", jq(df.name ++ tb(" was not compiled: main does not reach it and its parameters are not all annotated")))] | false -> ([] : Seq[Seq[N]]))));
+  roots = [df | df <- pc.defs, df.user, df.pos < pc.ulen];
+  pre = [df | df <- pc.defs, df.pos >= pc.plen];
+  prs = (rk = [len([j | j <- 0..len(pre) - 1, lexlt(pre[j].name, pre[i].name)]) | i <- 0..len(pre) - 1]; [pre[k] | r <- 0..len(pre) - 1, k <- 0..len(pre) - 1, rk[k] == r]);
+  bf = ctxbfails(reg);
+  jpretty(jobj([jf("format", jq(tb("axiom-context/1"))), jf("at", jobj(ctxlc(pc, tgt)))] ++ fn ++
+               [jf("callables", jarr([ctxcall(pc, g, df, df.name, "this module", true) | df <- roots] ++ [ctxcall(pc, g, df, df.name, "prelude", true) | df <- prs])),
+                jf("builtins", ctxbuiltins(reg)), jf("app_calls", ctxapps(reg)), jf("forms", ctxforms(reg)),
+                jf("failures", jobj([jf("builtin", jqs(bf)), jf("user", jqs(ctxufails(pc, bf)))]))] ++
+               (len(err) > 0 ? true -> [jf("error", jq(err))] | false -> ([] : Seq[Seq[N]]))))
+# LINE:COL (1-based, columns in characters) as a byte offset of bs, or -1 when it is not inside the file.
+atpos(bs:Seq[N], spec:Seq[N]) : I =
+  c = findc(spec, 58);
+  l = jdig(slice(spec, 0, (c < 0 ? true -> len(spec) | false -> (c as N))));
+  col = (c < 0 ? true -> 1 | false -> jdig(slice(spec, (c as N) + 1, len(spec))));
+  okd = len(spec) > 0 and len([x | x <- spec, not (isdig(x) or x == 58)]) < 1;
+  starts = [0] ++ [i + 1 | i <- 0..len(bs) - 1, bs[i] == 10];
+  not okd or l < 1 or l > len(starts) or col < 1 ? true -> 0 - 1 | false ->
+  (s0 = starts[l - 1];
+   e0 = (l < len(starts) ? true -> starts[l] - 1 | false -> len(bs));
+   chs = [i | i <- s0..e0 - 1, bs[i] < 128 or bs[i] >= 192];
+   col > len(chs) + 1 ? true -> 0 - 1 | false -> (col <= len(chs) ? true -> chs[col - 1] | false -> e0))
+findc(bs:Seq[N], c:N) : I = (h = [j | j <- 0..len(bs) - 1, bs[j] == c]; len(h) < 1 ? true -> 0 - 1 | false -> h[0])
+atmain(av:Seq[Text], cwd:Seq[N], path:Text) =
+  bs = [(b as N) | b <- @Bytes[path]];
+  tgt = atpos(bs, opt(av, "--at="));
+  tgt < 0 ? true -> (>Out path ++ ": --at needs LINE:COL inside the file, got '" ++ txt(opt(av, "--at=")) ++ "'\n"; need false !Rejected; 0) | false ->
+  (rp = opt(av, "--registry=");
+   reg = [(b as N) | b <- @Bytes[(len(rp) > 0 ? true -> txt(rp) | false -> "compiler/axc_registry.json")]];
+   given = [x | a <- av, x <- [optof(a, "--path=")], len(x) > 0] ++ (len(opt(av, "--modules=")) > 0 ? true -> [opt(av, "--modules=")] | false -> uproot(dirp(tb(path))));
+   roots = setof([(len(cwd) > 0 ? true -> absp(cwd, r) | false -> normp(r)) | r <- given]);
+   pr = parse(tb(prelude()));
+   pre = {label: ([] : Seq[N]), path: ([] : Seq[N]), bs: tb(prelude()), ts: lex(tb(prelude())), ns: pr.ns, rw: ([] : Seq[Seq[N]])};
+   ls0 = {srcs: ([] : Seq[Src]), mods: ([] : Seq[Md]), bp: ([] : Seq[PM]), disps: ([] : Seq[Seq[N]]), err: ([] : Seq[N]), skip: ([] : Seq[N]),
+          home: dirp(absp(cwd, tb(path))), cwd: cwd, roots: roots, shown: [(len(cwd) > 0 ? true -> absp(cwd, r) | false -> r) | r <- roots],
+          pre: [x.name | x <- spc(pre).defs]};
+   lr = loadm(64, ls0, normp(tb(path)), bs, true, ([] : Seq[Seq[N]]), ([] : Seq[N]));
+   msg0 = (len(lr.ls.err) > 0 ? true -> lr.ls.err | false -> (len(lr.ls.skip) > 0 ? true -> tb("not checked by axcheck yet: ") ++ lr.ls.skip | false -> ([] : Seq[N])));
+   len(msg0) > 0 ? true -> (>Out txt(jpretty(jobj([jf("format", jq(tb("axiom-context/1"))), jf("error", jq(msg0))]))) ++ "\n"; need false !Rejected; 0) | false ->
+   (pc = link(lr.ls, pre);
+    ow = [j | j <- 0..len(pc.defs) - 1, pc.defs[j].user, pc.defs[j].pos < pc.ulen, pc.defs[j].pos <= tgt];
+    owner = (len(ow) < 1 ? true -> 0 - 1 | false -> fold(ow[0], ow, (b, j) -> (pc.defs[j].pos >= pc.defs[b].pos ? true -> j | false -> b)));
+    pb = {on: true, tgt: (tgt as N), owner: (owner < 0 ? true -> ([] : Seq[N]) | false -> pc.defs[(owner as N)].name), stk: ([] : Seq[N]), best: ([] : Seq[PS]), open: ([] : Seq[OB]), seen: ([] : Seq[N])};
+    g = analysepb(pc, true, pb);
+    err = (len(g.err) > 0 ? true -> g.err | false -> (len(g.skip) > 0 ? true -> tb("not checked by axcheck yet: ") ++ g.skip | false -> ([] : Seq[N])));
+    >Out txt(ctxanswer(pc, g, (tgt as N), owner, err, reg)) ++ "\n";
+    len(err) > 0 ? true -> (need false !Rejected; 0) | false -> 0))
 # ============================================================== main
 usage() : Text =
   "usage: axcheck [--path=DIR]... [--modules=DIR] [--cwd=DIR] [--hints=FILE] source.axc\n" ++
   "       axcheck --modules\n" ++
   "       axcheck --list-modules [--path=DIR]... [--cwd=DIR]\n" ++
-  "       axcheck --interface [--path=DIR]... module.axc | NAME (a module or a whole namespace)\n"
+  "       axcheck --interface [--path=DIR]... module.axc | NAME (a module or a whole namespace)\n" ++
+  "       axcheck --at=LINE:COL [--path=DIR]... [--modules=DIR] [--registry=FILE] source.axc (JSON: what can be written there)\n"
 
 # 0 position, 1 known --opt=value, 2 bare --modules, 3 unknown --flag, 4 --list-modules, 5 --interface.
 haspre(b:Seq[N], p:Seq[N]) = len(b) >= len(p) and slice(b, 0, len(p)) == p
 argkind(a:Text) : N =
   b = tb(a);
   (len(b) > 1 and b[0] == 45 and b[1] == 45 ? true ->
-     (haspre(b, tb("--path=")) or haspre(b, tb("--modules=")) or haspre(b, tb("--cwd=")) or haspre(b, tb("--hints=")) ? true -> 1 | false ->
+     (haspre(b, tb("--path=")) or haspre(b, tb("--modules=")) or haspre(b, tb("--cwd=")) or haspre(b, tb("--hints=")) or haspre(b, tb("--at=")) or haspre(b, tb("--registry=")) ? true -> 1 | false ->
       (b == tb("--modules") ? true -> 2 | false ->
        (b == tb("--list-modules") ? true -> 4 | false -> (b == tb("--interface") ? true -> 5 | false -> 3))))
    | false -> 0)
@@ -3196,7 +3454,7 @@ pwdof() : Seq[N] =
 # axc.py --interface: a module checked on its own (no main needed; every fully annotated definition is
 # judged at its declared types; the loader already wants a type on each exported parameter), then one line per
 # export: its parameters, its judged result, failures and effects.
-CK = {msg:Seq[N], pc:Pc, g:G}
+CK = {msg:Seq[N], pc:Pc, g:G, ident:Seq[N], us:Seq[DU]}
 checkone(av:Seq[Text], cwd:Seq[N], path:Seq[N], needmain:B) : CK =
   bs = [(b as N) | b <- @Bytes[txt(path)]];
   given = [x | a <- av, x <- [optof(a, "--path=")], len(x) > 0] ++ (len(opt(av, "--modules=")) > 0 ? true -> [opt(av, "--modules=")] | false -> uproot(dirp(path)));
@@ -3208,19 +3466,37 @@ checkone(av:Seq[Text], cwd:Seq[N], path:Seq[N], needmain:B) : CK =
          pre: [x.name | x <- spc(pre).defs]};
   lr = loadm(64, ls0, normp(path), bs, true, ([] : Seq[Seq[N]]), ([] : Seq[N]));
   pc0 = {bs: ([] : Seq[N]), ts: ([] : Seq[Tok]), ns: ([] : Seq[Node]), plen: 0, defs: ([] : Seq[Def]), tys: ([] : Seq[TyDef]), rg: ([] : Seq[Seq[Seq[N]]]), segs: ([] : Seq[Seg]), ulen: 0};
-  len(lr.ls.err) > 0 ? true -> {msg: lr.ls.err, pc: pc0, g: gzero()} | false ->
-  (len(lr.ls.skip) > 0 ? true -> {msg: tb("not checked by axcheck yet: ") ++ lr.ls.skip, pc: pc0, g: gzero()} | false ->
-   (pc = link(lr.ls, pre); g = analyse(pc, needmain);
-    len(g.err) > 0 ? true -> {msg: g.err, pc: pc, g: g} | false ->
-    (len(g.skip) > 0 ? true -> {msg: tb("not checked by axcheck yet: ") ++ g.skip, pc: pc, g: g} | false -> {msg: ([] : Seq[N]), pc: pc, g: g})))
+  len(lr.ls.err) > 0 ? true -> {msg: lr.ls.err, pc: pc0, g: gzero(), ident: ([] : Seq[N]), us: ([] : Seq[DU])} | false ->
+  (len(lr.ls.skip) > 0 ? true -> {msg: tb("not checked by axcheck yet: ") ++ lr.ls.skip, pc: pc0, g: gzero(), ident: ([] : Seq[N]), us: ([] : Seq[DU])} | false ->
+   (pc = link(lr.ls, pre); g = analyse(pc, needmain); rm = mdof(lr.ls, lr.m);
+    len(g.err) > 0 ? true -> {msg: g.err, pc: pc, g: g, ident: rm.ident, us: rm.us} | false ->
+    (len(g.skip) > 0 ? true -> {msg: tb("not checked by axcheck yet: ") ++ g.skip, pc: pc, g: g, ident: rm.ident, us: rm.us} | false -> {msg: ([] : Seq[N]), pc: pc, g: g, ident: rm.ident, us: rm.us})))
 ifaceline(pc:Pc, g:G, df:Def) : Seq[N] =
   ts = [ta(pc, pann(pc, p)).t | p <- df.ps];
   k = findspec(g, df.name, ts);
   ps = [b | j <- 0..len(df.ps) - 1, b <- (j > 0 ? true -> tb(", ") | false -> ([] : Seq[N])) ++ pname(pc, df.ps[j]) ++ tb(":") ++ sh(ts[j])];
   head = tb("export ") ++ shownm(df) ++ tb("(") ++ ps ++ tb(")");
-  k < 0 ? true -> head | false ->
-  (sp = g.specs[k];
-   head ++ tb(" : ") ++ sh(sp.res) ++ [b | x <- sorts(sp.Fall), b <- tb(" !") ++ x] ++ [b | x <- sorts(sp.E), b <- tb(" ") ++ x])
+  tl = [b | x <- sorts(df.fails), b <- tb(" !") ++ x] ++ [b | x <- sorts(df.effs), b <- tb(" ") ++ x];
+  k < 0 ? true -> head ++ tl | false -> head ++ tb(" : ") ++ sh(g.specs[k].res) ++ tl
+# axc.py interface(): the leading needs on the parameters, as written, which a caller can prove.
+ifacereq(pc:Pc, df:Def) : Seq[Seq[N]] =
+  names = [pname(pc, p) | p <- df.ps];
+  lead = len(until(xs -> len(xs) >= len(df.body) or not leadneed(pc, df.body[len(xs)], names), xs -> xs ++ [1], ([] : Seq[N]), len(df.body) + 1));
+  [(n = nd(pc, df.body[j]); e = (n.t >= 0 and n.t < len(pc.ts) ? true -> pc.ts[(n.t as N)].e | false -> n.p); slice(pc.bs, n.p, e)) | j <- 0..lead - 1]
+lastseg(n:Seq[N]) : Seq[N] = (h = [j | j <- 0..len(n) - 1, n[j] == 46]; len(h) < 1 ? true -> n | false -> slice(n, h[len(h) - 1] + 1, len(n)))
+# One module as axc.py --interface describes it: identity, full name and the header line to copy (when
+# named), what it uses, each export with its requires lines, and the exported types.
+ifacemod(n:Seq[N], named:B, ck:CK) : Seq[N] =
+  pc = ck.pc;
+  xds = [df | df <- pc.defs, df.user and df.export];
+  effs = sorts(setof([e | df <- xds, e <- df.effs]));
+  tln = tb("module identity ") ++ ck.ident ++ [10] ++
+        (named ? true -> tb("  name ") ++ n ++ [10] ++ tb("  header ") ++ lastseg(n) ++ tb(" => ") ++ n ++ [35] ++ slice(ck.ident, 0, 16) ++
+                         (len(effs) > 0 ? true -> tb("   (add the effects of the exports you use: ") ++ joinsp(effs) ++ tb(")") | false -> ([] : Seq[N])) ++ [10]
+         | false -> ([] : Seq[N])) ++
+        [b | u <- ck.us, b <- tb("  uses ") ++ u.p ++ tb("  ") ++ u.id ++ [10]];
+  tln ++ [b | df <- xds, b <- ifaceline(pc, ck.g, df) ++ [10] ++ [c | r <- ifacereq(pc, df), c <- tb("    requires  ") ++ r ++ [10]]] ++
+  [b | t <- pc.tys, nd(pc, t.i).v == 1, len([1 | c <- t.n, c == 46]) < 1, b <- tb("export type ") ++ t.n ++ tb(" = ") ++ sh(ta(pc, kidat(pc, t.i, 0)).t) ++ [10]]
 ifacemain(av:Seq[Text], cwd:Seq[N], target:Seq[N]) =
   pwd0 = pwdof();
   based = len(cwd) > 0 ? true -> absp(pwd0, cwd) | false -> pwd0;
@@ -3231,9 +3507,10 @@ ifacemain(av:Seq[Text], cwd:Seq[N], target:Seq[N]) =
   len(ms) < 1 ? true -> (>Out "axcheck: no module or namespace named " ++ txt(target) ++ "\n"; need false !Rejected; 0) | false ->
   (rs = [{m: m, ck: checkone(av, cwd, m.f, false)} | m <- ms];
    bad = [r | r <- rs, len(r.ck.msg) > 0];
-   >Out txt([b | r <- rs, b <- (len(r.ck.msg) > 0 ? true -> r.m.n ++ tb(": ") ++ r.ck.msg ++ [10]
-                                 | false -> tb("module ") ++ r.m.n ++ [10] ++ [c | w <- r.ck.g.warns, not ishint(w), c <- r.m.n ++ tb(": warning: ") ++ w ++ [10]] ++
-                                            [c | df <- r.ck.pc.defs, df.user and df.export, c <- tb("  ") ++ ifaceline(r.ck.pc, r.ck.g, df) ++ [10]])]);
+   good = [j | j <- 0..len(rs) - 1, len(rs[j].ck.msg) < 1];
+   >Out txt([b | j <- 0..len(rs) - 1, r <- [rs[j]], b <- (len(r.ck.msg) > 0 ? true -> r.m.n ++ tb(": ") ++ r.ck.msg ++ [10]
+                                 | false -> (len(good) > 0 and good[0] < j ? true -> [10] | false -> ([] : Seq[N])) ++ [c | w <- r.ck.g.warns, not ishint(w), c <- r.m.n ++ tb(": warning: ") ++ w ++ [10]] ++
+                                            ifacemod(r.m.n, not isf, r.ck))]);
    len(bad) > 0 ? true -> (need false !Rejected; 0) | false -> 0)
 main =
   av = program_args();
@@ -3264,6 +3541,7 @@ main =
        0)
     | false ->
     (iface and len(pos) == 1 ? true -> ifacemain(av, cwd, tb(pos[0])) | false ->
+    (len(opt(av, "--at=")) > 0 and len(pos) == 1 and isfilep(tb(pos[0])) ? true -> atmain(av, cwd, pos[0]) | false ->
     (len(pos) < 1 ? true ->
        (>Out usage() ++ "axcheck: missing source path\n"; need false !Rejected; 0)
      | false ->
@@ -3291,7 +3569,7 @@ main =
           (>Out txt([b | w <- g.warns, not ishint(w), b <- tb(path) ++ tb(": warning: ") ++ w ++ [10]]);
            hp = opt(av, "--hints=");
            (len(hp) > 0 ? true -> (>File[txt(hp)] txt(tb("sites ") ++ tb(enc(Dec, rootsites(pc))) ++ [10] ++ [b | w <- g.warns, ishint(w), b <- slice(w, 1, len(w)) ++ [10]]); 0) | false -> 0);
-           0)))))))))))
+           0))))))))))))
 # The value of an option --name=value (the last one), or [].
 optof(a:Text, pre:Text) : Seq[N] = (b = tb(a); p = tb(pre); len(b) > len(p) and slice(b, 0, len(p)) == p ? true -> slice(b, len(p), len(b)) | false -> ([] : Seq[N]))
 opt(av:Seq[Text], pre:Text) : Seq[N] = fold(([] : Seq[N]), av, (o, a) -> (x = optof(a, pre); len(x) > 0 ? true -> x | false -> o))

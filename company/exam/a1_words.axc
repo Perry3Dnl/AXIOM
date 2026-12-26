@@ -1,0 +1,15 @@
+#task Write `longwords`: how many words of the text bs are longer than n bytes. Words are separated by spaces (byte 32); several spaces may stand together.
+#sign longwords(bs:Seq[N], n:N) : N
+#given
+tb(t:Text) = enc(Utf8, t)
+# The pieces of bs between the separator byte c (empty pieces kept).
+cut(bs:Seq[N], c:N) : Seq[Seq[N]] =
+  ps = [i | i <- 0..len(bs) - 1, bs[i] == c];
+  ends = ps ++ [len(bs)];
+  starts = [0] ++ [p + 1 | p <- ps];
+  [slice(bs, starts[k], ends[k]) | k <- 0..len(ends) - 1, starts[k] <= ends[k]]
+#answer
+longwords(bs:Seq[N], n:N) : N = len([w | w <- cut(bs, 32), len(w) > n])
+#check
+results() : Seq[Seq[N]] = [num(longwords(tb("a bbb  cc dddd"), 2)), num(longwords([], 0)), num(longwords(tb("  "), 0)), num(longwords(tb("one two"), 3))]
+wanted() : Seq[Text] = ["2", "0", "0", "0"]

@@ -1,0 +1,11 @@
+# A program for axcheck_context_test.axc: positions in it are asked about.
+g(xs:Seq[I], k:N) : I =
+  need k > 2 !Range;
+  a = xs[k] // (k - 3);
+  b = (a as N);
+  need a > 0 !Empty;
+  h(b) + a
+h(n:N) : I =
+  need n > 5 !Bound;
+  n
+main = >Out enc(Dec, g([1, 2, 3, 4, 5], 4))

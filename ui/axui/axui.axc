@@ -2290,12 +2290,30 @@ flag(f:Text) = has(argsv(), tb(f))
 apparg() : Seq[Bs] =
   xs = argsv(); vals = [tb("-o"), tb("--path"), tb("--theme"), tb("--explain"), tb("--uses"), tb("--target")];
   [xs[i] | i <- 0..len(xs) - 1, not starts(xs[i], tb("-")), i == 0 or not has(vals, xs[(i - 1) as N])]
+# --target android: the app as one EXONOMS program that axs compiles into an Android library (.so),
+# with the graphics card host axiom.game.android in exact mode (each frame pixel a whole block of
+# screen pixels, centred). A touch going down starts a gesture (ui_move with the next gesture
+# number), moves go to ui_move, a touch coming up to ui_touch, as the old engine did; slot 5 gets
+# the microseconds ui_frame took. Repin the header when axiom.game.android changes.
+androidpin() : Text = "axiom.game.android#d2b0a1ea75402a84"
+androiddriver(fw:I, fh:I) : Bs =
+  lns([tb("android_touch(g:I,x:I,y:I,ph:I) : I ="), tb("  ph ?"), tb("    0 -> (m = g+1; z = ui_move(x,y,m); m) |"), tb("    2 -> (z = ui_move(x,y,g); g) |"),
+       tb("    1 -> (z = ui_touch(x,y); g) |"), tb("    _ -> g"),
+       tb("android_step(g:I) : I ="), tb("  pl = droid.poll();"), tb("  st = pl.init ? true -> (z = ui_init(); droid.note(\"ui: started\")) | false -> 0;"),
+       tb("  g2 = fold(g,pl.touches,(n,t) -> android_touch(n,t.x,t.y,t.phase));"), tb("  t0 = native_us();"), tb("  fr = ui_frame();"),
+       tb("  us = native_set(5,native_us()-t0);"), tb("  sh = droid.present();"), tb("  g2"),
+       tb("android_play() ="), tb("  a = droid.start_exact(") ++ ns(fw) ++ tb(",") ++ ns(fh) ++ tb(");"), tb("  s = until(k -> false,k -> android_step(k),0,droid.forever());"), tb("  0"),
+       tb("main = droid.here() ? true -> android_play() | false -> 0")]) ++ [10]
+androidsrc(src:Bs, fw:I, fh:I) : Bs =
+  nl = [i | i <- 0..len(src) - 1, src[i] == 10];
+  cut = len(nl) > 0 ? true -> nl[0] + 1 | false -> len(src);
+  slice(src, 0, cut) ++ tb("droid => ") ++ tb(androidpin()) ++ tb(" >Platform\n") ++ slice(src, cut, len(src)) ++ androiddriver(fw, fh)
 runapp(path:Bs) : B =
   c = compileapp(loadapp(path)); a = c.a; r = c.r;
-  html = optval("--target") == [tb("html")];
+  html = optval("--target") == [tb("html")]; droid = optval("--target") == [tb("android")];
   good = len(r.errs) < 1;
   em = [emitapp(a, r.es) | k <- [0], good and not html];
-  src = good ? true -> (html ? true -> renderhtml(a, r.es) | false -> em[0].src) | false -> nob();
+  src = good ? true -> (html ? true -> renderhtml(a, r.es) | false -> (droid ? true -> androidsrc(em[0].src, em[0].em.fw, em[0].em.fh) | false -> em[0].src)) | false -> nob();
   outs = optval("-o");
   w = good and len(outs) > 0 ? true -> (need mkdirs(outs[0]) !Ui; >File[txt(outs[0])] txt(src); true) | false -> true;
   flag("--json") ? true -> (>Out txt(reportjson(a, r)) ++ "\n"; good) | false ->

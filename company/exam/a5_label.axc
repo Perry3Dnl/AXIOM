@@ -1,0 +1,15 @@
+#task Change `label`. A blocked item must read "ID blocked: REASON" when its reason is not empty and "ID blocked" when it is. Every other item keeps what it shows now, except that an item with an empty state shows "open" as its state.
+#sign label(i:Item) : Seq[N]
+#given
+Item = {id:Seq[N], state:Seq[N], reason:Seq[N]}
+tb(t:Text) = enc(Utf8, t)
+#now
+#|label(i:Item) : Seq[N] = i.id ++ [32] ++ i.state
+#answer
+label(i:Item) : Seq[N] =
+  i.state == tb("blocked") and len(i.reason) > 0 ? true -> i.id ++ tb(" blocked: ") ++ i.reason | false ->
+  i.id ++ [32] ++ (len(i.state) == 0 ? true -> tb("open") | false -> i.state)
+#check
+it(id:Text, s:Text, r:Text) : Item = {id: tb(id), state: tb(s), reason: tb(r)}
+results() : Seq[Seq[N]] = [label(it("W-1", "blocked", "no key")), label(it("W-2", "blocked", "")), label(it("W-3", "", "x")), label(it("W-4", "verified", "x"))]
+wanted() : Seq[Text] = ["W-1 blocked: no key", "W-2 blocked", "W-3 open", "W-4 verified"]
