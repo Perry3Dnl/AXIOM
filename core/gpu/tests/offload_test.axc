@@ -1,0 +1,37 @@
+# Automatic GPU offload by axs: the loops below have no GPU code. axcheck finds the GPU sites and
+# axs, building a --dynamic executable, rewrites each into a call that runs it through Vulkan from its
+# break-even item count on (lavapipe in CI), else on the CPU. Each answer is compared with the same
+# loop written as a chain (each step reads the running total), which is no GPU site and runs on the
+# CPU; the Vulkan host's own count shows that the GPU answered the three sites.
+#dynamic
+#timeout 900
+gv => axiom.gpu.vulkan#6f6e18f842bfa677 >Platform
+pass(name:Text, good:B) : N = (>Out (good ? true -> "PASS " | false -> "FAIL ") ++ name ++ "\n"; good ? true -> 1 | false -> 0)
+mix(v:I, x:I) : I = xor((v * 31421 + x) % 32768, v // 64)
+hh(x:I) : I =
+  a = x % 32768; b = x // 32768;
+  v1 = mix(a, b); v2 = mix(v1, a); v3 = mix(v2, b); v4 = mix(v3, a);
+  v5 = mix(v4, b); v6 = mix(v5, a); v7 = mix(v6, b); mix(v7, a)
+# a fold over a range (xor)
+work(n:I) : I = fold(0, 0..n - 1, (s, x) -> xor(s, hh(x)))
+workc(n:I) : I = fold(0, 0..n - 1, (s, x) -> s < 0 ? true -> s | false -> xor(s, hh(x)))
+# a sum reading a captured list
+tsum(n:I, t:Seq[I]) : I = fold(0, 0..n - 1, (s, j) -> s + (j < len(t) ? true -> t[j] * 3 | false -> 1))
+tsumc(n:I, t:Seq[I]) : I = fold(0, 0..n - 1, (s, j) -> s < 0 - 1000000000 ? true -> s | false -> s + (j < len(t) ? true -> t[j] * 3 | false -> 1))
+# a filter over a list with a captured value
+sq(xs:Seq[I], c:I) : Seq[I] = [x * x + c | x <- xs, x % 3 != 0]
+total(vs:Seq[I]) : I = fold(0, vs, (s, v) -> s < 0 - 1000000000000 ? true -> s | false -> s + v)
+main =
+  n1 = 20000;
+  t1 = pass("a fold over 20000 items", work(n1) == workc(n1));
+  tb = [k * 7 - 3000 | k <- 0..999];
+  n2 = 400000;
+  t2 = pass("a sum over 400000 items reading a captured list", tsum(n2, tb) == tsumc(n2, tb));
+  xs = [k * 13 - 1000000 | k <- 0..299999];
+  ys = sq(xs, 17);
+  kept = fold(0, xs, (s, x) -> s < 0 ? true -> s | false -> (x % 3 != 0 ? true -> s + 1 | false -> s));
+  want = fold(0, xs, (s, x) -> s < 0 - 1000000000000 ? true -> s | false -> (x % 3 != 0 ? true -> s + x * x + 17 | false -> s));
+  t3 = pass("a filter over 300000 items with a captured value", len(ys) == kept and total(ys) == want);
+  t4 = pass("the GPU answered the three sites (state " ++ enc(Dec, gv.state()) ++ ", answers " ++ enc(Dec, gv.answers()) ++ ")", gv.answers() == 3);
+  need t1 + t2 + t3 + t4 == 4 !Failed;
+  0
