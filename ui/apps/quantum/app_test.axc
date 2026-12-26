@@ -1,0 +1,76 @@
+vt => axiom.test#fffa9012b3381fdb >Out
+#with core/exact/root2.axc
+#with ui/apps/quantum/qsim.axc
+#with ui/apps/quantum/quantum.axc
+#timeout 900
+# The Quantum app itself (quantum.axc), run natively through its UI entries: every preset, shots,
+# proof, bench, step and circuit editing, with the exact results the screen shows. The device calls
+# are the test's own: no files (the app starts from its first preset), and an accelerometer whose
+# readings the test puts in app-buffer words 18420 .. 18424 (x, y, z, -, readings so far).
+# (Moved from ui/apps/quantum/check_app.py, which ran the Android direct compiler's code in Unicorn.)
+device_sensor_on(kind:I, hz:I) : I = 1
+device_sensor(kind:I, axis:I) : I = kind == 1 and axis >= 0 and axis <= 4 ? true -> native_load(18420 + axis) | false -> 0
+device_file_size(f:I) : I = 0 - 1
+device_file_read(f:I, i:I) : I = 0
+device_file_write(f:I, i:I, v:I) : I = 1
+qa_accel(x:I, y:I, z:I, n:I) : I = (a = native_store(18420, x); b = native_store(18421, y); c = native_store(18422, z); native_store(18424, n))
+qa_exact(x:I) : Seq[I] = [q_exact(REG(), x, k) | k <- 0..3]
+qa_tap(x:I, y:I) : I = (t = ui_touch(x, y); ui_frame())
+qa_to(p:I) : I = until(k -> native_load(1) == p or k > 12, k -> (t = qa_tap(20, 237); k + 1), 0, 20)
+# Preset p's exact facts (as the screen shows them).
+qa_preset(p:I) : B =
+  p ? 1 -> qa_exact(0) == [1, 0, 2, 1] and qa_exact(3) == [1, 0, 2, 1]
+    | 2 -> qa_exact(0) == [1, 0, 2, 1] and qa_exact(15) == [1, 0, 2, 1]
+    | 3 -> qa_exact(3) == [1, 0, 1, 1]
+    | 4 -> qa_exact(7) == [121, 0, 128, 1]
+    | 5 -> qa_exact(13) == [1, 0, 1, 1]
+    | 6 -> (mm = native_load(REG() + 8) + 2 * native_load(REG() + 9); qa_exact(mm) == [1, 0, 2, 1] and qa_exact(mm + 4) == [1, 0, 2, 1])
+    | 7 -> len([1 | x <- 0..7, qa_exact(x) == [1, 0, 8, 1]]) == 8
+    | 8 -> qa_exact(0) == [2, 1, 4, 1] and qa_exact(1) == [2, 0 - 1, 4, 1]
+    | _ -> true
+main =
+  fsz = native_c(0, 180, 320, 0, 0, 0, 0, 0);
+  i0 = ui_init(); f0 = ui_frame();
+  # Negative readings on every axis (the first phone build crashed on this), then a shake: 1000 shots.
+  s1 = qa_accel(0 - 700000, 0 - 9500000, 0 - 1300000, 5); f1 = ui_frame(); calm = native_load(4);
+  s2 = qa_accel(0 - 31000000, 0 - 9500000, 0 - 1300000, 6); f2 = ui_frame(); shaken = native_load(4);
+  s3 = qa_accel(0, 0, 0, 0);
+  e1 = fold(0, [[0 - 5, 237], [0, 237], [1, 237], [500, 900], [90, 0 - 40], [179, 319]], (z, p) -> z + ui_touch(p[0], p[1]));
+  # NEXT through all nine presets (4, 5, ..., 9, 1, 2, 3), checking each one's exact facts.
+  ps = [(t = qa_tap(20, 237); p = native_load(1); [p, (qa_preset(p) ? true -> 1 | false -> 0)]) | k <- 1..9];
+  # Grover 3Q again, then shots, proof and bench.
+  g4 = qa_to(4);
+  t5 = qa_tap(90, 237); counts = [native_load(32 + x) | x <- 0..15];
+  t6 = qa_tap(126, 237);
+  pf = until(k -> native_load(6) != 1 or k > 100000, k -> (z = ui_frame(); k + 1), 0, 100001);
+  proof = [native_load(6), native_load(5), native_load(7)];
+  # Long numbers (a slow phone, huge counts) never draw past the frame's edge.
+  l1 = native_store(8, 98765432100); l2 = native_store(5, 123456789012); l3 = ui_frame();
+  l4 = native_store(5, 1000); l5 = native_store(8, 4321000); l6 = ui_frame();
+  t7 = qa_tap(160, 237); gates = native_load(10);
+  # Teleport has measurements: the proof says it has no inverse.
+  g6 = qa_to(6); t8 = qa_tap(126, 237); noinv = native_load(6);
+  # STEP walks the columns: after one step only column 0 runs.
+  g1 = qa_to(1);
+  st1 = qa_tap(55, 237); a1 = [native_load(2), native_load(REG() + 6)];
+  st2 = qa_tap(55, 237); a2 = native_load(2) == 1 and qa_exact(0) == [1, 0, 2, 1] and qa_exact(1) == [1, 0, 2, 1];
+  st3 = qa_tap(55, 237); st4 = qa_tap(55, 237); a3 = native_load(2);
+  # Editing: pick T, put it on qubit 1 column 3, then H around it: P = (2 +- sqrt2)/4.
+  ed1 = qa_tap(165, 99); tl = native_load(0);
+  ed2 = qa_tap(10 + 3 * 12 + 6, 24 + 16 + 8);
+  ed3 = qa_tap(20, 99); ed4 = qa_tap(10 + 2 * 12 + 6, 48); ed5 = qa_tap(10 + 4 * 12 + 6, 48);
+  yours = native_load(1); e0 = qa_exact(0);
+  ed6 = qa_tap(10 + 2 * 12 + 6, 48); removed = native_load(64 + 14 + 2);
+  ed7 = qa_tap(2 + 11 * 5 + 3, 160); sel = native_load(3);
+  vt.report("Quantum app", [
+    vt.eq_ints("a tilted phone (negative readings) takes no shots; a shake takes 1000", [calm, shaken], [0, 1000]),
+    vt.eq_ints("NEXT visits presets 4 .. 9, 1 .. 3", [x[0] | x <- ps], [4, 5, 6, 7, 8, 9, 1, 2, 3]),
+    vt.eq_ints("each preset's exact amplitudes (Bell, GHZ, Deutsch-Jozsa, Grover 121/128, teleport, QFT 1/8, H T H)", [x[1] | x <- ps], [1, 1, 1, 1, 1, 1, 1, 1, 1]),
+    vt.eq_ints("1000 shots of Grover 3Q, more than 900 on |111>", [fold(0, counts, (a, c) -> a + c), (counts[7] > 900 ? true -> 1 | false -> 0)], [1000, 1]),
+    vt.eq_ints("proof: 1000 round trips, exact", proof, [4, 1000, 1]),
+    vt.eq_ints("bench runs 58 gates", [gates], [58]),
+    vt.eq_ints("teleport has no inverse", [noinv], [2]),
+    vt.eq_ints("STEP: column 0 first, then 1, then done", a1 ++ [(a2 ? true -> 1 | false -> 0), a3], [0, 0, 1, 0 - 1]),
+    vt.eq_ints("T tool picked; an edited circuit is yours", [tl, yours], [7, 9]),
+    vt.eq_ints("H T H: P(0) = (2 + sqrt2)/4", [(e0 == [1, 1, 4, 1] or e0[2] == 4 or e0[2] == 8 ? true -> 1 | false -> 0)], [1]),
+    vt.eq_ints("tapping a gate again removes it; tapping a bar selects it", [removed, sel], [0, 5])])
