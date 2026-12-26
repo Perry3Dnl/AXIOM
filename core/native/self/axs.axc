@@ -2126,7 +2126,9 @@ aimports() : Seq[Imp] =
    imp(4, "glVertexAttribIPointer", 0), imp(4, "glEnableVertexAttribArray", 0), imp(4, "glDepthFunc", 0), imp(4, "glDepthMask", 0),
    imp(4, "glColorMask", 0), imp(4, "glUniform1iv", 0), imp(4, "glFinish", 0), imp(4, "glFlush", 0), imp(4, "glGenFramebuffers", 0),
    imp(4, "glBindFramebuffer", 0), imp(4, "glFramebufferTexture2D", 0), imp(4, "glBlendFuncSeparate", 0), imp(4, "glReadPixels", 0),
-   imp(4, "glDisableVertexAttribArray", 0)]
+   imp(4, "glDisableVertexAttribArray", 0),
+   imp(2, "ASensorManager_getInstance", 0), imp(2, "ASensorManager_getDefaultSensor", 0), imp(2, "ASensorManager_createEventQueue", 0),
+   imp(2, "ASensorEventQueue_registerSensor", 1), imp(2, "ASensorEventQueue_disableSensor", 1), imp(2, "ASensorEventQueue_getEvents", 0)]
 apage() = 16384
 atext() = 16384
 arw() = 32768

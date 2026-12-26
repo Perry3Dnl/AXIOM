@@ -1,0 +1,117 @@
+# Hosted adb checks of AXIOM Quantum on an Android emulator: finds the 180x320 frame on screen, taps
+# the real buttons and reads pixels back (bars, the PROOF result line, the saved circuit file).
+# Built on top of axui's definitions (for its small helpers):
+#   sh ui/axui/build.sh --program ui/apps/quantum/check_emulator.axc build/check_quantum
+#   qemu-aarch64 build/check_quantum        (from the repository root, with adb on the PATH)
+# Screens are read as raw RGBA (adb shell screencap), only the rows a check needs.
+# Replaces ui/apps/quantum/check_emulator.py.
+QkP = {exit:I, out:Text}
+qk_sh(args:Seq[Text]) : QkP = (run_process("/usr/bin/env", args, "") ? r -> {exit: r.exit, out: r.out} | !Parse -> {exit: 0 - 2, out: ""})
+qk_adb(args:Seq[Text]) : QkP = qk_sh(["adb"] ++ args)
+qk_pkg() : Text = "nl.perry3d.axiom.quantum"
+qk_sleep(t:Text) : N = (r = qk_sh(["sleep", t]); 0)
+qk_fw() : I = 180
+qk_fh() : I = 320
+qk_rgb(v:I) : Rgb = [band(v, 255) as N, band(shr(v, 8), 255) as N, band(shr(v, 16), 255) as N]
+qk_bg() : Rgb = qk_rgb(4280227600)
+qk_panel() : Rgb = qk_rgb(4281673500)
+qk_danger() : Rgb = qk_rgb(4286219766)
+qk_accent() : Rgb = qk_rgb(4294490475)
+qk_track() : Rgb = qk_rgb(4283648065)
+# Rows y0 .. y0 + h - 1 of a screen w wide; off is where the first of them starts in b.
+QImg = {w:N, h:N, y0:I, off:N, b:Bytes}
+QGeo = {ox:I, oy:I, s:I, w:I, off:I}
+qk_u32(b:Bytes, i:N) : N = (b[i] as N) + (b[i + 1] as N) * 256 + (b[i + 2] as N) * 65536 + (b[i + 3] as N) * 16777216
+qk_shot() : QImg =
+  r1 = qk_adb(["shell", "screencap", "/sdcard/axiom-q.raw"]);
+  r2 = qk_adb(["pull", "/sdcard/axiom-q.raw", "build/axiom-q-screen.raw"]);
+  b = @Bytes["build/axiom-q-screen.raw"];
+  need len(b) >= 16 !Io;
+  w = qk_u32(b, 0); h = qk_u32(b, 4);
+  need len(b) >= w * h * 4 !Io;
+  {w: w, h: h, y0: 0, off: (len(b) - w * h * 4) as N, b: b}
+# Frame rows r0 .. r1 - 1 only, cut out on the device.
+qk_rows(g:QGeo, r0:I, r1:I) : QImg =
+  a = mx(0, g.oy + r0 * g.s); n = mx(1, (r1 - r0) * g.s);
+  q1 = qk_adb(["shell", "screencap", "/sdcard/axiom-q.raw"]);
+  q2 = qk_adb(["shell", "dd", "if=/sdcard/axiom-q.raw", "of=/sdcard/axiom-q-part.raw", "bs=4", "skip=" ++ txt(num(g.off // 4 + a * g.w)), "count=" ++ txt(num(n * g.w))]);
+  q3 = qk_adb(["pull", "/sdcard/axiom-q-part.raw", "build/axiom-q-part.raw"]);
+  b = @Bytes["build/axiom-q-part.raw"];
+  {w: g.w as N, h: (len(b) // (g.w * 4)) as N, y0: a, off: 0, b: b}
+qk_save(name:Text) : N =
+  r1 = qk_adb(["shell", "screencap", "-p", "/sdcard/axiom-q.png"]);
+  r2 = qk_adb(["pull", "/sdcard/axiom-q.png", name]);
+  0
+qk_at(im:QImg, X:I, Y:I) : Rgb =
+  inb = X >= 0 and Y >= im.y0 and X < im.w and Y < im.y0 + im.h;
+  i = inb ? true -> (im.off + ((Y - im.y0) * im.w + X) * 4) as N | false -> 0;
+  inb ? true -> [(im.b[i] as N), (im.b[i + 1] as N), (im.b[i + 2] as N)] | false -> [999, 999, 999]
+qk_px(im:QImg, g:QGeo, x:I, y:I) : Rgb = qk_at(im, g.ox + x * g.s + g.s // 2, g.oy + y * g.s + g.s // 2)
+qk_fits(im:QImg, g:QGeo) : B =
+  len([1 | p <- [[1, 1], [qk_fw() - 2, 1], [1, 222], [qk_fw() - 2, 222]], qk_px(im, g, p[0], p[1]) == qk_bg()]) == 4 and qk_px(im, g, 1, 260) == qk_panel()
+qk_locate(im:QImg) : Seq[QGeo] =
+  top = mn(im.w // qk_fw(), im.h // qk_fh());
+  [g | k <- 0..top - 1, s <- [top - k], ox <- [(im.w - qk_fw() * s) // 2], oy <- 0..im.h - qk_fh() * s,
+       g <- [{ox: ox, oy: oy, s: s, w: im.w, off: im.off}], qk_fits(im, g)]
+qk_findgeo(fuel:N) : Seq[QGeo] =
+  fuel ? 0 -> ([] : Seq[QGeo])
+       | m -> (im = qk_shot(); gs = qk_locate(im); len(gs) > 0 ? true -> [gs[0]] | false -> (z = qk_sleep("4"); qk_findgeo(m - 1)))
+qk_tap(g:QGeo, x:I, y:I) : N =
+  r = qk_adb(["shell", "input", "tap", txt(num(g.ox + x * g.s + g.s // 2)), txt(num(g.oy + y * g.s + g.s // 2))]);
+  0
+# What to wait for: kind 0 bar i filled at row y; 1 the 7 rows from y hold colour col; 2 bars 0..7
+# filled and bar 8 not, at row y; 3 pixel (x, y) is col.
+QCond = {kind:N, i:I, x:I, y:I, col:Rgb, what:Text}
+qk_filled(im:QImg, g:QGeo, i:I, y:I) : B = (c = qk_px(im, g, 2 + i * 11 + 5, y); c != qk_panel() and c != qk_track() and c != qk_bg())
+qk_line(im:QImg, g:QGeo, y:I) : Seq[Rgb] = [qk_px(im, g, x, yy) | x <- 4..175, yy <- y..y + 6]
+qk_holds(im:QImg, g:QGeo, c:QCond) : B =
+  c.kind ? 0 -> qk_filled(im, g, c.i, c.y)
+         | 1 -> len([1 | p <- qk_line(im, g, c.y), p == c.col]) > 0
+         | 2 -> len([1 | i <- 0..7, qk_filled(im, g, i, c.y)]) == 8 and not qk_filled(im, g, 8, c.y)
+         | _ -> qk_px(im, g, c.x, c.y) == c.col
+qk_wait(fuel:N, g:QGeo, c:QCond) : Seq[QImg] =
+  fuel ? 0 -> (s = qk_save("quantum-failed.png"); >Out "not reached: " ++ c.what ++ "\n"; ([] : Seq[QImg]))
+       | m -> (im = qk_rows(g, c.y, c.y + 8); qk_holds(im, g, c) ? true -> [im] | false -> (z = qk_sleep("0.3"); qk_wait(m - 1, g, c)))
+qk_bar(i:I, y:I, what:Text) : QCond = {kind: 0, i: i, x: 0, y: y, col: qk_bg(), what: what}
+qk_steps(g:QGeo) : B =
+  w1 = qk_wait(120, g, qk_bar(3, 205, "Grover 2Q: all probability on |11>"));
+  a1 = len(w1) > 0 and qk_px(w1[0], g, 2 + 5, 200) == qk_panel();
+  s1 = qk_save("quantum-grover2.png");
+  t2 = qk_tap(g, 20, 237);
+  a2 = a1 and len(qk_wait(120, g, qk_bar(7, 136, "Grover 3Q: 121/128 on |111>"))) > 0;
+  s2 = qk_save("quantum-grover3.png");
+  t3 = qk_tap(g, 92, 237); z3 = qk_sleep("1.5"); s3 = qk_save("quantum-shots.png");
+  t4 = qk_tap(g, 128, 237);
+  w4 = qk_wait(400, g, {kind: 1, i: 0, x: 0, y: 276, col: qk_accent(), what: "proof finished"});
+  a4 = a2 and len(w4) > 0 and len([1 | p <- qk_line(w4[0], g, 276), p == qk_danger()]) == 0;
+  s4 = qk_save("quantum-proof.png");
+  t5 = qk_tap(g, 164, 237); z5 = qk_sleep("3"); s5 = qk_save("quantum-bench.png");
+  t6 = fold(0, 1..3, (z, k) -> z + qk_tap(g, 20, 237) + qk_sleep("0.6"));
+  w7 = qk_wait(120, g, {kind: 2, i: 0, x: 0, y: 205, col: qk_bg(), what: "QFT: 8 equal bars"});
+  cs = len(w7) > 0 ? true -> [qk_px(w7[0], g, 2 + i * 11 + 5, 205) | i <- 0..7] | false -> ([] : Seq[Rgb]);
+  a7 = a4 and len(cs) == 8 and len([1 | i <- 0..7, j <- 0..7, i < j, cs[i] == cs[j]]) == 0;
+  s7 = qk_save("quantum-qft.png");
+  # Edit: pick X, put it on qubit 3 column 13: the circuit is saved to file 1.
+  t8 = qk_tap(g, 46, 99); z8 = qk_sleep("0.4"); t9 = qk_tap(g, 11 + 13 * 12 + 6, 24 + 3 * 16 + 8); z9 = qk_sleep("1");
+  xs = {kind: 3, i: 0, x: 11 + 13 * 12 + 6, y: 24 + 3 * 16 + 4, col: qk_accent(), what: "X placed"};
+  a9 = a7 and len(qk_wait(20, g, xs)) > 0;
+  s9 = qk_save("quantum-edited.png");
+  r10 = qk_sh(["sh", "-c", "adb exec-out run-as " ++ qk_pkg() ++ " cat files/1.axw > build/quantum-1.axw"]);
+  sv = @Bytes["build/quantum-1.axw"];
+  a10 = a9 and len(sv) >= 58 * 8 and fold(0, [7, 6, 5, 4, 3, 2, 1, 0], (v, k) -> v * 256 + (sv[k] as I)) == 7701;
+  m10 = (>Out (a9 and not a10 ? true -> "not reached: circuit saved in files/1.axw\n" | false -> ""); 0);
+  r11 = qk_adb(["shell", "am", "force-stop", qk_pkg()]);
+  r12 = qk_sh(["timeout", "60", "adb", "shell", "am", "start", "-W", "-n", qk_pkg() ++ "/android.app.NativeActivity"]);
+  a12 = a10 and len(qk_wait(120, g, {kind: 3, i: 0, x: xs.x, y: xs.y, col: qk_accent(), what: "restart keeps the edited circuit"})) > 0;
+  s12 = qk_save("quantum-restarted.png");
+  a12
+main =
+  mk = qk_sh(["mkdir", "-p", "build"]);
+  # A phone lying at an angle: negative readings on every axis (this crashed the first build).
+  e = qk_adb(["emu", "sensor", "set", "acceleration", "-0.7:-9.5:-1.3"]);
+  gs = qk_findgeo(15);
+  >Out (len(gs) > 0 ? true -> "app frame found: scale " ++ txt(num(gs[0].s)) ++ " at " ++ txt(num(gs[0].ox)) ++ "," ++ txt(num(gs[0].oy)) ++ "\n" | false -> "not reached: app frame on screen\n");
+  need len(gs) > 0 !Failed;
+  passed = qk_steps(gs[0]);
+  need passed !Failed;
+  >Out "PASS AXIOM Quantum on Android: Grover 2Q and 3Q, shots, proof, bench, QFT phases, circuit edit saved and kept over a restart\n"

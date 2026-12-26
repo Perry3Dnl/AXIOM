@@ -2298,7 +2298,7 @@ apparg() : Seq[Bs] =
 # A program whose ui_touch takes (x, y, phase) gets every touch there instead (phases as the host
 # gives them). --wrap SRC [--with FILE]... --frame WxH does the same for a hand-written UI program (the FILEs
 # first, as kernels it builds on). Repin the header when axiom.game.android changes.
-androidpin() : Text = "axiom.game.android#7f88fdd893ef0644"
+androidpin() : Text = "axiom.game.android#8d2836e863fbb8ae"
 androiddriver(fw:I, fh:I, mv:B, cn:B, t3:B) : Bs =
   lns((t3 ? true -> [tb("android_touch(g:I,x:I,y:I,ph:I) : I = (z = ui_touch(x,y,ph); g)")] | false -> [tb("android_touch(g:I,x:I,y:I,ph:I) : I ="), tb("  ph ?"),
        (mv ? true -> tb("    0 -> (m = g+1; z = ui_move(x,y,m); m) |") | false -> tb("    0 -> g+1 |")),
@@ -2335,6 +2335,12 @@ axwfiles(dir:Bs) : Bs =
        tb("  bs = [axw_byte(w, k) | w <- nw, k <- 0..7];"), tb("  d = make_dir(axw_dir()) ? u -> 1 | !Io -> 0;"),
        tb("  >File[axw_path(f)] bs ? u -> 1 | !Io -> 0"),
        tb("axw_file_delete(f:I) : I = remove_file(axw_path(f)) ? u -> 1 | !Io -> 0")]) ++ [10]
+# Sensor calls go to the host (droid.sensor_on, droid.sensor), whose effect is >Platform: a
+# definition that declares @Sensor declares >Platform instead.
+sensoreff(s:Bs) : Bs =
+  joinb([(len(l) > 0 and l[0] != 32 and l[0] != 35 and wt_in(l, tb("@Sensor")) ?
+            true -> (wt_in(l, tb(">Platform")) ? true -> replk(l, tb(" @Sensor"), nob()) | false -> replk(l, tb("@Sensor"), tb(">Platform"))) | false -> l) | l <- splitb(s, 10)], [10])
+wt_in(s:Bs, k:Bs) : B = len(replk(s, k, nob())) < len(s)
 # Writing a word reads the file first, so a definition that declares >File also gets @File.
 readeff(s:Bs) : Bs =
   joinb([(len(l) > 0 and l[0] != 32 and l[0] != 35 and len(replk(l, tb(">File"), nob())) < len(l) and len(replk(l, tb("@File"), nob())) == len(l) ?
@@ -2349,9 +2355,11 @@ wrapcmd(path:Bs) : B =
   need ok(len(wh) == 2, tb("<command line>"), 0, tb("--frame takes WxH"), nob()) !Ui;
   src0 = catb([tb(@File[txt(p)]) ++ [10] | p <- optval("--with")]) ++ tb(@File[txt(path)]);
   fl = replk(src0, tb("device_file_"), tb("axw_file_"));
+  sn = replk(replk(src0, tb("device_sensor_on("), tb("droid.sensor_on(")), tb("device_sensor("), tb("droid.sensor("));
   pkgs = optval("--package"); fdirs = optval("--files");
   dir = len(fdirs) > 0 ? true -> fdirs[0] | false -> tb("/data/data/") ++ (len(pkgs) > 0 ? true -> pkgs[0] | false -> tb("nl.perry3d.axiom.ui.nativeapp")) ++ tb("/files");
-  src = fl == src0 ? true -> src0 | false -> readeff(fl) ++ [10] ++ axwfiles(dir);
+  fl2 = (sn == src0 ? true -> fl | false -> sensoreff(replk(replk(fl, tb("device_sensor_on("), tb("droid.sensor_on(")), tb("device_sensor("), tb("droid.sensor("))));
+  src = fl == src0 ? true -> fl2 | false -> readeff(fl2) ++ [10] ++ axwfiles(dir);
   out = androidsrc(src, decnum(wh[0]), decnum(wh[1]));
   outs = optval("-o");
   need ok(len(outs) > 0, tb("<command line>"), 0, tb("--wrap needs -o OUT"), nob()) !Ui;
