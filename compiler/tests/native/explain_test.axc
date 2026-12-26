@@ -1,0 +1,29 @@
+# axcheck --explain: a refusal is followed by how the thing is written in EXONOMS, for people and
+# models that know other languages better. Without the option the messages stay as they are.
+# Run from the repository root (axiom-test does).
+t => axiom.test#fffa9012b3381fdb >Out
+P = {exit:I, out:Text, err:Text}
+arm(qemu:B, args:Seq[Text]) : P = run_process("/usr/bin/env", (qemu ? true -> ["qemu-aarch64"] | false -> []) ++ ["tools/test/build/axcheck"] ++ args, "")
+says(qemu:B, f:Text, opts:Seq[Text], line:Text) : Seq[Text] =
+  >File[f] line ++ "\nmain = >Out \"a\"\n";
+  [(slice(l, 0, 19) == "  how to write it: " ? true -> slice(l, 19, len(l)) | false -> "refused") | l <- split(arm(qemu, opts ++ [f]).out, '\n'), len(l) > 19]
+Case = {line:Text, tip:Text}
+cases() : Seq[Case] = [
+  {line: "f(x:N) : N = if x > 1 then 1 else 2", tip: "EXONOMS has no if. A choice is: test ? true -> A | false -> B"},
+  {line: "f(x:N) : N = let y = x + 1 in y", tip: "EXONOMS has no let or where. Name a value with: name = value; and end with the result."},
+  {line: "f(x:N) : B = x > 1 && x < 5", tip: "Write and, or, not."},
+  {line: "f(x:N) : N =\n  g(y:N) : N = y + 1;\n  g(x)", tip: "A function cannot stand inside another function. Put it above, at the beginning of a line."},
+  {line: "f(x:N) : N = x > 1 ? true -> y = x + 1; y | false -> 0", tip: "Steps after -> go in parentheses: true -> (a = 1; a + 2) | false -> 0"},
+  {line: "ok(x:N) : N = x\nf(x:N) : N = x > 1", tip: "A test gives B, not N. Declare : B, and use it as: test ? true -> A | false -> B"},
+  {line: "f(xs:Seq[N]) : Seq[N] = xs[1..]", tip: "A list without its first element: slice(xs, 1, len(xs))"},
+  {line: "f(xs:Seq[N]) : B = xs == \"abc\"", tip: "\"abc\" is a Text. For bytes write enc(Utf8, \"abc\")"}]
+main =
+  qemu = run_process("/usr/bin/uname", ["-m"], "").out != "aarch64\n";
+  work = split(run_process("/usr/bin/mktemp", ["-d"], "").out, '\n')[0];
+  f = work ++ "/a.axc";
+  told = [says(qemu, f, ["--explain"], c.line) | c <- cases()];
+  plain = says(qemu, f, [], cases()[0].line);
+  z = run_process("/usr/bin/rm", ["-r", work], "");
+  t.report("axcheck --explain",
+    [t.eq_text("tip " ++ enc(Dec, k + 1), len(told[k]) > 1 ? true -> told[k][1] | false -> "", cases()[k].tip) | k <- 0..len(cases()) - 1, k < len(told)] ++
+    [t.eq_int("without the option only the refusal", len(plain), 1)])

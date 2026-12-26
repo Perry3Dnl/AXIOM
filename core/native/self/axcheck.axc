@@ -3431,18 +3431,18 @@ atmain(av:Seq[Text], cwd:Seq[N], path:Text) =
     len(err) > 0 ? true -> (need false !Rejected; 0) | false -> 0))
 # ============================================================== main
 usage() : Text =
-  "usage: axcheck [--path=DIR]... [--modules=DIR] [--cwd=DIR] [--hints=FILE] source.axc\n" ++
+  "usage: axcheck [--path=DIR]... [--modules=DIR] [--cwd=DIR] [--hints=FILE] [--explain] source.axc\n" ++
   "       axcheck --modules\n" ++
   "       axcheck --list-modules [--path=DIR]... [--cwd=DIR]\n" ++
   "       axcheck --interface [--path=DIR]... module.axc | NAME (a module or a whole namespace)\n" ++
   "       axcheck --at=LINE:COL [--path=DIR]... [--modules=DIR] [--registry=FILE] source.axc (JSON: what can be written there)\n"
 
-# 0 position, 1 known --opt=value, 2 bare --modules, 3 unknown --flag, 4 --list-modules, 5 --interface.
+# 0 position, 1 known --opt=value or --explain, 2 bare --modules, 3 unknown --flag, 4 --list-modules, 5 --interface.
 haspre(b:Seq[N], p:Seq[N]) = len(b) >= len(p) and slice(b, 0, len(p)) == p
 argkind(a:Text) : N =
   b = tb(a);
   (len(b) > 1 and b[0] == 45 and b[1] == 45 ? true ->
-     (haspre(b, tb("--path=")) or haspre(b, tb("--modules=")) or haspre(b, tb("--cwd=")) or haspre(b, tb("--hints=")) or haspre(b, tb("--at=")) or haspre(b, tb("--registry=")) ? true -> 1 | false ->
+     (haspre(b, tb("--path=")) or haspre(b, tb("--modules=")) or haspre(b, tb("--cwd=")) or haspre(b, tb("--hints=")) or haspre(b, tb("--at=")) or b == tb("--explain") or haspre(b, tb("--registry=")) ? true -> 1 | false ->
       (b == tb("--modules") ? true -> 2 | false ->
        (b == tb("--list-modules") ? true -> 4 | false -> (b == tb("--interface") ? true -> 5 | false -> 3))))
    | false -> 0)
@@ -3563,16 +3563,69 @@ main =
               home: dirp(absp(cwd, tb(path))), cwd: cwd, roots: roots, shown: [(len(cwd) > 0 ? true -> absp(cwd, r) | false -> r) | r <- roots],
               pre: [x.name | x <- spc(pre).defs]};
        lr = loadm(64, ls0, normp(tb(path)), bs, true, ([] : Seq[Seq[N]]), ([] : Seq[N]));
-       len(lr.ls.err) > 0 ? true -> (>Out path ++ ": " ++ txt(lr.ls.err) ++ "\n"; need false !Rejected; 0) | false ->
+       len(lr.ls.err) > 0 ? true -> (>Out path ++ ": " ++ txt(lr.ls.err) ++ "\n" ++ txt(plainly(av, bs, lr.ls.err)); need false !Rejected; 0) | false ->
        (len(lr.ls.skip) > 0 ? true -> (>Out path ++ ": not checked by axcheck yet: " ++ txt(lr.ls.skip) ++ "\n"; need false !Rejected; 0) | false ->
         (pc = link(lr.ls, pre);
          g = analyse(pc, true);
-         len(g.err) > 0 ? true -> (>Out path ++ ": " ++ txt(g.err) ++ "\n"; need false !Rejected; 0) | false ->
+         len(g.err) > 0 ? true -> (>Out path ++ ": " ++ txt(g.err) ++ "\n" ++ txt(plainly(av, bs, g.err)); need false !Rejected; 0) | false ->
          (len(g.skip) > 0 ? true -> (>Out path ++ ": not checked by axcheck yet: " ++ txt(g.skip) ++ "\n"; need false !Rejected; 0) | false ->
           (>Out txt([b | w <- g.warns, not ishint(w), b <- tb(path) ++ tb(": warning: ") ++ w ++ [10]]);
            hp = opt(av, "--hints=");
            (len(hp) > 0 ? true -> (>File[txt(hp)] txt(tb("sites ") ++ tb(enc(Dec, rootsites(pc))) ++ [10] ++ [b | w <- g.warns, ishint(w), b <- slice(w, 1, len(w)) ++ [10]]); 0) | false -> 0);
            0))))))))))))
+
+# ============================================================== --explain
+# What the checker's refusal means for someone who knows other languages: the line that is refused
+# shows which habit it was, and the tip gives the EXONOMS form. At most two.
+has(bs:Seq[N], p:Seq[N]) : B = len([1 | i <- 0..len(bs) - len(p), slice(bs, i, i + len(p)) == p]) > 0
+isletter(b:N) : B = (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95
+hasword(l:Seq[N], w:Text) : B =
+  p = tb(w);
+  len([1 | i <- 0..len(l) - len(p), slice(l, i, i + len(p)) == p, i == 0 or not isletter(at(l, (i > 0 ? true -> i - 1 | false -> 0))), not isletter(at(l, i + len(p)))]) > 0
+anyword(l:Seq[N], ws:Seq[Text]) : B = len([1 | w <- ws, hasword(l, w)]) > 0
+# A line inside a function that begins with a function of its own: spaces, a name, "(" and ") :".
+nested(l:Seq[N]) : B = at(l, 0) == 32 and has(l, tb(") : ")) and has(l, tb(" = ")) and not has(l, tb("->"))
+Tip = {on:B, says:Text}
+tips(msg:Seq[N], l:Seq[N]) : Seq[N] =
+  m = p -> has(msg, tb(p));
+  t = p -> has(l, tb(p));
+  all = [
+    {on: anyword(l, ["if", "then", "else"]), says: "EXONOMS has no if. A choice is: test ? true -> A | false -> B"},
+    {on: anyword(l, ["let", "where"]), says: "EXONOMS has no let or where. Name a value with: name = value; and end with the result."},
+    {on: anyword(l, ["case", "of", "match", "with"]), says: "EXONOMS has no case or match. A choice is: test ? true -> A | false -> B"},
+    {on: anyword(l, ["in"]), says: "EXONOMS has no in. Is x in xs: len([1 | y <- xs, y == x]) > 0. Every x of xs: [x | x <- xs]"},
+    {on: t("\\") or anyword(l, ["foldl", "foldr", "reduce", "map", "filter"]), says: "To go through a list: [x + 1 | x <- xs, x > 3], or with a memory: fold(start, xs, (s, x) -> next)"},
+    {on: t("&&") or t("||") or t("!("), says: "Write and, or, not."},
+    {on: t("..]"), says: "A list without its first element: slice(xs, 1, len(xs))"},
+    {on: nested(l) and (m("expected 'name', found '='") or m("must end with an expression")), says: "A function cannot stand inside another function. Put it above, at the beginning of a line."},
+    {on: not nested(l) and m("expected 'name', found '='"), says: "Steps after -> go in parentheses: true -> (a = 1; a + 2) | false -> 0"},
+    {on: m("found '!'"), says: "Write not x, or a != b."},
+    {on: anyword(l, ["for", "do", "while"]), says: "EXONOMS has no for or while. Every x of xs: [x + 1 | x <- xs, x > 3], or with a memory: fold(start, xs, (s, x) -> next)"},
+    {on: m("which is not within the declared") and m("result is {"), says: "A fold gives its whole memory; take one field of it: fold(start, xs, (s, x) -> next).best"},
+    {on: m("must end with an expression"), says: "Separate steps with ; and end with the result."},
+    {on: m("result is B"), says: "A test gives B, not N. Declare : B, and use it as: test ? true -> A | false -> B"},
+    {on: m("pattern True is outside") or m("pattern False is outside"), says: "What stands before ? is a number here, not a test. Let the function return B, for example: empty(xs:Seq[N]) : B = len(xs) < 1"},
+    {on: m("result is I"), says: "A difference or -1 can be negative (I). Test first: a >= b ? true -> a - b | false -> 0. For not found use an empty list, not -1."},
+    {on: m("not proven >= 0") or m("not proven < len"), says: "Prove the index with a test on the same list: len(xs) < 1 ? true -> 0 | false -> xs[len(xs) - 1], or take the elements with [x | x <- xs]"},
+    {on: m("only a header alias can be called"), says: "There are no methods. Call a function: len(xs), slice(xs, 0, 2), fold(start, xs, (s, x) -> next), or write a list: [x | x <- xs, x > 3]"},
+    {on: t("=>"), says: "A step of a fold is written (s, x) -> next, with ->"},
+    {on: m("unknown type"), says: "The types are N, I, B (true or false), Text, Seq[...] and the records of the program."},
+    {on: m("expected ')', found '→'"), says: "A parameter cannot be a function. Write the test inside a list: [x | x <- xs, x > 3]"},
+    {on: m("unknown capability"), says: "That function does not exist. There are len, slice, sum, sort, fold and the functions of the program; write the rest as a list: [x | x <- xs, x > 3]"},
+    {on: m("defined twice"), says: "Give every definition once, and leave out those the program already has."},
+    {on: m("with Text") or m("and Text") or m("got Text"), says: "\"abc\" is a Text. For bytes write enc(Utf8, \"abc\")"},
+    {on: m("found ':'"), says: "A choice is: test ? true -> A | false -> B"},
+    {on: m("names a capability"), says: "That name is already a function. Give your value another name."}];
+  on = [x.says | x <- all, x.on];
+  [b | k <- 0..len(on) - 1, k < 2, b <- tb("  how to write it: ") ++ tb(on[k]) ++ [10]]
+# The tips for a refusal "line L:C: ..." of this source, for people and models that know other languages better.
+plainly(av:Seq[Text], bs:Seq[N], err:Seq[N]) : Seq[N] =
+  len([1 | a <- av, a == "--explain"]) < 1 or not haspre(err, tb("line ")) ? true -> ([] : Seq[N]) | false ->
+  (n = fold({n: 0, go: true}, slice(err, 5, len(err)), (s, b) -> (s.go and b >= 48 and b <= 57 ? true -> {n: s.n * 10 + (b >= 48 ? true -> b - 48 | false -> 0), go: true} | false -> {n: s.n, go: false})).n;
+   breaks = [i | i <- 0..len(bs) - 1, bs[i] == 10];
+   lo = (n < 2 ? true -> 0 | false -> (k = n - 2; k < len(breaks) ? true -> breaks[k] + 1 | false -> len(bs)));
+   hi = (n < 1 ? true -> 0 | false -> (k = n - 1; k < len(breaks) ? true -> breaks[k] | false -> len(bs)));
+   tips(err, lo <= hi ? true -> slice(bs, lo, hi) | false -> ([] : Seq[N])))
 # The value of an option --name=value (the last one), or [].
 optof(a:Text, pre:Text) : Seq[N] = (b = tb(a); p = tb(pre); len(b) > len(p) and slice(b, 0, len(p)) == p ? true -> slice(b, len(p), len(b)) | false -> ([] : Seq[N]))
 opt(av:Seq[Text], pre:Text) : Seq[N] = fold(([] : Seq[N]), av, (o, a) -> (x = optof(a, pre); len(x) > 0 ? true -> x | false -> o))
