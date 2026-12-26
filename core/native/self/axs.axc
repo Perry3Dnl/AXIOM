@@ -594,7 +594,7 @@ norec() = {ok: false, s0: ([] : Seq[Op]), pb: ([] : Seq[Op]), sb: ([] : Seq[Op])
 untilrec(c, s:N, s0, mm, pb, sb) =
   r0 = recfields(s0);
   f0 = r0.fs;
-  len(f0) == 0 or r0.st != 0 or true ? true -> norec() | false ->
+  len(f0) == 0 or r0.st != 0 ? true -> norec() | false ->
   (names = [word(c, s0[q].a as N) | q <- f0];
    sbase = slotmax(s0 ++ mm ++ pb ++ sb, s + 1);
    okuse = slotuses(c, s, names, pb) and slotuses(c, s, names, sb);
