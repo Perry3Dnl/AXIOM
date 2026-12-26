@@ -4,6 +4,8 @@ on:
     paths:
       - 'core/gpu/**'
       - 'compiler/modules/axiom/gpu/**'
+      - 'ui/apps/gpu/**'
+      - 'tools/test/axiom_test.axc'
       - 'core/native/self/axcheck.axc'
       - 'core/native/self/axs.axc'
       - 'compiler/axfacts.py'
@@ -52,4 +54,4 @@ jobs:
       - name: Build the AXIOM tools (seed bootstrap)
         run: sh tools/test/build.sh
       - name: The EXONOMS GPU tests
-        run: tools/test/build/axiom-test core/gpu/tests
+        run: tools/test/build/axiom-test core/gpu/tests ui/apps/gpu

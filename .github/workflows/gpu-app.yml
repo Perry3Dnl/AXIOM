@@ -2,9 +2,12 @@ name: AXIOM GPU test app
 on:
   pull_request:
     paths:
-      - 'core/gpu/**'
-      - 'tools/unicorn_run.py'
+      - 'compiler/modules/axiom/gpu/**'
       - 'ui/apps/gpu/**'
+      - 'ui/axui/**'
+      - 'core/native/self/axs.axc'
+      - 'core/native/self/axcheck.axc'
+      - 'compiler/modules/axiom/game/android.axc'
       - 'ui/platforms/android-native/package.sh'
       - '.github/workflows/gpu-app.yml'
   workflow_dispatch:
@@ -19,14 +22,12 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - name: Engine checks and the app's ARM64 code in Unicorn
+      - name: The Android library (axs with the checker's GPU sites, through axui --wrap) and the emulator check (EXONOMS)
         run: |
-          python3 -m pip install unicorn==2.1.2 pillow==11.3.0 numpy
-          python3 ui/apps/gpu/check_app.py gpu-unicorn
-          python3 core/native/android/direct.py --engine ui/apps/gpu/gpu.axc \
-            --buffer-words 64 --frame 180x320 --fps-cap 30 -o build/libaxiom_native.so \
-            --manifest build/AndroidManifest.xml --package nl.perry3d.axiom.gputest --label "AXIOM GPU Test" --debuggable
-          cat build/AndroidManifest.xml
+          sudo apt-get update -q && sudo apt-get install -y --no-install-recommends qemu-user
+          sh ui/axui/build.sh --android ui/apps/gpu/gpu.axc build/libaxiom_native.so --frame 180x320 --package nl.perry3d.axiom.gputest
+          grep '^G' build/libaxiom_native.axc.hints | cut -c1-60
+          sh ui/axui/build.sh --program ui/apps/gpu/check_emulator.axc build/check_gpu
       - uses: android-actions/setup-android@v4
         with:
           packages: 'platform-tools emulator'
@@ -36,8 +37,7 @@ jobs:
       - name: Package without Gradle, Java sources or a dexer
         run: |
           keytool -genkeypair -keystore ci.jks -storepass android -keypass android -alias ci -keyalg RSA -keysize 2048 -validity 30 -dname CN=AXIOM-CI
-          ui/platforms/android-native/package.sh build/libaxiom_native.so axiom-gpu-test.apk ci.jks build/AndroidManifest.xml
-          python3 ui/platforms/android-native/audit.py axiom-gpu-test.apk
+          ui/platforms/android-native/package.sh build/libaxiom_native.so axiom-gpu-test.apk ci.jks ui/apps/gpu/AndroidManifest.xml
           sha256sum axiom-gpu-test.apk
       - name: Boot hosted Android with ARM64 translation
         env:
@@ -61,12 +61,13 @@ jobs:
           adb logcat -c
           adb install --abi arm64-v8a axiom-gpu-test.apk
           timeout 60 adb shell am start -W -n nl.perry3d.axiom.gputest/android.app.NativeActivity || echo 'am start did not complete'
-          timeout 500 python3 ui/apps/gpu/check_emulator.py
+          timeout 600 qemu-aarch64 build/check_gpu
           if adb logcat -d | grep -i 'AXIOM native fault'; then echo 'native fault'; exit 1; fi
       - name: Collect diagnostics
         if: always()
         run: |
           timeout 10 adb logcat -d > logcat.txt || true
+          grep -E ' (I|W|E) axiom ' logcat.txt | grep -v presented | head -40 || true
           grep -iE 'axiom|linker|dlopen|NativeActivity|FATAL|DEBUG|ANR' logcat.txt | tail -200 || true
       - uses: actions/upload-artifact@v4
         if: always()
@@ -76,7 +77,6 @@ jobs:
           path: |
             axiom-gpu-test.apk
             gpu-*.png
-            gpu-unicorn/*.png
             logcat.txt
             emulator.log
   publish:
