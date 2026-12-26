@@ -1,6 +1,5 @@
 name: AXIOM device interface on Android
-# On demand only: a dispatch, or the 'device' label on a PR. Unit checks run locally
-# (python3 -m unittest discover -s core/native/android).
+# On demand only: a dispatch, or the 'device' label on a PR.
 on:
   pull_request:
     types: [labeled, synchronize]
@@ -17,13 +16,11 @@ jobs:
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
-      - name: Unicorn checks and the device demo library
+      - name: The device demo library (axs, through axui --wrap) and the emulator check (EXONOMS)
         run: |
-          python3 -m pip install unicorn==2.1.2
-          python3 -m unittest discover -s core/native/android -p 'test_*.py'
-          python3 core/native/android/direct.py --engine ui/apps/device/device.axc -o build/libaxiom_native.so \
-            --manifest build/AndroidManifest.xml --package nl.perry3d.axiom.device --label "AXIOM Device" --debuggable
-          cat build/AndroidManifest.xml
+          sudo apt-get update -q && sudo apt-get install -y --no-install-recommends qemu-user
+          sh ui/axui/build.sh --android ui/apps/device/device.axc build/libaxiom_native.so --frame 160x128 --package nl.perry3d.axiom.device
+          sh ui/axui/build.sh --program ui/apps/device/check_emulator.axc build/check_device
       - uses: android-actions/setup-android@v4
         with:
           packages: 'platform-tools emulator'
@@ -33,8 +30,7 @@ jobs:
       - name: Package without Gradle, Java sources or a dexer
         run: |
           keytool -genkeypair -keystore ci.jks -storepass android -keypass android -alias ci -keyalg RSA -keysize 2048 -validity 30 -dname CN=AXIOM-CI
-          ui/platforms/android-native/package.sh build/libaxiom_native.so axiom-device.apk ci.jks build/AndroidManifest.xml
-          python3 ui/platforms/android-native/audit.py axiom-device.apk
+          ui/platforms/android-native/package.sh build/libaxiom_native.so axiom-device.apk ci.jks ui/apps/device/AndroidManifest.xml
       - name: Boot Android with ARM64 translation
         env:
           ANDROID_USER_HOME: ${{ runner.temp }}/android
@@ -56,7 +52,7 @@ jobs:
         run: |
           adb logcat -c
           adb install --abi arm64-v8a axiom-device.apk
-          ui/apps/device/check_emulator.sh
+          timeout 420 qemu-aarch64 build/check_device
       - name: Diagnostics
         if: always()
         run: |
