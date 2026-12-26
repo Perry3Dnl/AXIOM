@@ -1,0 +1,47 @@
+name: Compare axs versions on ARM64
+# Builds the EXONOMS benchmark programs with axs.axc as it was at each given commit and times them on
+# real ARM64 (benchmarks/languages/compare.axc --axs=...), so two compiler versions can be compared on
+# the same machine in one run.
+on:
+  workflow_dispatch:
+    inputs:
+      commits:
+        description: 'Commits whose axs.axc to compare, space separated'
+        required: true
+      work:
+        description: 'Workloads (compare.axc --work)'
+        default: 'queens,matrix'
+      sizes:
+        description: 'Sizes (compare.axc --sizes)'
+        default: '14,512'
+permissions:
+  contents: read
+jobs:
+  ab:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Build the tools and the runner
+        run: |
+          sh tools/test/build.sh
+          sh ui/axui/build.sh --program benchmarks/languages/compare.axc build/compare
+      - name: Time each axs version
+        env:
+          COMMITS: ${{ inputs.commits }}
+          WORK: ${{ inputs.work }}
+          SIZES: ${{ inputs.sizes }}
+        run: |
+          for c in $COMMITS; do
+            git show "$c:core/native/self/axs.axc" > "build/axs-$c.axc"
+            printf '%s\n%s\n' "build/axs-$c.axc" "build/axs-$c" | core/native/self/seed/axs >/dev/null
+            chmod +x "build/axs-$c"
+          done
+          for round in 1 2; do
+            for c in $COMMITS; do
+              build/compare --runs=5 --limit=120 --only=EXONOMS --work="$WORK" --sizes="$SIZES" --axs="build/axs-$c" "build/ab-$c.json"
+              echo "== $c (round $round)"; grep '"workload"' "build/ab-$c.json" | sed 's/, "median_ms".*//'
+            done
+          done
