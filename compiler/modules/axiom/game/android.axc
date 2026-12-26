@@ -132,6 +132,7 @@ h_bgc() = 30
 h_drawn() = 31
 h_rw() = 32
 h_rh() = 33
+h_exact() = 34
 h_loc() = 40
 # Scratch bytes: 0..255 small answers and attribute lists (32-bit words 0..63), 1024 the source
 # pointer (64-bit word 128) and 1040 its length (32-bit word 260), 1280 the 32 slots (32-bit words
@@ -222,7 +223,7 @@ egl_open() =
 gl_make() =
   glsl = mail(9); gn = mail(10);
   vs = shader_text(35633, vertex_src());
-  fs = (glsl == 0 ? true -> 0 | false -> shader_at(35632, glsl, gn));
+  fs = (glsl == 0 or gn <= 0 ? true -> 0 | false -> shader_at(35632, glsl, gn));
   sp = (fs == 0 ? true -> 0 | false -> program(vs, fs));
   dp = program(vs, shader_text(35632, depth_src()));
   qv = shader_text(35633, quad_src());
@@ -235,7 +236,7 @@ gl_make() =
   bt = texture(0);
   h = c6(f_gl_tex_storage(), 3553, 1, 33339, 1024, 192, 0);
   ft = texture(1);
-  ft2 = fold(0, [10241, 10240], (z, pn) -> c3(f_gl_tex_param(), 3553, pn, 9729));
+  ft2 = fold(0, [10241, 10240], (z, pn) -> c3(f_gl_tex_param(), 3553, pn, (hv(h_exact()) == 1 ? true -> 9728 | false -> 9729)));
   k = c5(f_gl_tex_storage(), 3553, 1, 32856, hv(h_fw()), hv(h_fh()));
   l = sethv(h_buftex(), bt); m = sethv(h_frametex(), ft);
   n = c2(f_gl_pixel_store(), 3317, 4);
@@ -254,7 +255,8 @@ card_w() = (hv(h_fw()) * card_h() // hv(h_fh())) // 4 * 4
 # A window came: its buffers get the frame's size (the screen scales them), then a surface on it.
 surface_make(win:I) =
   ww = c1(f_win_w(), win); wh = c1(f_win_h(), win);
-  cw = card_w(); ch = card_h();
+  ex = hv(h_exact()) == 1;
+  cw = (ex ? true -> ww | false -> card_w()); ch = (ex ? true -> wh | false -> card_h());
   same = hv(h_rw()) == cw and hv(h_rh()) == ch;
   a = sethv(h_rw(), cw); b = sethv(h_rh(), ch);
   e = c4(f_win_geometry(), win, cw, ch, 0);
@@ -291,6 +293,15 @@ export start(w:I, h:I) : I !Range >Platform =
   a = sethv(h_looper(), c1(f_looper_prepare(), 1));
   b = say("EXONOMS host started");
   egl_open()
+# Exact mode (start_exact, for apps that draw only their own frame, such as the UI apps axui
+# writes): the card is the whole window and the frame is shown at the largest whole scale that
+# fits, centred, without smoothing, so every frame pixel is a block of screen pixels; touches are
+# given back in frame pixels (outside the frame they fall outside 0 .. w - 1, 0 .. h - 1).
+escale(ww:I, wh:I) : I =
+  efw = hv(h_fw()); efh = hv(h_fh());
+  s = (efw <= 0 or efh <= 0 ? true -> 1 | false -> (ww // efw < wh // efh ? true -> ww // efw | false -> wh // efh));
+  s < 1 ? true -> 1 | false -> s
+eoff(n:I, f:I, s:I) : I = (n - f * s) // 2
 Touch = {x:I, y:I, phase:I}
 Poll = {fresh:B, init:B, w:I, h:I, touches:Seq[Touch]}
 notouch() : Seq[Touch] = []
@@ -304,7 +315,9 @@ event(q:I, ev:I) : Seq[Touch] =
    b = c3(f_queue_finish(), q, ev, 1);
    ww = c1(f_win_w(), hv(h_win())); wh = c1(f_win_h(), hv(h_win()));
    ph = (ac == 0 ? true -> 0 | false -> (ac == 1 ? true -> 1 | false -> (ac == 2 ? true -> 2 | false -> (ac == 3 ? true -> 3 | false -> 9))));
-   ph == 9 or ww == 0 or wh == 0 ? true -> notouch() | false -> [{x: x * hv(h_fw()) // ww, y: y * hv(h_fh()) // wh, phase: ph}])
+   ph == 9 or ww == 0 or wh == 0 ? true -> notouch() | false ->
+   (hv(h_exact()) == 1 ? true -> (sc = escale(ww, wh); [{x: (x - eoff(ww, hv(h_fw()), sc)) // sc, y: (y - eoff(wh, hv(h_fh()), sc)) // sc, phase: ph}])
+    | false -> [{x: x * hv(h_fw()) // ww, y: y * hv(h_fh()) // wh, phase: ph}]))
 Ev = {more:B, got:Seq[Touch]}
 next_event(q:I) : Ev =
   r = c2(f_queue_get(), q, addr_scratch() + 192);
@@ -409,6 +422,31 @@ send_verts(nv:I) =
   d = c4(f_gl_buffer_sub(), 34962, 0, nb, addr_scratch() + 4 * vbase());
   attribs(24)
 # Shows the app's newest frame, as gpu.mjs draw does: state slot 28 >= 0 names a scene not shown yet
+# start, in exact mode (see escale).
+export start_exact(w:I, h:I) : I !Range >Platform = (a = sethv(h_exact(), 1); start(w, h))
+# Exact mode: shows the app's frame as it is now (no scene, the slots are the app's own), at a whole
+# scale, centred on a black card, then naps 16 ms (a software card does not wait for the screen). Answers 1.
+export present() : I !Range >Platform =
+  prw = hv(h_rw()); prh = hv(h_rh()); pfw = hv(h_fw()); pfh = hv(h_fh());
+  psc = escale(prw, prh);
+  a = c4(f_gl_viewport(), 0, 0, prw, prh);
+  b = c1(f_gl_clear(), 16640);
+  d = c1(f_gl_disable(), 2929);
+  e = c1(f_gl_disable(), 3042);
+  g = c4(f_gl_viewport(), eoff(prw, pfw, psc), prh - eoff(prh, pfh, psc) - pfh * psc, pfw * psc, pfh * psc);
+  h = c1(f_gl_active(), 33985);
+  k = c2(f_gl_bind_texture(), 3553, hv(h_frametex()));
+  l = c2(3, 0, 5121); m = c2(3, 1, addr_frame());
+  n = c7(f_gl_tex_sub(), 3553, 0, 0, 0, pfw, pfh, 6408);
+  o = c1(f_gl_use(), hv(h_quad()));
+  p = c2(f_gl_uniform1i(), hv(h_loc() + 6), 1);
+  q = quad(hv(h_quad()));
+  r = c2(f_egl_swap(), hv(h_dpy()), hv(h_surf()));
+  nap = c1(f_usleep(), 16000);
+  pnd = hv(h_drawn()) + 1;
+  s = sethv(h_drawn(), pnd);
+  t = (pnd <= 3 or pnd % 600 == 0 ? true -> say("presented " ++ num(pnd) ++ " frames, scale " ++ num(psc)) | false -> 0);
+  1
 # (0: none), -1 - s once shown; a moving scene (background bit 24) is drawn again every 33 ms with a
 # later clock (slot 27); slot 29 the version of the app's own frame (the same: not copied again).
 # Answers 1 when it drew; with nothing new it naps 8 ms (the loop then runs about as often as a
