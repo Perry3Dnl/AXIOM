@@ -40,6 +40,12 @@ jobs:
         run: |
           set -o pipefail
           python3 benchmarks/languages/compare_arm64.py --runs 3 --limit 120 languages.json | tee languages.jsonl
+      - name: The same comparison with EXONOMS built by axs (benchmarks/languages/compare.axc)
+        shell: bash
+        run: |
+          set -o pipefail
+          sh ui/axui/build.sh --program benchmarks/languages/compare.axc build/compare
+          build/compare --runs=3 --limit=120 --only=EXONOMS,"EXONOMS + EAM",C languages-axs.json | tee languages-axs.jsonl
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -47,3 +53,5 @@ jobs:
           path: |
             languages.json
             languages.jsonl
+            languages-axs.json
+            languages-axs.jsonl
