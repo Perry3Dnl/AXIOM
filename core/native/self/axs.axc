@@ -1781,10 +1781,13 @@ argsat() = bss() + hx("800")
 evalend() = bss() + hx("4001000")
 heapat() = bss() + hx("10000000")
 heapend() = bss() + hx("50000000")
+# The program starts at label 50. When main ends the process ends with exit code 0: exit_group where
+# the program is the whole process (a Linux executable, whose libraries, such as a Vulkan driver, may
+# have started threads of their own), only its own thread in the Android library (import 4 given).
 start(mainlab:I, bud:B) =
   [lab(50)] ++ W([hx("910003FA")] ++ imm64(9, argsat()) ++ [str(26, 9, 0), hx("D15C035A")] ++ imm64(28, evalat()) ++ imm64(25, evalend() - hx("100000")) ++
   imm64(24, heapat()) ++ imm64(23, heapend()) ++
-  (bud ? true -> [movz(9, 16, 2)] ++ imm64(10, 1152921504606846976) ++ [str(10, 9, 2312), str(10, 9, 2344)] | false -> [])) ++ [jbl(mainlab)] ++ W([movz(0, 0, 0), movz(8, 93, 0), svc()])
+  (bud ? true -> [movz(9, 16, 2)] ++ imm64(10, 1152921504606846976) ++ [str(10, 9, 2312), str(10, 9, 2344)] | false -> [])) ++ [jbl(mainlab)] ++ W([movz(0, 0, 0)] ++ imm64(12, importsat()) ++ [ldr(13, 12, 32)]) ++ [jcbz(13, 51)] ++ W([movz(8, 93, 0), svc()]) ++ [lab(51)] ++ W([movz(8, 94, 0), svc()])
 # Big integers (kind 5 at least 2^62, kind 6 below -2^62; items: tagged limbs base 2^30, least significant
 # first, the top limb not 0). 4100: x0 a, x1 b, x3 op: call rt_bigop(op, a, b) (it takes the operands),
 # result in x2. 4200 __bigsign(v): 0 not a big integer, 1 positive, 2 negative. 4300: object x0 as kind

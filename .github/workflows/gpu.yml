@@ -5,6 +5,7 @@ on:
       - 'core/gpu/**'
       - 'compiler/modules/axiom/gpu/**'
       - 'core/native/self/axcheck.axc'
+      - 'core/native/self/axs.axc'
       - 'compiler/axfacts.py'
       - 'compiler/axc.py'
       - 'core/native/arm64/bytecode_native.py'
@@ -40,13 +41,14 @@ jobs:
       - name: AXIOM executables call Vulkan from their own machine code; same answers with and without a GPU
         run: timeout 900 python3 -u core/gpu/test_native_gpu.py
   exonoms:
-    # The EXONOMS port (compiler/modules/axiom/gpu, core/gpu/tests): native ARM64 tests, spirv-val.
+    # The EXONOMS port (compiler/modules/axiom/gpu, core/gpu/tests): native ARM64 tests, spirv-val, and
+    # the Vulkan host on lavapipe (Mesa's software Vulkan).
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: The SPIR-V validator
-        run: sudo apt-get update -q && sudo apt-get install -y -q spirv-tools
+      - name: The SPIR-V validator and lavapipe
+        run: sudo apt-get update -q && sudo apt-get install -y -q spirv-tools mesa-vulkan-drivers libvulkan1
       - name: Build the AXIOM tools (seed bootstrap)
         run: sh tools/test/build.sh
       - name: The EXONOMS GPU tests

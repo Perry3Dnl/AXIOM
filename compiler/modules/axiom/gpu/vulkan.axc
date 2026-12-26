@@ -1,0 +1,287 @@
+# axiom.gpu.vulkan: runs a GPU kernel (axiom.gpu.kernel) on a Vulkan device, the host part of
+# core/gpu/host_arm64.py and core/gpu/vkrun.py, in EXONOMS. The calls and their order are the ones
+# core/gpu/README.md gives as the host contract: one instance, device and queue (open); per run a
+# shader module, a layout of storage buffers, a compute pipeline, one dispatch, then the fail word
+# is read before anything else. The program is a --dynamic Linux executable or the Android library
+# that axs writes: libvulkan is opened with dlopen (native_c 16 + 97) and every Vulkan function is
+# found with dlsym (16 + 98) and called by its address (native_c 14, up to 14 arguments).
+#
+# Exactness. The GPU's answer is used only when no item failed a check (the fail word stays 0) and
+# every value fits the kernel's width; otherwise run_site says so (gpu false, why) and the caller
+# works the site out on the CPU, as the engine does.
+#
+# The host keeps its words in the scratch area from byte 524288 on (native_c 5, 6, 10 and 11):
+# 524288 the Vulkan records being built, 528384 its 64-bit words (handles, see hw), 532480 a name,
+# 536576 what the driver writes back, 540672 the kernel's code, 655360 a staging area that memcpy
+# moves to and from the mapped buffers.
+gk => axiom.gpu.kernel#ccc4be9cbc19f849
+
+# ------------------------------------------------------------------ platform calls
+v_nc(f:I, a:I, b:I) = native_c(f, a, b, 0, 0, 0, 0, 0)
+v_sc() = v_nc(1, 2, 0)
+v_base() : I = 524288
+v_st() : I = v_base()
+v_out() : I = v_base() + 4096
+v_name() : I = v_base() + 8192
+v_tmp() : I = v_base() + 12288
+v_code() : I = v_base() + 16384
+v_stage() : I = v_base() + 131072
+# 32-bit words: the staging area's size and the longest kernel.
+v_cap() : I = 65536
+v_codemax() : I = 28672
+v_m32() : I = 4294967295
+v_t32() : I = 4294967296
+v_lo(n:I) : I = band(n, v_m32())
+v_hi(n:I) : I = (n - v_lo(n)) // 4294967296
+# A 64-bit field of a record: two 32-bit words, low first.
+v_q(n:I) : Seq[I] = [v_lo(n), v_hi(n)]
+v_pw(j:I) : I = fold(1, 1..j, (a, k) -> a * 2)
+v_bit(n:I, j:I) : B = band(n, v_pw(j)) != 0
+v_good(r:I) : B = band(r, v_m32()) == 0
+v_wr(off:I, ws:Seq[I]) = fold(0, ws, (k, w) -> (z = v_nc(5, off // 4 + k, w); k + 1))
+v_r32(off:I) = v_nc(6, off // 4, 0)
+v_text(off:I, t:Text) = (bs = enc(Utf8, t); n = fold(0, bs, (k, c) -> (z = v_nc(2, off + k, c as I); k + 1)); v_nc(2, off + n, 0))
+# The host's 64-bit words: 0 libvulkan, 1 instance, 2 physical device, 3 device, 4 queue, 5 command
+# pool, 6 queue family, 7 64-bit integers (1), 8 the host-visible coherent memory types (bits),
+# 9 memcpy, 10 open (1); 32 .. 47 what one call writes back (buffers, pipeline objects).
+hw(k:I) = v_nc(10, v_out() // 8 + k, 0)
+v_sw(k:I, n:I) = v_nc(11, v_out() // 8 + k, n)
+v_oa(k:I) : I = v_sc() + v_out() + 8 * k
+v_sym(lib:I, t:Text) = (z = v_text(v_name(), t); v_nc(16 + 98, lib, v_sc() + v_name()))
+# A Vulkan function by its name, with up to six arguments (extra arguments 0 .. 7 are set with
+# v_x before a call with more); -1 when libvulkan does not have it.
+v_call(t:Text, a:I, b:I, c:I, d:I, e:I, g:I) =
+  fp = v_sym(hw(0), t);
+  fp == 0 ? true -> 0 - 1 | false -> native_c(14, fp, a, b, c, d, e, g)
+v_x(k:I, n:I) = v_nc(3, k, n)
+v_at(xs:Seq[I], i:I) : I = i >= 0 and i < len(xs) ? true -> xs[i] | false -> 0
+v_ats(xs:Seq[Seq[I]], i:I) : Seq[I] = i >= 0 and i < len(xs) ? true -> xs[i] | false -> ([] : Seq[I])
+
+# ------------------------------------------------------------------ the device
+export Vk = {ok:B, why:Text, device:Text, int64:B}
+v_fail(why:Text) : Vk = {ok: false, why: why, device: "", int64: false}
+# Once: libvulkan, an instance (Vulkan 1.1), the first device, its first queue that computes, a
+# command pool. ok false (and why) when there is none; then every site runs on the CPU.
+export open() : Vk !Bound !Range >Platform =
+  sc = v_sc();
+  t1 = v_text(v_name(), "libvulkan.so.1"); l1 = v_nc(16 + 97, sc + v_name(), 2);
+  t2 = v_text(v_name(), "libvulkan.so"); lib = (l1 != 0 ? true -> l1 | false -> v_nc(16 + 97, sc + v_name(), 2));
+  s0 = v_sw(0, lib); s10 = v_sw(10, 0);
+  lib == 0 ? true -> v_fail("no Vulkan library (libvulkan)") | false ->
+  (cp = v_sym(0, "memcpy"); s9 = v_sw(9, cp);
+   e1 = (cp == 0 ? true -> "no memcpy" | false -> v_instance(sc));
+   e2 = (e1 != "" ? true -> e1 | false -> v_physical(sc));
+   e3 = (e2 != "" ? true -> e2 | false -> v_device(sc));
+   e4 = (e3 != "" ? true -> e3 | false -> v_pool(sc));
+   e4 != "" ? true -> v_fail(e4) | false -> (s = v_sw(10, 1); {ok: true, why: "", device: v_devname(sc), int64: hw(7) == 1}))
+v_instance(sc:I) : Text =
+  s = v_st();
+  a = v_text(s + 256, "axiom-gpu"); b = v_text(s + 320, "EXONOMS");
+  c = v_wr(s, [0, 0, 0, 0] ++ v_q(sc + s + 256) ++ [1, 0] ++ v_q(sc + s + 320) ++ [1, 4198400]);
+  d = v_wr(s + 64, [1, 0, 0, 0, 0, 0] ++ v_q(sc + s) ++ [0, 0, 0, 0, 0, 0, 0, 0]);
+  r = v_call("vkCreateInstance", sc + s + 64, 0, v_oa(1), 0, 0, 0);
+  v_good(r) ? true -> "" | false -> "vkCreateInstance failed"
+v_first(xs:Seq[I]) : I = fold(0 - 1, xs, (a, n) -> (a >= 0 ? true -> a | false -> n))
+v_physical(sc:I) : Text =
+  o = v_out();
+  z = v_wr(o + 256, [0]);
+  r1 = v_call("vkEnumeratePhysicalDevices", hw(1), sc + o + 256, 0, 0, 0, 0);
+  n = v_r32(o + 256);
+  n <= 0 ? true -> "no Vulkan device" | false ->
+  (z2 = v_wr(o + 256, [1]);
+   r2 = v_call("vkEnumeratePhysicalDevices", hw(1), sc + o + 256, v_oa(2), 0, 0, 0);
+   pd = hw(2);
+   f = v_call("vkGetPhysicalDeviceFeatures", pd, sc + v_tmp(), 0, 0, 0, 0);
+   s7 = v_sw(7, (v_r32(v_tmp() + 160) != 0 ? true -> 1 | false -> 0));
+   q1 = v_wr(o + 256, [0]);
+   q2 = v_call("vkGetPhysicalDeviceQueueFamilyProperties", pd, sc + o + 256, 0, 0, 0, 0);
+   nq = v_r32(o + 256); nq2 = (nq > 16 ? true -> 16 | false -> nq);
+   q3 = v_wr(o + 256, [nq2]);
+   q4 = v_call("vkGetPhysicalDeviceQueueFamilyProperties", pd, sc + o + 256, sc + v_tmp(), 0, 0, 0);
+   fam = v_first([j | j <- 0..nq2 - 1, band(v_r32(v_tmp() + 24 * j), 2) != 0]);
+   fam < 0 ? true -> "no queue that computes" | false ->
+   (s6 = v_sw(6, fam);
+    m = v_call("vkGetPhysicalDeviceMemoryProperties", pd, sc + v_tmp(), 0, 0, 0, 0);
+    nt = v_r32(v_tmp()); nt2 = (nt > 32 ? true -> 32 | false -> nt);
+    hv = fold(0, 0..nt2 - 1, (a, j) -> (band(v_r32(v_tmp() + 4 + 8 * j), 6) == 6 ? true -> a + v_pw(j) | false -> a));
+    s8 = v_sw(8, hv);
+    hv == 0 ? true -> "no host-visible memory" | false -> ""))
+v_device(sc:I) : Text =
+  s = v_st(); fam = hw(6);
+  a = v_wr(s + 512, [1065353216]);
+  b = v_wr(s, [2, 0, 0, 0, 0, fam, 1, 0] ++ v_q(sc + s + 512));
+  c = v_wr(s + 64, [(j == 40 and hw(7) == 1 ? true -> 1 | false -> 0) | j <- 0..54]);
+  d = v_wr(s + 384, [3, 0, 0, 0, 0, 1] ++ v_q(sc + s) ++ [0, 0, 0, 0, 0, 0, 0, 0] ++ v_q(sc + s + 64));
+  r = v_call("vkCreateDevice", hw(2), sc + s + 384, 0, v_oa(3), 0, 0);
+  not v_good(r) ? true -> "vkCreateDevice failed" | false -> (g = v_call("vkGetDeviceQueue", hw(3), fam, 0, v_oa(4), 0, 0); "")
+v_pool(sc:I) : Text =
+  s = v_st();
+  a = v_wr(s, [39, 0, 0, 0, 2, hw(6)]);
+  r = v_call("vkCreateCommandPool", hw(3), sc + s, 0, v_oa(5), 0, 0);
+  v_good(r) ? true -> "" | false -> "vkCreateCommandPool failed"
+v_devname(sc:I) : Text =
+  p = v_call("vkGetPhysicalDeviceProperties", hw(2), sc + v_tmp(), 0, 0, 0, 0);
+  at = v_tmp() + 20;
+  n = until(j -> j >= 255 or v_nc(4, at + j, 0) == 0, j -> j + 1, 0, 256);
+  dec(Utf8, [(v_nc(4, at + j, 0) as U8) | j <- 0..n - 1]) ? t -> t | !Parse -> "a Vulkan device"
+
+# ------------------------------------------------------------------ buffers
+VBuf = {ok:B, buf:I, mem:I, ptr:I, size:I}
+v_nobuf() : VBuf = {ok: false, buf: 0, mem: 0, ptr: 0, size: 0}
+# A storage buffer of at least n bytes in host-visible coherent memory, mapped.
+v_buffer(n:I) : VBuf =
+  sc = v_sc(); s = v_st(); dev = hw(3);
+  size = (n < 16 ? true -> 16 | false -> (n + 15) // 16 * 16);
+  a = v_wr(s, [12, 0, 0, 0, 0, 0] ++ v_q(size) ++ [32, 0, 0, 0, 0, 0]);
+  r = v_call("vkCreateBuffer", dev, sc + s, 0, v_oa(32), 0, 0);
+  not v_good(r) ? true -> v_nobuf() | false ->
+  (buf = hw(32);
+   q = v_call("vkGetBufferMemoryRequirements", dev, buf, v_oa(34), 0, 0, 0);
+   want = hw(34); bits = v_r32(v_out() + 8 * 36); hv = hw(8);
+   t = until(j -> j >= 32 or (v_bit(bits, j) and v_bit(hv, j)), j -> j + 1, 0, 33);
+   b = v_wr(s, [5, 0, 0, 0] ++ v_q(want) ++ [t, 0]);
+   r2 = (t >= 32 ? true -> 0 - 1 | false -> v_call("vkAllocateMemory", dev, sc + s, 0, v_oa(37), 0, 0));
+   not v_good(r2) ? true -> (d = v_call("vkDestroyBuffer", dev, buf, 0, 0, 0, 0); v_nobuf()) | false ->
+   (mem = hw(37);
+    r3 = v_call("vkBindBufferMemory", dev, buf, mem, 0, 0, 0);
+    r4 = (v_good(r3) ? true -> v_call("vkMapMemory", dev, mem, 0, size, 0, v_oa(38)) | false -> 0 - 1);
+    vb = {ok: true, buf: buf, mem: mem, ptr: hw(38), size: size};
+    v_good(r4) ? true -> vb | false -> (f = v_drop(vb, false); v_nobuf())))
+v_drop(b:VBuf, mapped:B) : I =
+  not b.ok ? true -> 0 | false ->
+  (dev = hw(3);
+   u = (mapped ? true -> v_call("vkUnmapMemory", dev, b.mem, 0, 0, 0, 0) | false -> 0);
+   d = v_call("vkDestroyBuffer", dev, b.buf, 0, 0, 0, 0);
+   f = v_call("vkFreeMemory", dev, b.mem, 0, 0, 0, 0);
+   0)
+# 32-bit words into a mapped buffer and back, through the staging area.
+v_put(ptr:I, ws:Seq[I]) : I =
+  n = len(ws); cp = hw(9); sg = v_stage(); sc = v_sc(); cap = v_cap();
+  fold(0, ws, (k, w) -> (j = k % cap; a = v_nc(5, sg // 4 + j, w);
+    b = (j == cap - 1 or k == n - 1 ? true -> native_c(14, cp, ptr + 4 * (k - j), sc + sg, 4 * (j + 1), 0, 0, 0) | false -> 0); k + 1))
+v_get(ptr:I, n:I) : Seq[I] =
+  cp = hw(9); sg = v_stage(); sc = v_sc(); cap = v_cap();
+  fold(([] : Seq[I]), 0..(n - 1) // cap, (acc, c) ->
+    (m = (n - c * cap < cap ? true -> n - c * cap | false -> cap);
+     a = native_c(14, cp, sc + sg, ptr + 4 * c * cap, 4 * m, 0, 0, 0);
+     acc ++ [v_nc(6, sg // 4 + j, 0) | j <- 0..m - 1]))
+
+# ------------------------------------------------------------------ one run
+# The pipeline objects go in the host's words 40 shader module, 41 set layout, 42 pipeline layout,
+# 43 pipeline, 44 descriptor pool, 45 descriptor set, 46 command buffer.
+v_pipeline(code:Seq[I], nb:I) : Text =
+  sc = v_sc(); s = v_st(); dev = hw(3);
+  a = v_wr(v_code(), code);
+  b = v_wr(s, [16, 0, 0, 0, 0, 0] ++ v_q(4 * len(code)) ++ v_q(sc + v_code()));
+  r1 = v_call("vkCreateShaderModule", dev, sc + s, 0, v_oa(40), 0, 0);
+  c = v_wr(s + 256, [y | i <- 0..nb - 1, y <- [i, 7, 1, 32, 0, 0]]);
+  d = v_wr(s, [32, 0, 0, 0, 0, nb] ++ v_q(sc + s + 256));
+  r2 = (v_good(r1) ? true -> v_call("vkCreateDescriptorSetLayout", dev, sc + s, 0, v_oa(41), 0, 0) | false -> 0 - 1);
+  e = v_wr(s, [30, 0, 0, 0, 0, 1] ++ v_q(v_oa(41)) ++ [0, 0, 0, 0]);
+  r3 = (v_good(r2) ? true -> v_call("vkCreatePipelineLayout", dev, sc + s, 0, v_oa(42), 0, 0) | false -> 0 - 1);
+  f = v_text(s + 512, "main");
+  g = v_wr(s, [29, 0, 0, 0, 0, 0, 18, 0, 0, 0, 0, 32] ++ v_q(hw(40)) ++ v_q(sc + s + 512) ++ [0, 0] ++ v_q(hw(42)) ++ [0, 0, 0 - 1, 0]);
+  r4 = (v_good(r3) ? true -> v_call("vkCreateComputePipelines", dev, 0, 1, sc + s, 0, v_oa(43)) | false -> 0 - 1);
+  h = v_wr(s + 256, [7, nb]);
+  i2 = v_wr(s, [33, 0, 0, 0, 0, 1, 1, 0] ++ v_q(sc + s + 256));
+  r5 = (v_good(r4) ? true -> v_call("vkCreateDescriptorPool", dev, sc + s, 0, v_oa(44), 0, 0) | false -> 0 - 1);
+  j2 = v_wr(s, [34, 0, 0, 0] ++ v_q(hw(44)) ++ [1, 0] ++ v_q(v_oa(41)));
+  r6 = (v_good(r5) ? true -> v_call("vkAllocateDescriptorSets", dev, sc + s, v_oa(45), 0, 0, 0) | false -> 0 - 1);
+  not v_good(r1) ? true -> "vkCreateShaderModule failed" | false ->
+  (not v_good(r2) ? true -> "vkCreateDescriptorSetLayout failed" | false ->
+  (not v_good(r3) ? true -> "vkCreatePipelineLayout failed" | false ->
+  (not v_good(r4) ? true -> "vkCreateComputePipelines failed" | false ->
+  (not v_good(r5) ? true -> "vkCreateDescriptorPool failed" | false ->
+  (not v_good(r6) ? true -> "vkAllocateDescriptorSets failed" | false -> "")))))
+v_submit(bs:Seq[VBuf], groups:I) : Text =
+  sc = v_sc(); s = v_st(); dev = hw(3); nb = len(bs);
+  a = v_wr(s + 1024, [y | b <- bs, y <- v_q(b.buf) ++ [0, 0] ++ v_q(b.size)]);
+  c = v_wr(s, [y | i <- 0..nb - 1, y <- [35, 0, 0, 0] ++ v_q(hw(45)) ++ [i, 0, 1, 7, 0, 0] ++ v_q(sc + s + 1024 + 24 * i) ++ [0, 0]]);
+  u = v_call("vkUpdateDescriptorSets", dev, nb, sc + s, 0, 0, 0);
+  d = v_wr(s + 2048, [40, 0, 0, 0] ++ v_q(hw(5)) ++ [0, 1]);
+  r1 = v_call("vkAllocateCommandBuffers", dev, sc + s + 2048, v_oa(46), 0, 0, 0);
+  not v_good(r1) ? true -> "vkAllocateCommandBuffers failed" | false ->
+  (cb = hw(46);
+   e = v_wr(s + 2048, [42, 0, 0, 0, 1, 0, 0, 0]);
+   r2 = v_call("vkBeginCommandBuffer", cb, sc + s + 2048, 0, 0, 0, 0);
+   f = v_call("vkCmdBindPipeline", cb, 1, hw(43), 0, 0, 0);
+   x0 = v_x(0, 0); x1 = v_x(1, 0);
+   g = v_call("vkCmdBindDescriptorSets", cb, 1, hw(42), 0, 1, v_oa(45));
+   h = v_call("vkCmdDispatch", cb, groups, 1, 1, 0, 0);
+   i = v_wr(s + 2048, [46, 0, 0, 0, 64, 8192]);
+   x2 = v_x(2, 0); x3 = v_x(3, 0);
+   j = v_call("vkCmdPipelineBarrier", cb, 2048, 16384, 0, 1, sc + s + 2048);
+   r3 = v_call("vkEndCommandBuffer", cb, 0, 0, 0, 0, 0);
+   k = v_wr(s + 2048, [4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0] ++ v_q(v_oa(46)) ++ [0, 0, 0, 0]);
+   r4 = (v_good(r2) and v_good(r3) ? true -> v_call("vkQueueSubmit", hw(4), 1, sc + s + 2048, 0, 0, 0) | false -> 0 - 1);
+   r5 = (v_good(r4) ? true -> v_call("vkQueueWaitIdle", hw(4), 0, 0, 0, 0, 0) | false -> 0 - 1);
+   not v_good(r4) ? true -> "vkQueueSubmit failed" | false -> (not v_good(r5) ? true -> "vkQueueWaitIdle failed" | false -> ""))
+v_cleanup() : I =
+  dev = hw(3);
+  a = (hw(46) != 0 ? true -> v_call("vkFreeCommandBuffers", dev, hw(5), 1, v_oa(46), 0, 0) | false -> 0);
+  b = v_call("vkDestroyPipeline", dev, hw(43), 0, 0, 0, 0);
+  c = v_call("vkDestroyDescriptorPool", dev, hw(44), 0, 0, 0, 0);
+  d = v_call("vkDestroyPipelineLayout", dev, hw(42), 0, 0, 0, 0);
+  e = v_call("vkDestroyDescriptorSetLayout", dev, hw(41), 0, 0, 0, 0);
+  f = v_call("vkDestroyShaderModule", dev, hw(40), 0, 0, 0, 0);
+  0
+export VRun = {ok:B, why:Text, fail:I, out:Seq[I]}
+# One dispatch of a kernel (its SPIR-V words): bufs[i] the 32-bit words of binding i, in a buffer
+# of sizes[i] words; groups workgroups; then the fail word (word 5 of binding 0) and outn words of
+# binding outb are read back. Every object is destroyed again.
+export dispatch(code:Seq[I], bufs:Seq[Seq[I]], sizes:Seq[I], outb:I, outn:I, groups:I) : VRun !Bound !Div0 !Range >Platform =
+  hw(10) != 1 ? true -> {ok: false, why: "no Vulkan device open", fail: 0, out: ([] : Seq[I])} | false ->
+  (len(code) > v_codemax() ? true -> {ok: false, why: "the kernel is too long", fail: 0, out: ([] : Seq[I])} | false ->
+  (z = fold(0, 40..47, (a, k) -> v_sw(k, 0));
+   bs = [v_buffer(4 * v_at(sizes, i)) | i <- 0..len(bufs) - 1];
+   bok = len([b | b <- bs, not b.ok]) == 0;
+   up = (bok ? true -> fold(0, 0..len(bs) - 1, (a, i) -> (b = bs[i]; v_put(b.ptr, v_ats(bufs, i)))) | false -> 0);
+   e1 = (bok ? true -> v_pipeline(code, len(bs)) | false -> "no memory for the buffers");
+   e2 = (e1 == "" ? true -> v_submit(bs, groups) | false -> e1);
+   fl = (e2 == "" and len(bs) > 0 ? true -> (b = bs[0]; v_at(v_get(b.ptr, 6), 5)) | false -> 0);
+   out = (e2 == "" and outb >= 0 and outb < len(bs) ? true -> (b = bs[outb]; v_get(b.ptr, outn)) | false -> ([] : Seq[I]));
+   cl = v_cleanup();
+   fr = fold(0, bs, (a, b) -> v_drop(b, true));
+   {ok: e2 == "", why: e2, fail: fl, out: out}))
+
+# ------------------------------------------------------------------ a site
+export VSite = {gpu:B, why:Text, vals:Seq[I], acc:I}
+v_cpu(why:Text) : VSite = {gpu: false, why: why, vals: ([] : Seq[I]), acc: 0}
+v_fits(n:I, w:I) : B = n >= gk.lo_of(w) and n <= gk.hi_of(w)
+# Values at a width as 32-bit words (64 bits: low word first) and back.
+v_enc(vs:Seq[I], w:I) : Seq[I] = w == 64 ? true -> [y | n <- vs, y <- v_q(n)] | false -> vs
+v_dec(ws:Seq[I], w:I) : Seq[I] = w == 64 ? true -> [v_lo(v_at(ws, 2 * i)) + v_at(ws, 2 * i + 1) * v_t32() | i <- 0..len(ws) // 2 - 1] | false -> ws
+v_comb(fop:I, vals:Seq[I]) : I !Div0 =
+  fold(gk.identity(fop, 64), vals, (a, n) ->
+    (fop == 40 ? true -> (n > a ? true -> n | false -> a) | false -> (fop == 41 ? true -> (n < a ? true -> n | false -> a) | false -> gk.exact_op(fop, a, n))))
+v_min(a:I, b:I) : I = a < b ? true -> a | false -> b
+# A site on the GPU (after open): the range lo, lo + step, ... (count items), or the list items when
+# s.list; caps the captured integers, tables the captured lists. The answer as gk.reference gives
+# it: vals the items kept (a map or filter), acc the fold of the items from the identity. gpu false
+# (why) when the CPU must work it out: no device, a value that doesn't fit the kernel's width, or an
+# item that failed a check.
+export run_site(s:gk.GSite, caps:Seq[I], lo:I, step:I, count:I, items:Seq[I], tables:Seq[Seq[I]]) : VSite !Bound !Div0 !Oob !Range >Platform =
+  hw(10) != 1 ? true -> v_cpu("no Vulkan device open") | false ->
+  (kn = gk.kernel(s, hw(7) == 1);
+   w = kn.w;
+   n = (s.list ? true -> len(items) | false -> count);
+   allv = caps ++ fold(([] : Seq[I]), tables, (a, t) -> a ++ t) ++ (s.list ? true -> items | false -> ([] : Seq[I]));
+   rangeok = s.list or n == 0 or (v_fits(lo, w) and v_fits(step, w) and v_fits(lo + (n - 1) * step, w));
+   not kn.ok ? true -> v_cpu("a constant needs more bits than the device has") | false ->
+   (len([v | v <- allv, not v_fits(v, w)]) > 0 or not rangeok ? true -> v_cpu("a value does not fit " ++ enc(Dec, w) ++ " bits") | false ->
+   (n == 0 ? true -> {gpu: true, why: "", vals: ([] : Seq[I]), acc: gk.identity(s.fold, 64)} | false ->
+   (groups = (s.kind == 1 ? true -> v_min((n + 2047) // 2048, 1024) | false -> v_min((n + 63) // 64, 4096));
+    inv = groups * 64;
+    ctl = v_q(lo) ++ v_q(step) ++ [n, 0, inv, 0] ++ [y | j <- 0..7, y <- v_q(v_at(caps, j))] ++ [y | t <- 0..3, y <- v_q(len(v_ats(tables, t)))];
+    aw = (s.kind == 1 ? true -> kn.aw | false -> w);
+    nout = (s.kind == 1 ? true -> inv | false -> (s.kind == 2 ? true -> 2 * n | false -> n));
+    inp = (s.list ? true -> v_enc(items, w) | false -> [0, 0, 0, 0]);
+    tabs = [v_enc((len(t) == 0 ? true -> [0] | false -> t), w) | t <- tables];
+    outw = nout * aw // 32;
+    r = dispatch(kn.words, [ctl, inp, ([] : Seq[I])] ++ tabs, [len(ctl), len(inp), outw] ++ [len(t) | t <- tabs], 2, outw, groups);
+    not r.ok ? true -> v_cpu(r.why) | false ->
+    (r.fail != 0 ? true -> v_cpu("an item failed a check on the GPU") | false ->
+    (vals = v_dec(r.out, aw);
+     s.kind == 0 ? true -> {gpu: true, why: "", vals: vals, acc: 0} | false ->
+     (s.kind == 2 ? true -> {gpu: true, why: "", vals: [v_at(vals, 2 * q) | q <- 0..n - 1, v_at(vals, 2 * q + 1) != 0], acc: 0}
+      | false -> {gpu: true, why: "", vals: ([] : Seq[I]), acc: v_comb(s.fold, vals)})))))))
