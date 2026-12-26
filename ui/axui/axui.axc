@@ -2295,7 +2295,7 @@ apparg() : Seq[Bs] =
 # screen pixels, centred). A touch going down starts a gesture (ui_move with the next gesture
 # number), moves go to ui_move, a touch coming up to ui_touch, as the old engine did; slot 5 gets
 # the microseconds ui_frame took. Repin the header when axiom.game.android changes.
-androidpin() : Text = "axiom.game.android#f50e5a0821e8da51"
+androidpin() : Text = "axiom.game.android#7f88fdd893ef0644"
 androiddriver(fw:I, fh:I) : Bs =
   lns([tb("android_touch(g:I,x:I,y:I,ph:I) : I ="), tb("  ph ?"), tb("    0 -> (m = g+1; z = ui_move(x,y,m); m) |"), tb("    2 -> (z = ui_move(x,y,g); g) |"),
        tb("    1 -> (z = ui_touch(x,y); g) |"), tb("    _ -> g"),
