@@ -1,0 +1,24 @@
+# axui's Android output for hand-written UI programs (axui --wrap; sh ui/axui/build.sh --android SRC.axc):
+# where the host header goes, which touch profile the driver uses, and the device-file rewrite.
+#with ui/axui/axui.axc
+#timeout 600
+wt_has(s:Bs, k:Bs) : B = len(replk(s, k, nob())) < len(s)
+wt(name:Text, ok:B) : N = (>Out (ok ? true -> "PASS " | false -> "FAIL ") ++ name ++ "\n"; 1)
+wt_line(s:Bs, i:N) : Bs = (ls = splitb(s, 10); i < len(ls) ? true -> ls[i] | false -> nob())
+main =
+  two = androidsrc(tb("# a\n# b\nui_init() = 0\nui_frame() = 0\nui_touch(x:I,y:I) = 0\n"), 160, 128);
+  wa1 = wt("header after the leading comments", wt_line(two, 2) == tb("droid => ") ++ tb(androidpin()) ++ tb(" >Platform") and wt_line(two, 3) == tb("ui_init() = 0"));
+  wa2 = wt("no ui_move: down only counts the gesture", wt_has(two, tb("    0 -> g+1 |")) and not wt_has(two, tb("ui_move(x,y")));
+  wa3 = wt("up goes to ui_touch(x, y)", wt_has(two, tb("    1 -> (z = ui_touch(x,y); g) |")));
+  wa4 = wt("no ui_cancel: cancel is dropped", wt_has(two, tb("    3 -> g |")));
+  wa5 = wt("frame size", wt_has(two, tb("droid.start_exact(160,128)")));
+  mc = androidsrc(tb("ui_init() = 0\nui_frame() = 0\nui_touch(x:I,y:I) = 0\nui_move(x:I,y:I,g:I) = 0\nui_cancel() = 0\n"), 180, 320);
+  wb1 = wt("header first when there are no comments", wt_line(mc, 0) == tb("droid => ") ++ tb(androidpin()) ++ tb(" >Platform"));
+  wb2 = wt("down starts a gesture for ui_move", wt_has(mc, tb("    0 -> (m = g+1; z = ui_move(x,y,m); m) |")) and wt_has(mc, tb("    2 -> (z = ui_move(x,y,g); g) |")));
+  wb3 = wt("cancel goes to ui_cancel", wt_has(mc, tb("    3 -> (z = ui_cancel(); g) |")));
+  th = androidsrc(tb("ui_init() = 0\nui_frame() = 0\nui_touch(x:I,y:I,phase:I) = 0\n"), 512, 896);
+  wc1 = wt("three-argument ui_touch gets every touch", wt_has(th, tb("android_touch(g:I,x:I,y:I,ph:I) : I = (z = ui_touch(x,y,ph); g)")) and not wt_has(th, tb("ph ?")));
+  wd1 = wt("device_file_ calls renamed", replk(tb("a = device_file_write(1, 0, device_file_size(2))"), tb("device_file_"), tb("axw_file_")) == tb("a = axw_file_write(1, 0, axw_file_size(2))"));
+  wd2 = wt("a declared >File also gets @File", readeff(tb("save() >File @AppState =\nload() @File >File =\n  x = 1 >File")) == tb("save() >File @File @AppState =\nload() @File >File =\n  x = 1 >File"));
+  wd3 = wt("files folder", wt_has(axwfiles(tb("/data/data/p/files")), tb("axw_dir() : Text = \"/data/data/p/files\"")));
+  0

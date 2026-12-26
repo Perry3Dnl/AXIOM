@@ -2288,26 +2288,76 @@ hinit() : HF = {html: nob(), rules: nos(), prior: nos()}
 # ============================================================== command line
 flag(f:Text) = has(argsv(), tb(f))
 apparg() : Seq[Bs] =
-  xs = argsv(); vals = [tb("-o"), tb("--path"), tb("--theme"), tb("--explain"), tb("--uses"), tb("--target")];
+  xs = argsv(); vals = [tb("-o"), tb("--path"), tb("--theme"), tb("--explain"), tb("--uses"), tb("--target"), tb("--with"), tb("--frame"), tb("--wrap"), tb("--package"), tb("--files")];
   [xs[i] | i <- 0..len(xs) - 1, not starts(xs[i], tb("-")), i == 0 or not has(vals, xs[(i - 1) as N])]
 # --target android: the app as one EXONOMS program that axs compiles into an Android library (.so),
 # with the graphics card host axiom.game.android in exact mode (each frame pixel a whole block of
 # screen pixels, centred). A touch going down starts a gesture (ui_move with the next gesture
-# number), moves go to ui_move, a touch coming up to ui_touch, as the old engine did; slot 5 gets
-# the microseconds ui_frame took. Repin the header when axiom.game.android changes.
+# number), moves go to ui_move, a touch coming up to ui_touch, a cancelled one to ui_cancel (when
+# the program has them), as the old engine did; slot 5 gets the microseconds ui_frame took.
+# A program whose ui_touch takes (x, y, phase) gets every touch there instead (phases as the host
+# gives them). --wrap SRC [--with FILE]... --frame WxH does the same for a hand-written UI program (the FILEs
+# first, as kernels it builds on). Repin the header when axiom.game.android changes.
 androidpin() : Text = "axiom.game.android#d2b0a1ea75402a84"
-androiddriver(fw:I, fh:I) : Bs =
-  lns([tb("android_touch(g:I,x:I,y:I,ph:I) : I ="), tb("  ph ?"), tb("    0 -> (m = g+1; z = ui_move(x,y,m); m) |"), tb("    2 -> (z = ui_move(x,y,g); g) |"),
-       tb("    1 -> (z = ui_touch(x,y); g) |"), tb("    _ -> g"),
-       tb("android_step(g:I) : I ="), tb("  pl = droid.poll();"), tb("  st = pl.init ? true -> (z = ui_init(); droid.note(\"ui: started\")) | false -> 0;"),
+androiddriver(fw:I, fh:I, mv:B, cn:B, t3:B) : Bs =
+  lns((t3 ? true -> [tb("android_touch(g:I,x:I,y:I,ph:I) : I = (z = ui_touch(x,y,ph); g)")] | false -> [tb("android_touch(g:I,x:I,y:I,ph:I) : I ="), tb("  ph ?"),
+       (mv ? true -> tb("    0 -> (m = g+1; z = ui_move(x,y,m); m) |") | false -> tb("    0 -> g+1 |")),
+       (mv ? true -> tb("    2 -> (z = ui_move(x,y,g); g) |") | false -> tb("    2 -> g |")),
+       tb("    1 -> (z = ui_touch(x,y); g) |"),
+       (cn ? true -> tb("    3 -> (z = ui_cancel(); g) |") | false -> tb("    3 -> g |")), tb("    _ -> g")]) ++
+      [tb("android_step(g:I) : I ="), tb("  pl = droid.poll();"), tb("  st = pl.init ? true -> (z = ui_init(); droid.note(\"ui: started\")) | false -> 0;"),
        tb("  g2 = fold(g,pl.touches,(n,t) -> android_touch(n,t.x,t.y,t.phase));"), tb("  t0 = native_us();"), tb("  fr = ui_frame();"),
        tb("  us = native_set(5,native_us()-t0);"), tb("  sh = droid.present();"), tb("  g2"),
        tb("android_play() ="), tb("  a = droid.start_exact(") ++ ns(fw) ++ tb(",") ++ ns(fh) ++ tb(");"), tb("  s = until(k -> false,k -> android_step(k),0,droid.forever());"), tb("  0"),
        tb("main = droid.here() ? true -> android_play() | false -> 0")]) ++ [10]
+# The header line goes after the leading comment lines.
 androidsrc(src:Bs, fw:I, fh:I) : Bs =
-  nl = [i | i <- 0..len(src) - 1, src[i] == 10];
-  cut = len(nl) > 0 ? true -> nl[0] + 1 | false -> len(src);
-  slice(src, 0, cut) ++ tb("droid => ") ++ tb(androidpin()) ++ tb(" >Platform\n") ++ slice(src, cut, len(src)) ++ androiddriver(fw, fh)
+  ls = splitb(src, 10);
+  heads = [i | i <- 0..len(ls) - 1, not starts(ls[i], tb("#"))];
+  k = len(heads) > 0 ? true -> heads[0] | false -> len(ls);
+  mv = len([1 | l <- ls, starts(l, tb("ui_move("))]) > 0;
+  cn = len([1 | l <- ls, starts(l, tb("ui_cancel("))]) > 0;
+  t3 = len([1 | l <- ls, starts(l, tb("ui_touch(")), len([c | c <- slice(l, 0, mn(len(l), (ps = [i | i <- 0..len(l) - 1, l[i] == 41]; len(ps) > 0 ? true -> ps[0] | false -> 0))), c == 44]) == 2]) > 0;
+  joinb([ls[i] | i <- 0..k - 1] ++ [tb("droid => ") ++ tb(androidpin()) ++ tb(" >Platform")] ++ [ls[i] | i <- k..len(ls) - 1], [10]) ++ [10] ++ androiddriver(fw, fh, mv, cn, t3)
+# Device files (core/native/device/INTERFACE.md) for a wrapped program that uses them: its
+# device_file_ calls become axw_file_ ones, defined here in EXONOMS over @Bytes and >File (numbered
+# files of 64-bit little-endian words, <n>.axw in the app's folder DIR).
+axwfiles(dir:Bs) : Bs =
+  lns([tb("axw_dir() : Text = \"") ++ dir ++ tb("\""), tb("axw_path(f:I) : Text = axw_dir() ++ \"/\" ++ enc(Dec, f) ++ \".axw\""),
+       tb("axw_byte(v:I, k:N) : U8 = band(shr(v, 8 * k), 255) as U8"),
+       tb("axw_word(bs:Seq[U8], i:I) : I ="),
+       tb("  fold(0, 0..7, (a, k) -> (j = i * 8 + 7 - k; b = (j >= 0 and j < len(bs) ? true -> bs[j] + 0 | false -> 0); a * 256 + (k == 0 and b >= 128 ? true -> b - 256 | false -> b)))"),
+       tb("axw_read(f:I) : Seq[I] = @Bytes[axw_path(f)] ? bs -> [axw_word(bs, i) | i <- 0..len(bs) // 8 - 1] | !Io -> ([] : Seq[I])"),
+       tb("axw_file_size(f:I) : I = @Bytes[axw_path(f)] ? bs -> len(bs) // 8 | !Io -> 0 - 1"),
+       tb("axw_file_read(f:I, i:I) : I = (ws = axw_read(f); i >= 0 and i < len(ws) ? true -> ws[i] | false -> 0)"),
+       tb("axw_file_write(f:I, i:I, v:I) : I ="), tb("  ws = axw_read(f);"), tb("  n = (i + 1 > len(ws) ? true -> i + 1 | false -> len(ws));"),
+       tb("  nw = [(k == i ? true -> v | false -> (k < len(ws) ? true -> ws[k] | false -> 0)) | k <- 0..n - 1];"),
+       tb("  bs = [axw_byte(w, k) | w <- nw, k <- 0..7];"), tb("  d = make_dir(axw_dir()) ? u -> 1 | !Io -> 0;"),
+       tb("  >File[axw_path(f)] bs ? u -> 1 | !Io -> 0"),
+       tb("axw_file_delete(f:I) : I = remove_file(axw_path(f)) ? u -> 1 | !Io -> 0")]) ++ [10]
+# Writing a word reads the file first, so a definition that declares >File also gets @File.
+readeff(s:Bs) : Bs =
+  joinb([(len(l) > 0 and l[0] != 32 and l[0] != 35 and len(replk(l, tb(">File"), nob())) < len(l) and len(replk(l, tb("@File"), nob())) == len(l) ?
+            true -> replk(l, tb(">File"), tb(">File @File")) | false -> l) | l <- splitb(s, 10)], [10])
+# s with every k replaced by r.
+replk(s:Bs, k:Bs, r:Bs) : Bs =
+  (until(z -> z.i >= len(s), z -> (slice(s, z.i, mn(z.i + len(k), len(s))) == k ? true -> {out: z.out ++ r, i: z.i + len(k)} | false -> {out: z.out ++ [s[z.i]], i: z.i + 1}), {out: nob(), i: 0}, len(s) + 1)).out
+# --wrap SRC [--with FILE]... --frame WxH [--package P | --files DIR] -o OUT
+wrapcmd(path:Bs) : B =
+  fr = optval("--frame");
+  wh = len(fr) > 0 ? true -> splitb(fr[0], 120) | false -> [tb("160"), tb("128")];
+  need ok(len(wh) == 2, tb("<command line>"), 0, tb("--frame takes WxH"), nob()) !Ui;
+  src0 = catb([tb(@File[txt(p)]) ++ [10] | p <- optval("--with")]) ++ tb(@File[txt(path)]);
+  fl = replk(src0, tb("device_file_"), tb("axw_file_"));
+  pkgs = optval("--package"); fdirs = optval("--files");
+  dir = len(fdirs) > 0 ? true -> fdirs[0] | false -> tb("/data/data/") ++ (len(pkgs) > 0 ? true -> pkgs[0] | false -> tb("nl.perry3d.axiom.ui.nativeapp")) ++ tb("/files");
+  src = fl == src0 ? true -> src0 | false -> readeff(fl) ++ [10] ++ axwfiles(dir);
+  out = androidsrc(src, decnum(wh[0]), decnum(wh[1]));
+  outs = optval("-o");
+  need ok(len(outs) > 0, tb("<command line>"), 0, tb("--wrap needs -o OUT"), nob()) !Ui;
+  need mkdirs(outs[0]) !Ui;
+  >File[txt(outs[0])] txt(out);
+  true
 runapp(path:Bs) : B =
   c = compileapp(loadapp(path)); a = c.a; r = c.r;
   html = optval("--target") == [tb("html")]; droid = optval("--target") == [tb("android")];

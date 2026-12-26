@@ -4,6 +4,9 @@ on:
     paths:
       - 'ui/apps/buoyancy/**'
       - 'core/physics/dddb/**'
+      - 'ui/axui/**'
+      - 'core/native/self/axs.axc'
+      - 'compiler/modules/axiom/game/android.axc'
       - '.github/workflows/buoyancy-android.yml'
   workflow_dispatch:
 permissions:
@@ -17,11 +20,10 @@ jobs:
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
-      - name: Verify emitted ARM64 instructions and build the native library
+      - name: Build the native library (axs, through axui --wrap)
         run: |
-          python3 -m pip install unicorn==2.1.2 pillow==11.3.0
-          python3 -m unittest discover -s core/native/android -v
-          python3 core/native/android/direct.py ui/apps/buoyancy/particles.axc --source-prefix core/physics/dddb/dynamic.axc --buffer-words 147456 --frame 512x896 --touch-events --fps-cap 60 -o ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so
+          sudo apt-get update -q && sudo apt-get install -y --no-install-recommends qemu-user
+          sh ui/axui/build.sh --android ui/apps/buoyancy/particles.axc ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so --with core/physics/dddb/dynamic.axc --frame 512x896 --package nl.perry3d.axiom.buoyancy
           readelf -h -l -d -s ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so > native-elf-audit.txt
           cat native-elf-audit.txt
       - uses: android-actions/setup-android@v4
@@ -34,7 +36,6 @@ jobs:
         run: |
           keytool -genkeypair -keystore native-ci.jks -storepass android -keypass android -alias ci -keyalg RSA -keysize 2048 -validity 30 -dname CN=AXIOM-CI
           ui/platforms/android-native/package.sh ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so axiom-native.apk native-ci.jks ui/apps/buoyancy/AndroidManifest.xml
-          python3 ui/platforms/android-native/audit.py axiom-native.apk
           sha256sum axiom-native.apk
       - name: Boot hosted Android with ARM64 translation
         env:
@@ -75,6 +76,7 @@ jobs:
           adb exec-out screencap -p > boat-after.png
           sleep 3
           adb shell pidof nl.perry3d.axiom.buoyancy
+          adb logcat -d -s axiom:I | grep "presented 3 frames"
           adb exec-out screencap -p > boat-released.png
           ! adb logcat -d -s AXIOM:E | grep -q 'native fault'
       - name: Collect diagnostics
