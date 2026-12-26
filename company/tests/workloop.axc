@@ -804,6 +804,16 @@ wastescenario(cfg:Cfg) : Seq[t.Check] =
   s6 = at(cfg, "2026-12-21T16:22Z", ["start", "W-0002", "--by=worker-claude-3", "--session=c3", "--approach=format", "--rules=v4"]);
   p5 = at(cfg, "2026-12-21T16:23Z", ["checkpoint", "C-0005", "--by=worker-deployds-3", "--note=third short look", "--spent=5"]);
   p6 = at(cfg, "2026-12-21T16:24Z", ["checkpoint", "C-0006", "--by=worker-claude-3", "--note=third refusal", "--unavailable=credits"]);
+  # W-0805 C-2916: a paid five-minute session the host marked --unavailable (provider transient)
+  # was attempted (spent and dur >= shortmin()) yet excluded from fruitless by --unavailable and
+  # not wasted (wasted needed not attempted), so it cooled nothing. It now counts as wasted.
+  rc3 = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Write the third part", "--intent=write it", "--accept=report", "--cost=10"]);
+  s7 = at(cfg, "2026-12-21T16:00Z", ["start", "W-0003", "--by=worker-deployds-7", "--session=d7", "--approach=write it", "--rules=v4"]);
+  q1 = at(cfg, "2026-12-21T16:06Z", ["checkpoint", "C-0007", "--by=worker-deployds-7", "--note=provider died", "--spent=6", "--unavailable=transient"]);
+  s8 = at(cfg, "2026-12-21T16:10Z", ["start", "W-0003", "--by=worker-deployds-8", "--session=d8", "--approach=write it", "--rules=v4"]);
+  q2 = at(cfg, "2026-12-21T16:16Z", ["checkpoint", "C-0008", "--by=worker-deployds-8", "--note=provider died again", "--spent=6", "--unavailable=transient"]);
+  s9 = at(cfg, "2026-12-21T16:20Z", ["start", "W-0003", "--by=worker-deployds-9", "--session=d9", "--approach=write it", "--rules=v4"]);
+  q3 = at(cfg, "2026-12-21T16:26Z", ["checkpoint", "C-0009", "--by=worker-deployds-9", "--note=provider died thrice", "--spent=6", "--unavailable=transient"]);
   g1 = at(cfg, "2026-12-21T16:30Z", ["next"]);
   r1 = at(cfg, "2026-12-21T16:31Z", ["start", "W-0001", "--by=worker-deployds-4", "--session=d4", "--approach=write the core", "--rules=v4"]);
   g2 = at(cfg, "2026-12-21T17:30Z", ["next"]);
@@ -811,7 +821,8 @@ wastescenario(cfg:Cfg) : Seq[t.Check] =
    t.is_true("provider refusals do not cool an ordinary item (S-0057)", contains(g1.out, "eligible: W-0002") and not contains(g1.out, "cooling: W-0002")),
    t.is_true("start refuses the cooling ordinary item instead of reserving its cost", r1.exit == 1 and contains(r1.out, "is cooling down: 3 sessions ended without measurable progress")),
    t.is_true("wasted sessions do not block the item (S-0057 exempts them)", contains(g1.out, "launch: yes")),
-   t.is_true("after the probe window the item is offered again", contains(g2.out, "eligible: W-0001") and contains(g2.out, "eligible: W-0002"))]
+   t.is_true("paid unavailable long sessions also cool an ordinary item", contains(g1.out, "cooling: W-0003 3 sessions") and not contains(g1.out, "eligible: W-0003")),
+   t.is_true("after the probe window the item is offered again", contains(g2.out, "eligible: W-0001") and contains(g2.out, "eligible: W-0002") and contains(g2.out, "eligible: W-0003"))]
 
 # The public page (exonoms.com/company/public/): honest counts and fixed names only. The records
 # below hold money, notes, private titles and worker names; none of it may reach the page.
