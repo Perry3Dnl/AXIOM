@@ -2141,7 +2141,7 @@ arm_op(code:Seq[Op], i:N) : Op =
    item.o == 2 and item.a != o.a and singleton.o == 42 and singleton.b == 1 and
    cat.o == 45 and store.o == 3 and store.a == o.a ? true -> op(34, o.a, 0) | false -> o)
 emit(g, o, i:N) =
-  o.o ? 1 -> W(kimm(o.a) ++ [push(0)])
+  o.o ? 1 -> W(imm64(0, o.a) ++ [lsli(0, 0, 1), push(0)])
       | 2 -> W([ldr(0, 27, 8 * o.a)] ++ retain(0) ++ [push(0)])
       | 3 -> [wd(pop(1)), wd(ldr(0, 27, 8 * o.a)), wd(str(1, 27, 8 * o.a)), wd(skipint()), jbl(500)]
       | 34 -> W([ldr(0, 27, 8 * o.a), str(31, 27, 8 * o.a), push(0)])
@@ -2173,7 +2173,7 @@ emit(g, o, i:N) =
       | 18 -> [wd(pop(0)), jcbnz(0, plab(o.a))]
       | 19 -> [lab(plab(o.a))]
       | 20 -> [jbl(plab(o.a)), wd(push(0))]
-      | 21 -> (o.b <= 0 ? true -> [wd(pop(0)), wd(str(0, 28, 0))] ++ [x | k <- 0..o.b - 1, x <- [wd(ldr(0, 27, 8 * k)), wd(skipint()), jbl(500)]] ++
+      | 21 -> (o.b <= 24 ? true -> [wd(pop(0)), wd(str(0, 28, 0))] ++ [x | k <- 0..o.b - 1, x <- [wd(ldr(0, 27, 8 * k)), wd(skipint()), jbl(500)]] ++
                                 W([ldr(0, 28, 0), movr(28, 27), hx("A8C17BFB"), ret()])
                  | false -> W([pop(0), movz(1, o.b, 0)]) ++ [jbl(2400)] ++ W([movr(28, 27), hx("A8C17BFB"), ret()]))
       | 22 -> [wd(movz(0, o.a, 0)), jb(100)]
