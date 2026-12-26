@@ -1366,13 +1366,13 @@ resolve(c, ds, dh:Seq[I], o) : Op =
   (o.o == 80 ? true -> (i = findef(c, ds, dh, bytes("rt_bslow")); op(80, o.a, (i < 0 ? true -> 0 | false -> ds[i as N].entry))) | false ->
   (o.o != 76 ? true -> resolve0(c, ds, dh, o) | false ->
   (w = word(c, o.a as N); i = findef(c, ds, dh, w);
-   appid(w) > 0 or i < 0 ? true -> resolve0(c, ds, dh, op(20, o.a, 0)) | false ->
+   i < 0 ? true -> resolve0(c, ds, dh, op(20, o.a, 0)) | false ->
    (df = ds[i as N]; df.np == 0 ? true -> op(20, df.entry, 0) | false -> op(76, df.entry, o.b * 64 + df.np)))))
 resolve0(c, ds, dh:Seq[I], o) : Op =
   o.o != 20 and o.o != 61 ? true -> o | false ->
   (w = (o.o == 20 ? true -> word(c, o.a as N) | false -> bytes(rtname(o.a)));
    i = findef(c, ds, dh, w);
-   ap = (o.o == 20 ? true -> appid(w) | false -> 0);
+   ap = (o.o == 20 and i < 0 ? true -> appid(w) | false -> 0);
    ap > 0 ? true -> (appargs(ap) == o.b ? true -> op(62, ap, o.b) | false -> op(30, o.a, 17)) | false ->
    (i < 0 ? true -> op(30, (o.o == 20 ? true -> o.a | false -> 0), 16) | false ->
    (df = ds[i as N]; df.np != o.b ? true -> op(30, (o.o == 20 ? true -> o.a | false -> 0), 17) | false -> op(20, df.entry, o.b))))
