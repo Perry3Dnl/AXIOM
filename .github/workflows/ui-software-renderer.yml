@@ -13,17 +13,17 @@ concurrency:
   cancel-in-progress: true
 jobs:
   pixels:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Build existing interpreter
-        run: make -C axiom_adapter axiom-host
-      - name: Run AXIOM rasterisation and pointer acceptance
-        run: timeout 120 python3 ui/renderer/test_raster.py
+      - name: Build axs, axcheck and the test runner (from the seed, no Python)
+        run: sh tools/test/build.sh
+      - name: AXIOM rasterisation and pointer acceptance (counter.axc compiled by axs, against an AXIOM painter)
+        run: tools/test/build/axiom-test --timeout=600 ui/renderer/raster_test.axc
       - uses: actions/upload-artifact@v4
         if: success()
         with:
           name: axiom-rendered-counter
           retention-days: 1
-          path: ui/renderer/out/*.png
+          path: ui/renderer/out/*.ppm
