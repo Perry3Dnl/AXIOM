@@ -227,7 +227,7 @@ match(d:N, c, sc, e) : R =
   s = len(sc); lend = e.l;
   a = arms(d - 1, c, sc, s, e.p + 1, e.l + 1, lend, false);
   len([o | o <- a.code, o.o == 30, o.b == 36]) == 0 ? true ->
-    res(a.p, a.l, e.code ++ [op(3, s, 0)] ++ a.code ++ [op(22, 2, 0), op(19, lend, 0)]) | false ->
+    res(a.p, a.l, e.code ++ boolarms(s, a.code, lend)) | false ->
   # With failure arms the subject runs under a try (70 .. 71). Slot s + 1 says which came: 0 a value
   # (in slot s), 1 a failure (its code in slot s + 2). Failure arms test the code; a failure no arm
   # takes is raised again.
@@ -237,6 +237,25 @@ match(d:N, c, sc, e) : R =
        [op(71, 0, 0), op(3, s, 0), op(1, 0, 0), op(3, s + 1, 0), op(16, go, 0),
         op(19, land, 0), op(72, 0, 0), op(3, s + 2, 0), op(1, 1, 0), op(3, s + 1, 0), op(19, go, 0)] ++ b.code ++
        [op(2, s + 1, 0), op(17, none, 0), op(73, s + 2, 0), op(19, none, 0), op(22, 2, 0), op(19, lend, 0)]))
+# The arms `true -> A | false -> B` (either order): the subject is not stored and compared twice, one
+# conditional jump picks the arm (a Boolean subject; the checker allows only true and false here).
+# Other arms keep the general code: the subject in slot s, each arm's test, !Oob when none matches.
+boolarms(s:N, ac, lend:N) =
+  n = len(ac);
+  gen = [op(3, s, 0)] ++ ac ++ [op(22, 2, 0), op(19, lend, 0)];
+  n < 12 ? true -> gen | false ->
+  (t1 = istest(s, ac, 0);
+   j = (t1 < 0 ? true -> 0 - 1 | false -> first([k | k <- 4..n - 1, ac[k].o == 19, ac[k].a == ac[3].a]));
+   t2 = (j < 0 ? true -> 0 - 1 | false -> istest(s, ac, j + 1));
+   refs = len([o | o <- ac, slotref(o, s)]);
+   t1 < 0 or t2 < 0 or t1 + t2 != 1 or refs != 2 or ac[(n - 1) as N].o != 19 or ac[(n - 1) as N].a != ac[(j + 4) as N].a or
+   len([k | k <- j + 5..n - 2, k >= 0, ac[k as N].o == 19 and ac[k as N].a == ac[(j + 4) as N].a]) > 0 ? true -> gen | false ->
+   [op((t1 == 1 ? true -> 17 | false -> 18), ac[3].a, 0)] ++ slice(ac, 4, j + 1) ++ slice(ac, j + 5, n) ++ [op(19, lend, 0)])
+# 1 or 0 when ac[k ..] is the test LOAD s, CONST true / false, ==, JF; else -1.
+istest(s:N, ac, k:I) : I =
+  k < 0 or k + 4 > len(ac) ? true -> 0 - 1 | false ->
+  (a = ac[k as N]; b = ac[(k + 1) as N]; c3 = ac[(k + 2) as N]; d = ac[(k + 3) as N];
+   a.o == 2 and a.a == s and b.o == 1 and (b.a == 0 or b.a == 1) and c3.o == 11 and c3.a == 0 and d.o == 17 ? true -> b.a | false -> 0 - 1)
 # A failure name's code, as compiler/axc_registry.py BUILTIN_FAIL has it (1 Div0, 2 Oob, 3 Parse,
 # 4 Range, 5 Empty, 6 Bound, 7 Deny, 8 Io, 9 Pending, 10 Budget); 0 is not a failure name.
 fcode(c, t:N) : N =
