@@ -2298,7 +2298,7 @@ image(c, code, ds, mk:B, mainlab:N, nlab:N, ri) =
   lay = layout(c, code, ri);
   g = lay.g;
   bige = [df.entry | df <- ds, df.kind == 0, word(c, df.name) == bytes("rt_bigop")];
-  its = start(plab(mainlab), c.bud) ++ runtime(ri.nf, 0, plab(bige[0]), c.bud) ++ fuse([emit(g, arm_op(code, i), i) | i <- 0..len(code) - 1]);
+  its = start(plab(mainlab), c.bud) ++ runtime(ri.nf, 0, plab(bige[0]), c.bud) ++ [it | i <- 0..len(code) - 1, it <- emit(g, arm_op(code, i), i)];
   nw = codewords(its);
   codeend = codeoff() + 4 * nw;
   doff = (codeend + 16383) // 16384 * 16384;
