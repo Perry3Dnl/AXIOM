@@ -40,4 +40,5 @@
 stops(name:Text) : N = (compileapp(loadapp(tb("ui/axui/tests/cases/" ++ name ++ ".axu"))) ? a -> (>Out "FAIL " ++ name ++ " loaded\n"; 0) | !Ui -> 1)
 main =
   m = fold(0, ["look", "unknown", "badpin"], (z, c) -> z + stops(c));
+  need m == 3 !Failed;
   0

@@ -1,0 +1,170 @@
+# axiom.gpu.spirv: SPIR-V words, written by AXIOM itself (no glslang, no shader language). Replaces
+# core/gpu/spirv.py.
+#
+# SPIR-V is the machine code Vulkan GPUs load. A module is a list of 32-bit words: a five-word
+# header, then instructions, each (word count << 16) | opcode followed by its operands. This module
+# only knows how to spell the instructions AXIOM's GPU kernels use; it makes no decisions.
+#
+# The writer is a value (Spv) passed along: every step answers the next Spv, and steps that make a
+# result id answer it with the Spv (SpvR). Types and constants are interned: asking twice for the
+# 64-bit integer type answers the same id. words() puts the sections in the order the validator
+# (spirv-val) demands: capabilities, memory model, entry point, execution mode, decorations, types,
+# constants and global variables, then the function code.
+SpvK = {k:Text, id:I}
+Spv = {next:I, decor:Seq[I], globals:Seq[I], code:Seq[I], keys:Seq[SpvK]}
+SpvR = {m:Spv, id:I}
+
+# ------------------------------------------------------------------ opcodes and enumerants
+export op_capability() : I = 17
+export op_memory_model() : I = 14
+export op_entry_point() : I = 15
+export op_execution_mode() : I = 16
+export op_decorate() : I = 71
+export op_member_decorate() : I = 72
+export op_type_void() : I = 19
+export op_type_bool() : I = 20
+export op_type_int() : I = 21
+export op_type_vector() : I = 23
+export op_type_runtime_array() : I = 29
+export op_type_struct() : I = 30
+export op_type_pointer() : I = 32
+export op_type_function() : I = 33
+export op_constant() : I = 43
+export op_constant_true() : I = 41
+export op_constant_false() : I = 42
+export op_function() : I = 54
+export op_function_end() : I = 56
+export op_variable() : I = 59
+export op_load() : I = 61
+export op_store() : I = 62
+export op_access_chain() : I = 65
+export op_composite_extract() : I = 81
+export op_label() : I = 248
+export op_return() : I = 253
+export op_branch() : I = 249
+export op_branch_conditional() : I = 250
+export op_selection_merge() : I = 247
+export op_loop_merge() : I = 246
+export op_phi() : I = 245
+export op_iadd() : I = 128
+export op_isub() : I = 130
+export op_imul() : I = 132
+export op_sdiv() : I = 135
+export op_srem() : I = 138
+export op_snegate() : I = 126
+export op_smul_extended() : I = 152
+export op_bitwise_or() : I = 197
+export op_bitwise_xor() : I = 198
+export op_bitwise_and() : I = 199
+export op_shift_left_logical() : I = 196
+export op_shift_right_arithmetic() : I = 195
+export op_shift_right_logical() : I = 194
+export op_select() : I = 169
+export op_iequal() : I = 170
+export op_inot_equal() : I = 171
+export op_ugreater_than() : I = 172
+export op_sgreater_than() : I = 173
+export op_ugreater_than_equal() : I = 174
+export op_sgreater_than_equal() : I = 175
+export op_uless_than() : I = 176
+export op_sless_than() : I = 177
+export op_uless_than_equal() : I = 178
+export op_sless_than_equal() : I = 179
+export op_logical_equal() : I = 164
+export op_logical_not_equal() : I = 165
+export op_logical_or() : I = 166
+export op_logical_and() : I = 167
+export op_logical_not() : I = 168
+export op_sconvert() : I = 114
+export op_uconvert() : I = 113
+export op_bitcast() : I = 124
+export op_atomic_or() : I = 241
+export cap_shader() : I = 1
+export cap_int64() : I = 11
+export sc_input() : I = 1
+export sc_uniform() : I = 2
+export sc_function() : I = 7
+export sc_storage_buffer() : I = 12
+export dec_block() : I = 2
+export dec_array_stride() : I = 6
+export dec_builtin() : I = 11
+export dec_binding() : I = 33
+export dec_set() : I = 34
+export dec_offset() : I = 35
+export dec_nonwritable() : I = 24
+export builtin_global_invocation_id() : I = 28
+export scope_device() : I = 1
+export sem_relaxed() : I = 0
+export magic() : I = 119734787
+export version_1_3() : I = 66304
+
+# ------------------------------------------------------------------ words
+# One instruction: (word count << 16) | opcode, then the operands.
+export ins(sec:Seq[I], opc:I, ops:Seq[I]) : Seq[I] = sec ++ [(len(ops) + 1) * 65536 + opc] ++ ops
+# A literal string operand: UTF-8, NUL-terminated, padded with NULs to whole little-endian words.
+export text(s:Text) : Seq[I] =
+  b0 = [(c as I) | c <- enc(Utf8, s)] ++ [0];
+  b = b0 ++ [0 | k <- 1..(4 - len(b0) % 4) % 4];
+  [b[4 * i] + b[4 * i + 1] * 256 + b[4 * i + 2] * 65536 + b[4 * i + 3] * 16777216 | i <- 0..len(b) // 4 - 1]
+# Words as bytes, little-endian, for a file a Vulkan driver loads.
+export bytes(ws:Seq[I]) : Bytes = [band(shr(w, 8 * k), 255) as U8 | w <- ws, k <- 0..3]
+pw(n:I) : I = fold(1, 1..n, (a, k) -> a * 2)
+
+# ------------------------------------------------------------------ the writer
+export new() : Spv = {next: 1, decor: ([] : Seq[I]), globals: ([] : Seq[I]), code: ([] : Seq[I]), keys: ([] : Seq[SpvK])}
+found(m:Spv, key:Text) : Seq[I] = [e.id | e <- m.keys, e.k == key]
+# An interned type (result id first) or, when typed > 0, a value of that type (type, then result id).
+intern(m:Spv, key:Text, opc:I, ops:Seq[I], typed:I) : SpvR =
+  f = found(m, key);
+  len(f) > 0 ? true -> {m: m, id: fold(0, f, (a, v) -> v)} | false ->
+  (r = m.next;
+   g = ins(m.globals, opc, (typed > 0 ? true -> [typed, r] | false -> [r]) ++ ops);
+   {m: {next: r + 1, decor: m.decor, globals: g, code: m.code, keys: m.keys ++ [{k: key, id: r}]}, id: r})
+kn(xs:Seq[I]) : Text = fold("", xs, (a, v) -> a ++ ":" ++ enc(Dec, v))
+export void(m:Spv) : SpvR = intern(m, "void", op_type_void(), ([] : Seq[I]), 0)
+export bool(m:Spv) : SpvR = intern(m, "bool", op_type_bool(), ([] : Seq[I]), 0)
+export int(m:Spv, w:I, signed:I) : SpvR = intern(m, "int" ++ kn([w, signed]), op_type_int(), [w, signed], 0)
+export vec(m:Spv, t:I, n:I) : SpvR = intern(m, "vec" ++ kn([t, n]), op_type_vector(), [t, n], 0)
+export ptr(m:Spv, sc:I, t:I) : SpvR = intern(m, "ptr" ++ kn([sc, t]), op_type_pointer(), [sc, t], 0)
+export fn_type(m:Spv, ret:I) : SpvR = intern(m, "fn" ++ kn([ret]), op_type_function(), [ret], 0)
+# A runtime array of t, decorated with its stride the first time it is made.
+export runtime_array(m:Spv, t:I, stride:I) : SpvR =
+  key = "rta" ++ kn([t, stride]);
+  had = len(found(m, key)) > 0;
+  a = intern(m, key, op_type_runtime_array(), [t], 0);
+  had ? true -> a | false -> {m: with_decor(a.m, ins(a.m.decor, op_decorate(), [a.id, dec_array_stride(), stride])), id: a.id}
+with_decor(m:Spv, d:Seq[I]) : Spv = {next: m.next, decor: d, globals: m.globals, code: m.code, keys: m.keys}
+with_code(m:Spv, c:Seq[I]) : Spv = {next: m.next, decor: m.decor, globals: m.globals, code: c, keys: m.keys}
+# A struct (not interned: each buffer block gets its own, as their decorations differ), its
+# members at the given byte offsets, a Block when block is true.
+export struct(m:Spv, members:Seq[I], offsets:Seq[I], block:B) : SpvR =
+  r = m.next;
+  g = ins(m.globals, op_type_struct(), [r] ++ members);
+  d1 = fold(m.decor, 0..len(offsets) - 1, (d, i) -> ins(d, op_member_decorate(), [r, i, dec_offset(), offsets[i]]));
+  d2 = (block ? true -> ins(d1, op_decorate(), [r, dec_block()]) | false -> d1);
+  {m: {next: r + 1, decor: d2, globals: g, code: m.code, keys: m.keys}, id: r}
+# An integer constant of type t (width w, 32 or 64), v taken modulo 2^w.
+export const(m:Spv, t:I, w:I, v:I) : SpvR =
+  u = band(v, pw(w) - 1);
+  intern(m, "const" ++ kn([t, u]), op_constant(), (w == 32 ? true -> [u] | false -> [band(u, 4294967295), shr(u, 32)]), t)
+export true_(m:Spv) : SpvR = (b = bool(m); intern(b.m, "true", op_constant_true(), ([] : Seq[I]), b.id))
+export false_(m:Spv) : SpvR = (b = bool(m); intern(b.m, "false", op_constant_false(), ([] : Seq[I]), b.id))
+export variable(m:Spv, ptr_t:I, sc:I) : SpvR =
+  r = m.next;
+  {m: {next: r + 1, decor: m.decor, globals: ins(m.globals, op_variable(), [ptr_t, r, sc]), code: m.code, keys: m.keys}, id: r}
+export decorate(m:Spv, target:I, ops:Seq[I]) : Spv = with_decor(m, ins(m.decor, op_decorate(), [target] ++ ops))
+# Function code: an instruction with a result (type, new id, operands), one without, a label.
+export op(m:Spv, opc:I, rtype:I, ops:Seq[I]) : SpvR =
+  r = m.next;
+  {m: {next: r + 1, decor: m.decor, globals: m.globals, code: ins(m.code, opc, [rtype, r] ++ ops), keys: m.keys}, id: r}
+export emit(m:Spv, opc:I, ops:Seq[I]) : Spv = with_code(m, ins(m.code, opc, ops))
+export fresh(m:Spv) : SpvR = {m: {next: m.next + 1, decor: m.decor, globals: m.globals, code: m.code, keys: m.keys}, id: m.next}
+export label(m:Spv) : SpvR = (f = fresh(m); {m: label_at(f.m, f.id), id: f.id})
+export label_at(m:Spv, r:I) : Spv = with_code(m, ins(m.code, op_label(), [r]))
+# The whole module: header (bound = the next free id), capabilities (Shader, and Int64 when asked),
+# memory model (Logical, GLSL450), the GLCompute entry point with its interface ids, LocalSize.
+export words(m:Spv, entry:I, name:Text, iface:Seq[I], local_size:Seq[I], int64:B) : Seq[I] =
+  caps = [cap_shader()] ++ (int64 ? true -> [cap_int64()] | false -> ([] : Seq[I]));
+  hd = fold([magic(), version_1_3(), 0, m.next, 0], caps, (o, c) -> ins(o, op_capability(), [c]));
+  mm = ins(ins(ins(([] : Seq[I]), op_memory_model(), [0, 1]), op_entry_point(), [5, entry] ++ text(name) ++ iface), op_execution_mode(), [entry, 17] ++ local_size);
+  hd ++ mm ++ m.decor ++ m.globals ++ m.code

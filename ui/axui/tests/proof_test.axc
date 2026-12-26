@@ -13,7 +13,8 @@ one(p:Text) : N =
   proof = uniqk([pkey(e.no, e.kind) | e <- c.r.errs, has([tb("overflow"), tb("tap"), tb("overlap"), tb("clip")], e.kind)]);
   brute = uniqk([pkey(a.nodes[pr.id].no, pr.kind) | fs <- a.fonts, w <- rfloor(a.wlo)..rfloor(a.whi), pr <- layout(a, c.r.es, ri(w), fs).probs]);
   >Out (proof == brute ? true -> "PASS " | false -> "FAIL ") ++ p ++ ": " ++ txt(num(len(proof))) ++ " problems" ++ (proof == brute ? true -> ", the same at every width" | false -> ", every width gives " ++ txt(joinb(brute, tb(", ")))) ++ "\n";
-  1
+  proof == brute ? true -> 0 | false -> 1
 main =
   n = one("ui/apps/perry/ui_test.axu") + one("ui/axui/tests/cases/mixed.axu");
+  need n == 0 !Failed;
   0

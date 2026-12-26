@@ -4,7 +4,7 @@
 #with ui/axui/axui.axc
 #timeout 1200
 gold(n:Text) : Bs = tb(@File["ui/axui/tests/golden/" ++ n])
-same(name:Text, got:Bs, want:Bs) : N = (>Out (got == want ? true -> "PASS " | false -> "FAIL ") ++ name ++ "\n"; 1)
+same(name:Text, got:Bs, want:Bs) : N = (>Out (got == want ? true -> "PASS " | false -> "FAIL ") ++ name ++ "\n"; got == want ? true -> 0 | false -> 1)
 fulltext(a:App, r:Rep, s:St, em:Em) : Bs = catb([erritem(a, e) ++ [10] | e <- r.errs]) ++ reporttext(a, r) ++ [10] ++ emitreport(a, s, em) ++ [10]
 main =
   u0 = loadapp(tb("ui/apps/perry/ui_test.axu"));
@@ -21,4 +21,5 @@ main =
   b2 = same("demo json", reportjson(d.a, d.r) ++ [10], gold("demo.json"));
   b3 = same("demo native program", de.src, gold("demo.program"));
   b4 = same("demo html", renderhtml(d.a, d.r.es), gold("demo.html"));
+  need a1 + a2 + a3 + a4 + a5 + a6 + b1 + b2 + b3 + b4 == 0 !Failed;
   0
