@@ -55,6 +55,8 @@ hasword(l:Seq[N], w:Text) : B =
   p = tb(w);
   len([1 | i <- 0..len(l) - len(p), slice(l, i, i + len(p)) == p, i == 0 or not isletter(at(l, (i > 0 ? true -> i - 1 | false -> 0))), not isletter(at(l, i + len(p)))]) > 0
 anyword(l:Seq[N], ws:Seq[Text]) : B = len([1 | w <- ws, hasword(l, w)]) > 0
+# A line inside a function that begins with a function of its own: spaces, a name, "(" and ") :".
+nested(l:Seq[N]) : B = at(l, 0) == 32 and has(l, tb(") : ")) and has(l, tb(" = ")) and not has(l, tb("->"))
 Tip = {on:B, says:Text}
 tips(msg:Seq[N], l:Seq[N]) : Seq[N] =
   m = p -> has(msg, tb(p));
@@ -67,7 +69,11 @@ tips(msg:Seq[N], l:Seq[N]) : Seq[N] =
     {on: t("\\") or anyword(l, ["foldl", "foldr", "reduce", "map", "filter"]), says: "To go through a list: [x + 1 | x <- xs, x > 3], or with a memory: fold(start, xs, (s, x) -> next)"},
     {on: t("&&") or t("||") or t("!("), says: "Write and, or, not."},
     {on: t("..]"), says: "A list without its first element: slice(xs, 1, len(xs))"},
-    {on: m("expected 'name', found '='"), says: "Steps after -> go in parentheses: true -> (a = 1; a + 2) | false -> 0"},
+    {on: nested(l) and (m("expected 'name', found '='") or m("must end with an expression")), says: "A function cannot stand inside another function. Put it above, at the beginning of a line."},
+    {on: not nested(l) and m("expected 'name', found '='"), says: "Steps after -> go in parentheses: true -> (a = 1; a + 2) | false -> 0"},
+    {on: m("found '!'"), says: "Write not x, or a != b."},
+    {on: anyword(l, ["for", "do", "while"]), says: "EXONOMS has no for or while. Every x of xs: [x + 1 | x <- xs, x > 3], or with a memory: fold(start, xs, (s, x) -> next)"},
+    {on: m("which is not within the declared") and m("result is {"), says: "A fold gives its whole memory; take one field of it: fold(start, xs, (s, x) -> next).best"},
     {on: m("must end with an expression"), says: "Separate steps with ; and end with the result."},
     {on: m("result is B"), says: "A test gives B, not N. Declare : B, and use it as: test ? true -> A | false -> B"},
     {on: m("pattern True is outside") or m("pattern False is outside"), says: "What stands before ? is a number here, not a test. Let the function return B, for example: empty(xs:Seq[N]) : B = len(xs) < 1"},
