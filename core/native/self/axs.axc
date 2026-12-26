@@ -1549,12 +1549,12 @@ exits() =
   [x | k <- [1, 2, 4, 5, 8], x <- [lab(100 + k), wd(movz(0, k, 0)), jb(100)]] ++
   [lab(200)] ++ W([movz(0, 3, 0), movz(1, 0, 0)]) ++ [jb(197)] ++ stops()
 # The program stops with exit code x0 (x1 the failure that reached main, 0 for none): mailbox words 11
-# and 12 keep both, and where the program has platform functions (an Android library) the system log
+# and 12 keep both, and where the program has the Android log function (import 4) the system log
 # gets "stop E K WHERE" (tag axiom; E and K as one character from '0' on, WHERE the return
 # address in x30 less base(), 8 hex digits: near the call that failed). Then the whole process ends
 # (exit_group: in an Android library the program is one thread of the app).
 stops() =
-  [lab(197)] ++ W(imm64(12, mailat()) ++ [str(0, 12, 88), str(1, 12, 96), dmb()] ++ imm64(12, importsn()) ++ [ldr(13, 12, 0)]) ++ [jcbz(13, 196)] ++
+  [lab(197)] ++ W(imm64(12, mailat()) ++ [str(0, 12, 88), str(1, 12, 96), dmb()] ++ imm64(12, importsat()) ++ [ldr(13, 12, 32)]) ++ [jcbz(13, 196)] ++
   W([movr(19, 0), movr(20, 1)] ++ imm64(12, base()) ++ [subr(21, 30, 12), addi(9, 31, 0), ubfx(10, 9, 0, 4), subr(9, 9, 10), addi(31, 9, 0), subi(31, 31, 48)] ++
     imm64(10, hx("6D6F697861")) ++ [str(10, 31, 0), addi(11, 19, 48), lsli(11, 11, 40)] ++ imm64(10, hx("20706F7473")) ++
     [orrr(10, 10, 11), movz(11, 32, 0), lsli(11, 11, 48), orrr(10, 10, 11), addi(11, 20, 48), lsli(11, 11, 56), orrr(10, 10, 11),
@@ -1888,9 +1888,13 @@ r_fill() =
 # platform gave, such as a JNI table entry): x3 .. x7 become its first five arguments; x2 is the return
 # kind: 0 the whole x0, 1 a 32-bit integer, 2 a float truncated, 3 a double and 4 a float in millionths
 # (rounded to nearest). 13 answers the 64-bit word at address x1 (such as a JNI function table entry).
+# 14 calls the function at address x1 with up to 14 arguments and answers the whole x0: x2 .. x7 its
+# first six, extra arguments 0 and 1 the seventh and eighth, extra 2 .. 7 the ones on the stack (Vulkan
+# entries such as vkCmdPipelineBarrier take ten). 15 stores x2 as the 64-bit word at address x1 (memory
+# the platform mapped, such as a Vulkan buffer). An import the platform did not give (address 0) fails.
 r_native_c() =
   [lab(5100), wd(cmpi(0, 16)), jbc(2, 5110)] ++
-  [x | k <- 0..6, x <- [wd(cmpi(0, k)), jbc(0, 5101 + k)]] ++ [wd(cmpi(0, 7)), jbc(0, 5109)] ++ [x | k <- 8..11, x <- [wd(cmpi(0, k)), jbc(0, 5103 + k)]] ++ [wd(cmpi(0, 12)), jbc(0, 5117), wd(cmpi(0, 13)), jbc(0, 5122), jb(104)] ++
+  [x | k <- 0..6, x <- [wd(cmpi(0, k)), jbc(0, 5101 + k)]] ++ [wd(cmpi(0, 7)), jbc(0, 5109)] ++ [x | k <- 8..11, x <- [wd(cmpi(0, k)), jbc(0, 5103 + k)]] ++ [wd(cmpi(0, 12)), jbc(0, 5117), wd(cmpi(0, 13)), jbc(0, 5122), wd(cmpi(0, 14)), jbc(0, 5123), wd(cmpi(0, 15)), jbc(0, 5124), jb(104)] ++
   [lab(5101)] ++ W([lsri(9, 1, 2), lsli(9, 9, 2), cmpr(9, 1)]) ++ [jbc(1, 104)] ++
   W([cmpi(1, 4)]) ++ [jbc(11, 104)] ++ W([cmpi(2, 4)]) ++ [jbc(11, 104)] ++ W([movz(9, 2048, 0), cmpr(1, 9)]) ++ [jbc(12, 104)] ++
   W([cmpr(2, 9)]) ++ [jbc(12, 104)] ++ W(imm64(9, dimsat()) ++ [str(1, 9, 0), str(2, 9, 8), movz(0, 0, 0), ret()]) ++
@@ -1908,7 +1912,7 @@ r_native_c() =
   [lab(5113)] ++ W(imm64(9, 131072) ++ [cmpr(1, 9)]) ++ [jbc(2, 104)] ++ W(imm64(9, scratchat()) ++ [lsli(1, 1, 3), addr(9, 9, 1), ldr(0, 9, 0), ret()]) ++
   [lab(5114)] ++ W(imm64(9, 131072) ++ [cmpr(1, 9)]) ++ [jbc(2, 104)] ++ W(imm64(9, scratchat()) ++ [lsli(1, 1, 3), addr(9, 9, 1), str(2, 9, 0), movz(0, 0, 0), ret()]) ++
   [lab(5110)] ++ W(imm64(9, importsn()) ++ [ldr(10, 9, 0), subi(0, 0, 16), cmpr(0, 10)]) ++ [jbc(2, 104)] ++
-  W(imm64(9, importsat()) ++ [lsli(0, 0, 3), addr(9, 9, 0), ldr(16, 9, 0), stpre(29, 30), movr(0, 1), movr(1, 2), movr(2, 3), movr(3, 4),
+  W(imm64(9, importsat()) ++ [lsli(0, 0, 3), addr(9, 9, 0), ldr(16, 9, 0)]) ++ [jcbz(16, 104)] ++ W([stpre(29, 30), movr(0, 1), movr(1, 2), movr(2, 3), movr(3, 4),
      movr(4, 5), movr(5, 6), movr(6, 7), movr(11, 9), addi(29, 31, 0), addi(13, 31, 0), ubfx(14, 13, 0, 4), subr(13, 13, 14), addi(31, 13, 0)] ++ imm64(9, extraat()) ++ [ldr(7, 9, 0), subi(31, 31, 80), str(11, 31, 64)] ++
     [x | k <- 1..7, x <- [ldr(10, 9, 8 * k), str(10, 31, 8 * (k - 1))]] ++ [blr(16), ldr(9, 31, 64), ldr(10, 9, 2048), cmpi(10, 1)]) ++
   [jbc(1, 5115)] ++ W([hx("93407C00")]) ++ [jb(5116), lab(5115), wd(cmpi(10, 2)), jbc(1, 5116)] ++ W([hx("9E380000")]) ++
@@ -1917,7 +1921,11 @@ r_native_c() =
      movr(16, 1), movr(0, 3), movr(1, 4), movr(2, 5), movr(3, 6), movr(4, 7), blr(16), ldr(10, 31, 0), cmpi(10, 1)]) ++
   [jbc(1, 5118)] ++ W([hx("93407C00")]) ++ [jb(5116), lab(5118), wd(cmpi(10, 2)), jbc(1, 5119)] ++ W([hx("9E380000")]) ++ [jb(5116), lab(5119), wd(cmpi(10, 4)), jbc(1, 5120)] ++
   W([hx("1E22C000")]) ++ [jb(5121), lab(5120), wd(cmpi(10, 3)), jbc(1, 5116), lab(5121)] ++ W(imm64(9, 1000000) ++ [hx("9E620121"), hx("1E610800"), hx("9E600000")]) ++ [jb(5116)] ++
-  [lab(5122)] ++ W([ldr(0, 1, 0), ret()])
+  [lab(5122)] ++ W([ldr(0, 1, 0), ret()]) ++
+  [lab(5123)] ++ W([stpre(29, 30), addi(29, 31, 0), movr(16, 1), movr(0, 2), movr(1, 3), movr(2, 4), movr(3, 5), movr(4, 6), movr(5, 7),
+     addi(13, 31, 0), ubfx(14, 13, 0, 4), subr(13, 13, 14), addi(31, 13, 0)] ++ imm64(9, extraat()) ++ [ldr(6, 9, 0), ldr(7, 9, 8), subi(31, 31, 48)] ++
+    [x | k <- 2..7, x <- [ldr(10, 9, 8 * k), str(10, 31, 8 * (k - 2))]] ++ [blr(16)]) ++ [jb(5116)] ++
+  [lab(5124)] ++ W([str(2, 1, 0), movz(0, 0, 0), ret()])
 # LOAD s; LOAD i; SEQNEW 1; CAT; STORE s: transfer the slot's reference to CAT.
 # Nothing in this window observes the cleared slot (i != s), and STORE replaces it.
 # Other references, including aliases in other slots, still count toward CAT's uniqueness check.
@@ -2107,7 +2115,7 @@ image(c, code, ds, mk:B, mainlab:N, nlab:N, ri) =
 # the dynamic section, the GOT (1 KiB on) and the start's own words (4 KiB on), 48 KiB the program's
 # image (read only; copied to base()), then the section headers.
 Imp = {l:N, n:Text, k:I}
-alibs() = ["libc.so", "liblog.so", "libandroid.so", "libEGL.so", "libGLESv3.so"]
+alibs() = ["libc.so", "liblog.so", "libandroid.so", "libEGL.so", "libGLESv3.so", "libdl.so"]
 # The imported platform functions, native_c 16 + i, with the library and the return kind (0 the whole
 # register: pointers, sizes, nothing; 1 a 32-bit integer; 2 a float).
 imp(l:N, n:Text, k:I) : Imp = {l: l, n: n, k: k}
@@ -2138,7 +2146,8 @@ aimports() : Seq[Imp] =
    imp(2, "ASensorManager_getInstance", 0), imp(2, "ASensorManager_getDefaultSensor", 0), imp(2, "ASensorManager_createEventQueue", 0),
    imp(2, "ASensorEventQueue_registerSensor", 1), imp(2, "ASensorEventQueue_disableSensor", 1), imp(2, "ASensorEventQueue_getEvents", 0),
    imp(2, "AConfiguration_new", 0), imp(2, "AConfiguration_fromAssetManager", 0), imp(2, "AConfiguration_getDensity", 1), imp(2, "AConfiguration_delete", 0),
-   imp(2, "AKeyEvent_getFlags", 1), imp(2, "AKeyEvent_getRepeatCount", 1), imp(2, "AKeyEvent_getMetaState", 1)]
+   imp(2, "AKeyEvent_getFlags", 1), imp(2, "AKeyEvent_getRepeatCount", 1), imp(2, "AKeyEvent_getMetaState", 1),
+   imp(5, "dlopen", 0), imp(5, "dlsym", 0)]
 apage() = 16384
 atext() = 16384
 arw() = 32768
@@ -2259,6 +2268,37 @@ android(ex:Seq[U8], gl:Seq[U8]) =
   head = [b as U8 | b <- hd] ++ phs;
   ro = head ++ pad(512 - len(head)) ++ kinds ++ strs ++ pad(symo - stro - len(strs)) ++ syms ++ hash ++ pad(relo - hasho - len(hash)) ++ rela;
   ro ++ pad(atext() - len(ro)) ++ code ++ pad(arw() - atext() - len(code)) ++ dyn ++ pad(aimg() - arw() - len(dyn)) ++ ex ++ pad(glo - aimg() - n) ++ gl ++ shstr ++ pad(sho - shstro - len(shstr)) ++ secs
+# ============================================================== dynamic
+# With "--dynamic" the Linux executable keeps its image and fixed addresses but names the dynamic
+# loader (/lib/ld-linux-aarch64.so.1) and libc.so.6, and the loader puts dlopen and dlsym into the
+# import table at entries 97 and 98, where the Android library has them, and the number of entries
+# (99) into its count: native_c 16 + 97 and 16 + 98 call them, and every other entry is 0, which
+# native_c refuses. A segment after the data holds the loader's records (interpreter path, strings,
+# symbols, hash, relocations, dynamic section); the program headers are rewritten in address order.
+dynamize(ex:Seq[U8]) =
+  n = len(ex); codeend = rd8(ex, 96); doff = rd8(ex, 128); dlen = rd8(ex, 152);
+  dynoff = up(n, 16384); dva = base() + dynoff;
+  interp = cstr("/lib/ld-linux-aarch64.so.1");
+  names = ["", "libc.so.6", "dlopen", "dlsym"];
+  offs = scan(0, names, (a, t) -> a + len(bytes(t)) + 1);
+  strs = [b | t <- names, b <- cstr(t)];
+  stro = up(len(interp), 8); symo = up(stro + len(strs), 8);
+  syms = pad(24) ++ sym(offs[2], 18, 0, 0) ++ sym(offs[3], 18, 0, 0);
+  hasho = symo + len(syms);
+  hash = le(1, 4) ++ le(3, 4) ++ le(1, 4) ++ le(0, 4) ++ le(2, 4) ++ le(0, 4);
+  relo = up(hasho + len(hash), 8);
+  rela = le(importsat() + 8 * 97, 8) ++ le(4294967296 + 1025, 8) ++ le(0, 8) ++
+         le(importsat() + 8 * 98, 8) ++ le(2 * 4294967296 + 1025, 8) ++ le(0, 8) ++
+         le(importsn(), 8) ++ le(1027, 8) ++ le(99, 8);
+  dyno = up(relo + len(rela), 16);
+  dyn = [b | d <- [[1, offs[1]], [5, dva + stro], [10, len(strs)], [6, dva + symo], [11, 24], [4, dva + hasho], [7, dva + relo],
+                   [8, len(rela)], [9, 24], [30, 8], [0, 0]], b <- le(d[0], 8) ++ le(d[1], 8)];
+  ro = interp ++ pad(stro - len(interp)) ++ strs ++ pad(symo - stro - len(strs)) ++ syms ++ hash ++ pad(relo - hasho - len(hash)) ++ rela ++
+       pad(dyno - relo - len(rela)) ++ dyn;
+  phs = phdr(3, 4, dynoff, dva, len(interp), len(interp)) ++ phdr(1, 5, 0, base(), codeend, codeend) ++ phdr(1, 6, doff, base() + doff, dlen, dlen) ++
+        phdr(1, 6, dynoff, dva, len(ro), len(ro)) ++ phdr(1, 6, 0, bss(), 0, heapend() - bss()) ++
+        phdr(2, 6, dynoff + dyno, dva + dyno, len(dyn), len(dyn)) ++ phdr(1685382481, 6, 0, 0, 0, 0);
+  [b as U8 | b <- slice(ex, 0, 56) ++ le(7, 2) ++ slice(ex, 58, 64) ++ phs] ++ slice(ex, 64 + 7 * 56, n) ++ [b as U8 | b <- pad(dynoff - n) ++ ro]
 # ============================================================== WebAssembly
 # An output path ending in .wasm gets a WebAssembly module instead of an ELF executable. The program
 # is the same: the same stack instructions, the same values (an integer v is 2v, a Boolean 0 or 2,
@@ -2993,16 +3033,19 @@ dirof(src:Text) : Text =
 # The input lines before the source path: module roots, one "--path=DIR" line each (at most 64),
 # at most one "--map=FILE" line naming the ELF label map to write (core/physics/water/NATIVE.md), and at
 # most one "--hints=FILE" line: the checker's JSON hints (section "JSON").
+# A "--dynamic" line makes the Linux executable load libc.so.6 through the dynamic loader, so that
+# dlopen and dlsym are native_c 16 + 97 and 16 + 98, as in the Android library (section "dynamic").
 # Options are input lines, not program arguments: program_args is native-only (the engine denies
 # it), so axs runs unchanged where the engine runs it.
-Opts = {paths:Seq[Text], src:Text, map:Text, hints:Text}
+Opts = {paths:Seq[Text], src:Text, map:Text, hints:Text, dyn:B}
 readopts(d:N, o:Opts) : Opts =
   l = @In.line; b = bytes(l);
-  d ? 0 -> {paths: o.paths, src: l, map: o.map, hints: o.hints} | m ->
-  (len(b) > 7 and slice(b, 0, 7) == bytes("--path=") ? true -> readopts(m - 1, {paths: o.paths ++ [dec(Utf8, slice(b, 7, len(b)))], src: o.src, map: o.map, hints: o.hints}) | false ->
-  (len(b) > 6 and slice(b, 0, 6) == bytes("--map=") ? true -> readopts(m - 1, {paths: o.paths, src: o.src, map: dec(Utf8, slice(b, 6, len(b))), hints: o.hints}) | false ->
-  (len(b) > 8 and slice(b, 0, 8) == bytes("--hints=") ? true -> readopts(m - 1, {paths: o.paths, src: o.src, map: o.map, hints: dec(Utf8, slice(b, 8, len(b)))}) | false ->
-   {paths: o.paths, src: l, map: o.map, hints: o.hints})))
+  d ? 0 -> {paths: o.paths, src: l, map: o.map, hints: o.hints, dyn: o.dyn} | m ->
+  (len(b) > 7 and slice(b, 0, 7) == bytes("--path=") ? true -> readopts(m - 1, {paths: o.paths ++ [dec(Utf8, slice(b, 7, len(b)))], src: o.src, map: o.map, hints: o.hints, dyn: o.dyn}) | false ->
+  (len(b) > 6 and slice(b, 0, 6) == bytes("--map=") ? true -> readopts(m - 1, {paths: o.paths, src: o.src, map: dec(Utf8, slice(b, 6, len(b))), hints: o.hints, dyn: o.dyn}) | false ->
+  (len(b) > 8 and slice(b, 0, 8) == bytes("--hints=") ? true -> readopts(m - 1, {paths: o.paths, src: o.src, map: o.map, hints: dec(Utf8, slice(b, 8, len(b))), dyn: o.dyn}) | false ->
+  (b == bytes("--dynamic") ? true -> readopts(m - 1, {paths: o.paths, src: o.src, map: o.map, hints: o.hints, dyn: true}) | false ->
+   {paths: o.paths, src: l, map: o.map, hints: o.hints, dyn: o.dyn}))))
 # One source and, after it, every module it names (each preceded by a newline), with segments.
 expand(d:N, roots:Seq[Text], label:Text, raw:Seq[U8], pre:Seq[U8]) : Ex =
   d ? 0 -> {bs: [], segs: [], err: label ++ ": modules nested more than 16 deep"} | m ->
@@ -3089,7 +3132,7 @@ compile(bs:Seq[U8], wasm:B, so:B, mk:B, hk:Seq[N], bud:B) =
    {ok: true, err: op(0, 0, 0), out: r.out, map: r.map, gl: (so and len(glpixel(c, ds)) > 0 ? true -> gpu_src(c, ds, code) | false -> enc(Utf8, ""))})
 
 main =
-  o = readopts(64, {paths: [], src: "", map: "", hints: ""});
+  o = readopts(64, {paths: [], src: "", map: "", hints: "", dyn: false});
   hs = readhints(o.hints);
   src = o.src;
   dst = @In.line;
@@ -3100,14 +3143,15 @@ main =
   bs = x.bs ++ enc(Utf8, "\n" ++ jsontext(hs) ++ (bud ? true -> blib() | false -> "") ++ prelude());
   db = bytes(dst);
   so = len(db) >= 3 and slice(db, len(db) - 3, len(db)) == bytes(".so");
-  r = compile(bs, len(db) >= 5 and slice(db, len(db) - 5, len(db)) == bytes(".wasm"), so, mk, [h.id | h <- hs], bud);
+  wa = len(db) >= 5 and slice(db, len(db) - 5, len(db)) == bytes(".wasm");
+  r = compile(bs, wa, so, mk, [h.id | h <- hs], bud);
   r.ok ? false ->
     (t = tk({bs: bs, ts: lex(bs)}, r.err.a as N);
      >Out segwhere(bs, x.segs, t.s) ++ ": " ++ message(r.err.b) ++ "\n";
      need false !Parse;
      0) | true ->
   (
-   out = (so ? true -> android(r.out, r.gl) | false -> r.out);
+   out = (so ? true -> android(r.out, r.gl) | false -> (o.dyn and not wa ? true -> dynamize(r.out) | false -> r.out));
    >File[dst] out;
    (mk ? true -> (>File[o.map] r.map; 0) | false -> 0);
    >Out "axs: wrote " ++ dst ++ " (" ++ enc(Dec, len(out)) ++ " bytes)\n";

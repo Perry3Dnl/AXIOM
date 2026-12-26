@@ -40,6 +40,9 @@ programs that read input, that must fail (`#exit 1`), or the report itself
   stops at 63 bits). With exit 3 the output only has to be a start of the `#>` lines.
 - `#refused text`, `#native-refused text`, `#wasm-refused text`: axs must refuse the program (on every
   target, for ARM64 or for WebAssembly) with a message that holds the text.
+- `#dynamic`: axs links the executable with the dynamic loader and libc.so.6 (its `--dynamic` input line), so
+  `native_c(16 + 97, name, flags, …)` is dlopen and `native_c(16 + 98, handle, name, …)` dlsym, as in the
+  Android library. Under qemu the runner adds `-L /usr/aarch64-linux-gnu` (apt install libc6-arm64-cross).
 
 ### Running tests
 
