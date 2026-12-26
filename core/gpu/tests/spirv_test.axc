@@ -42,6 +42,7 @@ main =
   t5 = st("bytes are little-endian", sp.bytes([119734787]) == [3, 2, 35, 7]);
   ws = kernel();
   t6 = st("header: magic, version 1.3, bound", slice(ws, 0, 5) == [119734787, 66304, 0, ws[3], 0] and ws[3] > 20 and slice(ws, 5, 7) == [131089, 1]);
+  mk = (make_dir("build") ? u -> 1 | !Io -> 0);
   w = (>File["build/spirv-test.spv"] sp.bytes(ws) ? u -> 1 | !Io -> 0);
   r = run_process("/usr/bin/env", ["spirv-val", "--target-env", "vulkan1.1", "build/spirv-test.spv"], "") ? p -> p.exit | !Parse -> 0 - 2;
   t7 = st("spirv-val accepts a whole compute kernel", w == 1 and r == 0);
