@@ -24,12 +24,16 @@ items that don't depend on each other. axcheck looks for these loop shapes:
 | fold with `+`, `xor`, `bor`, `band` | `fold(0, a..b, (s, x) -> xor(s, h(x)))` | the grouping can't change the answer |
 | fold that keeps the larger or smaller | `fold(s0, xs, (s, x) -> s < h(x) ? ...)` | max and min don't depend on grouping either |
 | filter | `[e(x) \| x <- xs, p(x)]` | each item says whether it is kept; the CPU places the kept ones in order |
+| 2-D grid, row by row | `[cell(g, w, i) \| i <- 0..len(g) - 1]` reading `g[i - w]`, `g[i + 1]` | each cell reads the old grid and writes only its own new value |
+| particle step | `[ps[i] + vs[i] + (ps[i - 1] + ps[i + 1]) // 8 \| i <- 0..len(ps) - 1]` | items read the old lists and each writes only its own new value |
+| repeated step | `fold(ps, 1..k, (qs, t) -> step(qs))`, step one map | each run of the step is a map site (the list is copied to the GPU and back every run) |
 
 The item is integer arithmetic with choices; calls to functions are inlined (`h` above). A choice
 becomes a select: the GPU works out both sides and keeps one, and every operation remembers the
 condition under which the CPU would really run it, so a check on the side not taken never sends the
 site back. The source is a range (the GPU computes `x` itself) or a list of integers. An item may
-also read lists made before the loop, by index. Anything else stays on the CPU, and `axcheck
+also read lists made before the loop, by index, also inside a call that takes the list as a
+parameter. Anything else stays on the CPU, and `axcheck
 --hints` says why (an `R` line): early exits, loops inside an item, effects, order-dependent folds
 such as `s * 3 + x`, and records.
 
@@ -73,15 +77,17 @@ software Vulkan):
 - `sites_test.axc`: which loops of `sites_sample.axc` axcheck offers to the GPU, and why not.
 - `vulkan_test.axc`: kernels run on lavapipe, compared with the exact reference.
 - `offload_test.axc`: whole programs with no GPU code; axs rewrites their loops, the GPU answers
-  each one, and the answers equal the same loops run on the CPU.
+  each one (folds, a sum over a captured list, a filter, a 2-D grid through a call, a particle
+  step reading neighbours, a step repeated 5 times), and the answers equal the same loops run on
+  the CPU.
 - `ui/apps/gpu/app_test.axc`: the GPU test app through its UI entries: 1,000 items stay on the
   CPU, 10,000 and 100,000 go to the GPU, all exact. gpu-app.yml runs the same app on an Android
   emulator.
 
 ## Next
 
-1. **Shapes the old Python path had:** a step repeated on the GPU (`fold(ps, 1..k, (qs, t) ->
-   step(qs))`), particle steps that read neighbours, and 2-D grids.
+1. **Repeated steps that stay on the GPU:** today each run of a repeated step copies the list to
+   the GPU and back; the old Python host kept it there between runs (two descriptor sets swapped).
 2. **A real phone's GPU:** on the CI emulator the app ran every size on the CPU, so the GPU path
    on Android is still to be seen on a phone.
 3. **Calibration:** measure launch cost and throughput per device on first use.
