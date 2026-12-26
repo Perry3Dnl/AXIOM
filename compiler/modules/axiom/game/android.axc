@@ -95,6 +95,10 @@ f_sens_queue() = fi(86)
 f_sens_register() = fi(87)
 f_sens_disable() = fi(88)
 f_sens_events() = fi(89)
+f_cfg_new() = fi(90)
+f_cfg_from_assets() = fi(91)
+f_cfg_density() = fi(92)
+f_cfg_delete() = fi(93)
 
 # ------------------------------------------------------------------ memory
 # Mailbox words (what the library's callbacks left): 0 activity, 1 window, 2 input queue, 3 bit 0
@@ -141,6 +145,20 @@ h_rh() = 33
 h_exact() = 34
 h_smgr() = 35
 h_squeue() = 36
+h_jenv() = 50
+h_pwant() = 51
+h_pstage() = 52
+h_pperm() = 53
+h_pasked() = 54
+h_plm() = 55
+h_ppi() = 56
+h_ptick() = 57
+h_plat() = 58
+h_plon() = 59
+h_pacc() = 60
+h_ptime() = 61
+h_pcount() = 62
+h_density() = 63
 h_loc() = 40
 # Scratch bytes: 0..255 small answers and attribute lists (32-bit words 0..63), 1024 the source
 # pointer (64-bit word 128) and 1040 its length (32-bit word 260), 1280 the 32 slots (32-bit words
@@ -267,7 +285,7 @@ surface_make(win:I) =
   cw = (ex ? true -> ww | false -> card_w()); ch = (ex ? true -> wh | false -> card_h());
   same = hv(h_rw()) == cw and hv(h_rh()) == ch;
   a = sethv(h_rw(), cw); b = sethv(h_rh(), ch);
-  e = c4(f_win_geometry(), win, cw, ch, 0);
+  e = (ex ? true -> c4(f_win_geometry(), win, 0, 0, 0) | false -> c4(f_win_geometry(), win, cw, ch, 0));
   s = c4(f_egl_surface(), hv(h_dpy()), hv(h_cfg()), win, 0);
   g = c4(f_egl_current(), hv(h_dpy()), s, s, hv(h_ctx()));
   i = c2(f_egl_interval(), hv(h_dpy()), 1);
@@ -276,6 +294,14 @@ surface_make(win:I) =
   p = sethv(h_again(), 1);
   q = sethv(h_size_new(), (same ? true -> 0 | false -> 1));
   say("window " ++ num(ww) ++ " x " ++ num(wh) ++ ", card " ++ num(cw) ++ " x " ++ num(ch) ++ ", frame " ++ num(hv(h_fw())) ++ " x " ++ num(hv(h_fh())))
+# Exact mode: the window keeps its own size (buffers geometry 0 x 0), so a turned phone gives the
+# same window a new size; the card follows it.
+resized(win:I) : I =
+  ww = c1(f_win_w(), win); wh = c1(f_win_h(), win);
+  ww <= 0 or wh <= 0 or (ww == hv(h_ww()) and wh == hv(h_wh())) ? true -> 0 | false ->
+  (a = sethv(h_rw(), ww); b = sethv(h_rh(), wh); c = sethv(h_ww(), ww); d = sethv(h_wh(), wh);
+   e = sethv(h_size_new(), 1); g = sethv(h_again(), 1);
+   say("window now " ++ num(ww) ++ " x " ++ num(wh)))
 surface_drop() =
   d = hv(h_dpy()); s = hv(h_surf());
   s == 0 ? true -> 0 | false ->
@@ -288,6 +314,7 @@ follow() =
   b = (hv(h_queue()) != 0 and hv(h_queue()) != q ? true -> (z = c1(f_queue_detach(), hv(h_queue())); sethv(h_queue(), 0)) | false -> 0);
   d = setmail(5, req);
   e = (q != 0 and hv(h_queue()) != q ? true -> (z = c5(f_queue_attach(), q, hv(h_looper()), 1, 0, 0); sethv(h_queue(), q)) | false -> 0);
+  g = (hv(h_exact()) == 1 and win != 0 and hv(h_surf()) != 0 and hv(h_win()) == win ? true -> resized(win) | false -> 0);
   win != 0 and hv(h_surf()) == 0 and hv(h_dpy()) != 0 ? true -> surface_make(win) | false -> 0
 
 # ------------------------------------------------------------------ the loop
@@ -343,6 +370,147 @@ export sensor(kind:I, axis:I) : I !Bound !Div0 !Range >Platform =
   need kind >= 1 and kind <= 12 and axis >= 0 and axis <= 5 !Range;
   z = sdrain();
   axis < 4 ? true -> sget(kind, 2 + axis) | false -> (axis == 4 ? true -> sget(kind, 1) | false -> sget(kind, 6))
+# ------------------------------------------------------------------ screen
+# device_screen of core/native/device/INTERFACE.md: 0 width, 1 height (the window, pixels), 2
+# orientation (1 portrait, 2 landscape, 0 square or not known), 3 density (dpi), 4 pixels per
+# logical pixel (density // 160, at least 1). 0 until there is a window.
+density() : I =
+  d0 = hv(h_density());
+  d0 != 0 ? true -> d0 | false ->
+  (cf = c0(f_cfg_new());
+   cf == 0 or mail(0) == 0 ? true -> 0 | false ->
+   (a = c2(f_cfg_from_assets(), cf, ld64(mail(0) + 64)); d = c1(f_cfg_density(), cf); b = c1(f_cfg_delete(), cf);
+    s = sethv(h_density(), d); d))
+export screen(what:I) : I !Range >Platform =
+  need what >= 0 and what <= 4 !Range;
+  w = hv(h_rw()); h = hv(h_rh());
+  what ? 0 -> w | 1 -> h | 2 -> (w == 0 or h == 0 or w == h ? true -> 0 | false -> (w > h ? true -> 2 | false -> 1))
+       | 3 -> density() | _ -> (dd = density() // 160; dd < 1 ? true -> 1 | false -> dd)
+
+# ------------------------------------------------------------------ location
+# device_place of core/native/device/INTERFACE.md. Android offers location only through its Java
+# framework, so the host calls Android's own classes (Activity, LocationManager, Intent,
+# PendingIntent, Location) through the JNI function table (Perry approved framework calls on
+# 2026-12-04); there is no app Java code. native_c 13 reads a table entry, native_c 12 calls it.
+# The program's thread is attached to the Java VM once. About once a second (every 60 polls), inside
+# a JNI local frame: the permission (precise, else approximate; if neither, Android's prompt once per
+# run), then LocationManager.requestLocationUpdates(provider, 1000 ms, 0 m, PendingIntent) with a
+# broadcast to this package that nobody receives, then getLastKnownLocation for the newest fix.
+# Strings go through scratch bytes 14336 .. 15103, JNI arguments are scratch 64-bit words 1920 ..
+# 1924, the VM's answer for the thread's JNIEnv word 1950. Every call is followed by an exception
+# check: a pending Java exception is cleared and that step gives up.
+ld64(a:I) : I = c1(13, a)
+jenv() : I = hv(h_jenv())
+jf(i:I) : I = ld64(ld64(jenv()) + 8 * i)
+jc(i:I, kind:I, a:I, b:I, c:I, d:I) : I = native_c(12, jf(i), kind, jenv(), a, b, c, d)
+jt(at:I, t:Text) : I = (z = put_text(at, t); addr_scratch() + at)
+jstr(t:Text) : I = jc(167, 0, jt(14336, t), 0, 0, 0)
+jarg(i:I, v:I) : I = c2(11, 1920 + i, v)
+jargs() : I = addr_scratch() + 8 * 1920
+jcall(idx:I, kind:I, obj:I, mid:I) : I = jc(idx, kind, obj, mid, jargs(), 0)
+jexc() : B = (e = band(jc(228, 1, 0, 0, 0, 0), 255); e != 0 ? true -> (z = jc(17, 0, 0, 0, 0, 0); true) | false -> false)
+jclass(name:Text) : I = (k = jc(6, 0, jt(14848, name), 0, 0, 0); jexc() ? true -> 0 | false -> k)
+jmeth(obj:I, name:Text, sig:Text) : I =
+  obj == 0 ? true -> 0 | false ->
+  (cl = jc(31, 0, obj, 0, 0, 0); m = jc(33, 0, cl, jt(14336, name), jt(14592, sig), 0); jexc() ? true -> 0 | false -> m)
+jattach() : I =
+  e0 = jenv();
+  e0 != 0 or mail(0) == 0 ? true -> e0 | false ->
+  (vm = ld64(mail(0) + 8); z = c2(11, 1950, 0);
+   r = native_c(12, ld64(ld64(vm) + 32), 1, vm, addr_scratch() + 8 * 1950, 0, 0, 0);
+   e = (r == 0 ? true -> c1(10, 1950) | false -> 0);
+   s = sethv(h_jenv(), e); t = say("location: thread attached " ++ num(r)); e)
+p_fine() : Text = "android.permission.ACCESS_FINE_LOCATION"
+p_coarse() : Text = "android.permission.ACCESS_COARSE_LOCATION"
+# 1 precise, 2 approximate, 0 neither (or the question failed).
+pgranted(act:I, perm:Text) : B =
+  m = jmeth(act, "checkSelfPermission", "(Ljava/lang/String;)I");
+  m == 0 ? true -> false | false -> (a = jarg(0, jstr(perm)); g = jcall(51, 1, act, m); not jexc() and g == 0)
+pperm(act:I) : I = pgranted(act, p_fine()) ? true -> 1 | false -> (pgranted(act, p_coarse()) ? true -> 2 | false -> 0)
+pask(act:I) : I =
+  cl = jclass("java/lang/String");
+  cl == 0 ? true -> 0 | false ->
+  (arr = jc(172, 0, 2, cl, jstr(p_fine()), 0);
+   jexc() or arr == 0 ? true -> 0 | false ->
+   (s = jc(174, 0, arr, 1, jstr(p_coarse()), 0);
+    jexc() ? true -> 0 | false ->
+    (m = jmeth(act, "requestPermissions", "([Ljava/lang/String;I)V");
+     m == 0 ? true -> 0 | false -> (a = jarg(0, arr); b = jarg(1, 7); c = jcall(63, 0, act, m); t = say("location: asked for permission"); (jexc() ? true -> 0 | false -> 1)))))
+provider() : I = jstr(hv(h_pperm()) == 1 ? true -> "gps" | false -> "network")
+pfail(why:Text) : I = (a = sethv(h_pstage(), 3); say("location: " ++ why ++ " failed"))
+pglobal(o:I) : I = jc(21, 0, o, 0, 0, 0)
+# Intent(action) for this package, as an explicit broadcast nobody receives; its PendingIntent.
+pintent(act:I) : I =
+  m2 = jmeth(act, "getPackageName", "()Ljava/lang/String;");
+  pkg = (m2 == 0 ? true -> 0 | false -> jcall(36, 0, act, m2));
+  icl = (pkg == 0 or jexc() ? true -> 0 | false -> jclass("android/content/Intent"));
+  init = (icl == 0 ? true -> 0 | false -> (q = jc(33, 0, icl, jt(14336, "<init>"), jt(14592, "(Ljava/lang/String;)V"), 0); jexc() ? true -> 0 | false -> q));
+  it = (init == 0 ? true -> 0 | false -> (a = jarg(0, jstr("nl.perry3d.axiom.PLACE")); q = jc(30, 0, icl, init, jargs(), 0); jexc() ? true -> 0 | false -> q));
+  m3 = jmeth(it, "setPackage", "(Ljava/lang/String;)Landroid/content/Intent;");
+  set = (m3 == 0 ? true -> false | false -> (a = jarg(0, pkg); q = jcall(36, 0, it, m3); not jexc()));
+  pcl = (set ? true -> jclass("android/app/PendingIntent") | false -> 0);
+  gb = (pcl == 0 ? true -> 0 | false -> (q = jc(113, 0, pcl, jt(14336, "getBroadcast"), jt(14592, "(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;"), 0); jexc() ? true -> 0 | false -> q));
+  gb == 0 ? true -> 0 | false ->
+  (a = jarg(0, act); b = jarg(1, 0); c = jarg(2, it); d = jarg(3, 167772160);
+   q = jc(116, 0, pcl, gb, jargs(), 0); jexc() ? true -> 0 | false -> q)
+pstart(act:I) : I =
+  m1 = jmeth(act, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;");
+  lm = (m1 == 0 ? true -> 0 | false -> (a = jarg(0, jstr("location")); q = jcall(36, 0, act, m1); jexc() ? true -> 0 | false -> q));
+  lm == 0 ? true -> pfail("LocationManager") | false ->
+  (glm = pglobal(lm); s1 = sethv(h_plm(), glm);
+   pi = pintent(act);
+   pi == 0 ? true -> pfail("PendingIntent") | false ->
+   (gpi = pglobal(pi); s2 = sethv(h_ppi(), gpi);
+    m4 = jmeth(glm, "requestLocationUpdates", "(Ljava/lang/String;JFLandroid/app/PendingIntent;)V");
+    m4 == 0 ? true -> pfail("requestLocationUpdates") | false ->
+    (a = jarg(0, provider()); b = jarg(1, 1000); c = jarg(2, 0); d = jarg(3, gpi);
+     r = jcall(63, 0, glm, m4);
+     jexc() ? true -> pfail("requestLocationUpdates") | false -> (s3 = sethv(h_pstage(), 2); say("location: updates requested")))))
+pget(loc:I, name:Text, sig:Text, idx:I, kind:I) : I =
+  m = jmeth(loc, name, sig); m == 0 ? true -> 0 | false -> (v = jcall(idx, kind, loc, m); jexc() ? true -> 0 | false -> v)
+ppoll() : I =
+  glm = hv(h_plm());
+  m = jmeth(glm, "getLastKnownLocation", "(Ljava/lang/String;)Landroid/location/Location;");
+  loc = (m == 0 ? true -> 0 | false -> (a = jarg(0, provider()); q = jcall(36, 0, glm, m); jexc() ? true -> 0 | false -> q));
+  loc == 0 ? true -> 0 | false ->
+  (t = pget(loc, "getTime", "()J", 54, 0);
+   t == 0 or t == hv(h_ptime()) ? true -> 0 | false ->
+   (lat = pget(loc, "getLatitude", "()D", 60, 3); lon = pget(loc, "getLongitude", "()D", 60, 3);
+    acc = pget(loc, "getAccuracy", "()F", 57, 4);
+    a = sethv(h_plat(), lat); b = sethv(h_plon(), lon); c = sethv(h_pacc(), acc // 1000); d = sethv(h_ptime(), t);
+    n = hv(h_pcount()) + 1; e = sethv(h_pcount(), n);
+    (n <= 3 ? true -> say("location: fix " ++ num(n) ++ " at " ++ num(lat) ++ ", " ++ num(lon)) | false -> 0)))
+pstop() : I =
+  glm = hv(h_plm()); gpi = hv(h_ppi());
+  m = (hv(h_pstage()) == 2 ? true -> jmeth(glm, "removeUpdates", "(Landroid/app/PendingIntent;)V") | false -> 0);
+  r = (m == 0 ? true -> 0 | false -> (a = jarg(0, gpi); q = jcall(63, 0, glm, m); w = jexc(); 0));
+  d1 = (glm == 0 ? true -> 0 | false -> jc(22, 0, glm, 0, 0, 0));
+  d2 = (gpi == 0 ? true -> 0 | false -> jc(22, 0, gpi, 0, 0, 0));
+  s = sethv(h_plm(), 0); t = sethv(h_ppi(), 0);
+  sethv(h_pstage(), 0)
+pgo(act:I) : I =
+  perm = pperm(act); s = sethv(h_pperm(), perm);
+  st = hv(h_pstage());
+  perm == 0 ? true -> (hv(h_pasked()) == 0 ? true -> (a = sethv(h_pasked(), 1); pask(act)) | false -> 0)
+            | false -> (st == 2 ? true -> ppoll() | false -> (st == 0 ? true -> pstart(act) | false -> 0))
+# From poll: nothing while location was never asked for; stopping is at once, the rest once a second.
+psync() : I =
+  want = hv(h_pwant()); st = hv(h_pstage());
+  want == 0 and st == 0 ? true -> 0 | false ->
+  (tk = hv(h_ptick()) + 1; a = sethv(h_ptick(), tk);
+   want == 1 and tk % 60 != 1 ? true -> 0 | false ->
+   (e = jattach();
+    e == 0 ? true -> 0 | false ->
+    (f = jc(19, 1, 64, 0, 0, 0);
+     act = ld64(mail(0) + 24);
+     r = (want == 0 ? true -> pstop() | false -> pgo(act));
+     jc(20, 0, 0, 0, 0, 0))))
+export place_on(on:I) : I !Range >Platform = (a = sethv(h_pwant(), (on != 0 ? true -> 1 | false -> 0)); 1)
+# 0 latitude, 1 longitude (millionths of a degree), 2 accuracy (mm), 3 time of the fix (ms since
+# 1970), 4 fixes so far, 5 permission (0 none, 1 precise, 2 approximate).
+export place(what:I) : I !Range >Platform =
+  need what >= 0 and what <= 5 !Range;
+  what ? 0 -> hv(h_plat()) | 1 -> hv(h_plon()) | 2 -> hv(h_pacc()) | 3 -> hv(h_ptime()) | 4 -> hv(h_pcount()) | _ -> hv(h_pperm())
 export forever() : N = 1000000000000000
 # True only inside the Android library: there the activity came before the program started.
 export here() : B !Range >Platform = mail(0) != 0
@@ -405,6 +573,7 @@ export poll() : Poll !Bound !Div0 !Oob !Range >Platform =
   a = sethv(h_size_new(), 0);
   init = hv(h_inited()) == 0;
   b = sethv(h_inited(), 1);
+  ps = psync();
   {fresh: fresh or init, init: init, w: hv(h_rw()), h: hv(h_rh()), touches: touches()}
 
 # ------------------------------------------------------------------ drawing (as gpu.mjs draw)

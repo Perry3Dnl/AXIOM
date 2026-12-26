@@ -20,6 +20,8 @@ main =
   wc1 = wt("three-argument ui_touch gets every touch", wt_has(th, tb("android_touch(g:I,x:I,y:I,ph:I) : I = (z = ui_touch(x,y,ph); g)")) and not wt_has(th, tb("ph ?")));
   wd1 = wt("device_file_ calls renamed", replk(tb("a = device_file_write(1, 0, device_file_size(2))"), tb("device_file_"), tb("axw_file_")) == tb("a = axw_file_write(1, 0, axw_file_size(2))"));
   wd2 = wt("a declared >File also gets @File", readeff(tb("save() >File @AppState =\nload() @File >File =\n  x = 1 >File")) == tb("save() >File @File @AppState =\nload() @File >File =\n  x = 1 >File"));
-  wd4 = wt("@Sensor becomes >Platform for the host's sensors", sensoreff(tb("ui_init() @File @Sensor >AppState =\nf() @Sensor >Platform =\n  q = 1")) == tb("ui_init() @File >Platform >AppState =\nf() >Platform =\n  q = 1"));
+  wd4 = wt("@Sensor becomes >Platform for the host's sensors", deveff(tb("ui_init() @File @Sensor >AppState =\nf() @Sensor >Platform =\n  q = 1")) == tb("ui_init() @File >Platform >AppState =\nf() >Platform =\n  q = 1"));
+  wd5 = wt("@Screen and @Place become >Platform too", deveff(tb("s() @Sensor @Screen @Place >File =\np() @Place =")) == tb("s() >Platform >File =\np() >Platform ="));
+  wd6 = wt("device calls go to the host", devcalls(tb("a = device_place_on(1) + device_place(4) + device_screen(2) + device_sensor_on(1, 60) + device_sensor(1, 0)")) == tb("a = droid.place_on(1) + droid.place(4) + droid.screen(2) + droid.sensor_on(1, 60) + droid.sensor(1, 0)"));
   wd3 = wt("files folder", wt_has(axwfiles(tb("/data/data/p/files")), tb("axw_dir() : Text = \"/data/data/p/files\"")));
   0
