@@ -2853,7 +2853,7 @@ wdef(g, k, dc, base:N, ents:Seq[I]) =
   before = scan(0, dc, (s, o) -> (o.o == 19 ? true -> s + 1 | false -> s));
   ds = scan({d: 0, dead: false, ld: [0 - 1 | j <- labs]}, dc, (st, o) -> wdstep(st, o, labs));
   maxd = fold(1, 0..len(dc) - 1, (m, j) -> (ds[j].d + wpp(dc[j]).q > m ? true -> ds[j].d + wpp(dc[j]).q | false -> m));
-  [3, 4, 126, 2, 127, 4 + maxd, 126] ++
+  [3, 4, 126, 2, 127] ++ wuleb(4 + maxd) ++ [126] ++
   [3, 64] ++ [x | j <- 1..n, x <- [2, 64]] ++ wlg(4) ++ [14] ++ wuleb(n - 1) ++ [x | j <- 0..n - 2, x <- wuleb(j)] ++ wuleb(n - 1) ++
   [x | j <- 0..len(dc) - 1, x <- wop(g, k, dc[j], base + j, ds[j].d, n - before[j], labs, ents)] ++ [11, 0]
 wbody(locals, code) = (b = locals ++ code ++ [11]; wuleb(len(b)) ++ b)
