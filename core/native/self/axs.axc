@@ -588,39 +588,49 @@ untilgrow(d:N, c, sc, p:N, l:N, isgrow:B) : R =
          op(19, l + 2, 0)] ++ (sv.ok ? true -> sv.fin | false -> [op(34, s, 0)]))))))
 # until over a record state written as literals: {f1: .., f2: ..} as the start and as the step's
 # result, read only as x.f1, x.f2. Then each field lives in its own slot and no record is made per
-# step; the record is built once, at the end. Anything else keeps the record (norec()).
+# step; the record is built once, at the end. The step may bind names before its literal; the start
+# must be the literal alone. Anything else keeps the record (norec()).
 norec() = {ok: false, s0: ([] : Seq[Op]), pb: ([] : Seq[Op]), sb: ([] : Seq[Op]), fin: ([] : Seq[Op])}
 untilrec(c, s:N, s0, mm, pb, sb) =
-  f0 = recfields(s0);
-  len(f0) == 0 ? true -> norec() | false ->
+  r0 = recfields(s0);
+  f0 = r0.fs;
+  len(f0) == 0 or r0.st != 0 ? true -> norec() | false ->
   (names = [word(c, s0[q].a as N) | q <- f0];
    sbase = slotmax(s0 ++ mm ++ pb ++ sb, s + 1);
    okuse = slotuses(c, s, names, pb) and slotuses(c, s, names, sb);
    not okuse or len(dedupw(names)) != len(names) ? true -> norec() | false ->
    (pb2 = slotrw(c, s, names, sbase, pb);
     sb2 = slotrw(c, s, names, sbase, sb);
-    f1 = recfields(sb2);
+    r1 = recfields(sb2);
+    f1 = r1.fs;
     n1 = [word(c, sb2[q].a as N) | q <- f1];
     len(f1) != len(f0) or len([w | w <- n1, idxw(names, w) < 0]) > 0 ? true -> norec() | false ->
     {ok: true,
-     s0: unrec(s0, f0) ++ [op(3, sbase + (len(f0) - 1 - j), 0) | j <- 0..len(f0) - 1],
+     s0: unrec(s0, r0) ++ [op(3, sbase + (len(f0) - 1 - j), 0) | j <- 0..len(f0) - 1],
      pb: pb2,
-     sb: unrec(sb2, f1) ++ [op(3, sbase + idxw(names, n1[(len(f1) - 1 - j) as N]), 0) | j <- 0..len(f1) - 1],
-     fin: [s0[0]] ++ [x | j <- 0..len(f0) - 1, x <- [op(34, sbase + j, 0), s0[f0[j]]]] ++ [lastt(s0)]}))
-# The places of the top-level field writes (RECSET) of code that is exactly one record literal, else [].
-recfields(code) : Seq[N] =
+     sb: unrec(sb2, r1) ++ [op(3, sbase + idxw(names, n1[(len(f1) - 1 - j) as N]), 0) | j <- 0..len(f1) - 1],
+     fin: [s0[r0.st as N]] ++ [x | j <- 0..len(f0) - 1, x <- [op(34, sbase + j, 0), s0[f0[j]]]] ++ [lastt(s0)]}))
+# Code that ends with a record literal (any code before it, such as a block's bindings, stays):
+# st is the literal's RECNEW, fs the places of its top-level field writes (RECSET); fs is [] when
+# the code does not end that way.
+RecLit = {st:I, fs:Seq[N]}
+recfields(code) : RecLit =
   n = len(code);
-  n < 2 ? true -> [] | false ->
-  (code[0].o != 38 or code[n - 1].o != 40 ? true -> [] | false ->
+  no = {st: 0, fs: ([] : Seq[N])};
+  n < 2 ? true -> no | false ->
+  (code[n - 1].o != 40 ? true -> no | false ->
    (dp = fold({d: 0, ds: ([] : Seq[I])}, code, (z, o) ->
       (e = (o.o == 38 ? true -> z.d + 1 | false -> (o.o == 40 ? true -> z.d - 1 | false -> z.d));
        {d: e, ds: z.ds ++ [e]})).ds;
-    len([i | i <- 0..n - 2, dp[i] <= 0]) > 0 ? true -> [] | false ->
-    (fs = [i | i <- 0..n - 1, code[i].o == 39, dp[i] == 1];
-     len([i | i <- fs, code[i].a < 0]) > 0 ? true -> [] | false -> fs)))
+    opens = [i | i <- 0..n - 1, code[i].o == 38, dp[i] == 1];
+    len(opens) == 0 or dp[n - 1] != 0 ? true -> no | false ->
+    (st = lastt(opens);
+     len([i | i <- st..n - 2, dp[i as N] <= 0]) > 0 ? true -> no | false ->
+     (fs = [i | i <- 0..n - 1, i > st, code[i].o == 39, dp[i] == 1];
+      len([i | i <- fs, code[i].a < 0]) > 0 ? true -> no | false -> {st: st, fs: fs}))))
 # The code without the literal's own RECNEW, top-level RECSETs and RECDONE: the field values stay on
-# the value stack, in order.
-unrec(code, fs:Seq[N]) = [code[i] | i <- 1..len(code) - 2, idxn(fs, i) < 0]
+# the value stack, in order, after the code before the literal.
+unrec(code, r:RecLit) = [code[i] | i <- 0..len(code) - 2, i != r.st, idxn(r.fs, i) < 0]
 idxn(xs:Seq[N], v:I) : I = first([k | k <- 0..len(xs) - 1, xs[k] == v])
 idxw(xs, w) : I = first([k | k <- 0..len(xs) - 1, xs[k] == w])
 first(ks:Seq[I]) : I = len(ks) == 0 ? true -> 0 - 1 | false -> ks[0]
@@ -2173,7 +2183,7 @@ emit(g, o, i:N) =
       | 18 -> [wd(pop(0)), jcbnz(0, plab(o.a))]
       | 19 -> [lab(plab(o.a))]
       | 20 -> [jbl(plab(o.a)), wd(push(0))]
-      | 21 -> (o.b <= 24 ? true -> [wd(pop(0)), wd(str(0, 28, 0))] ++ [x | k <- 0..o.b - 1, x <- [wd(ldr(0, 27, 8 * k)), wd(skipint()), jbl(500)]] ++
+      | 21 -> (o.b <= 64 ? true -> [wd(pop(0)), wd(str(0, 28, 0))] ++ [x | k <- 0..o.b - 1, x <- [wd(ldr(0, 27, 8 * k)), wd(skipint()), jbl(500)]] ++
                                 W([ldr(0, 28, 0), movr(28, 27), hx("A8C17BFB"), ret()])
                  | false -> W([pop(0), movz(1, o.b, 0)]) ++ [jbl(2400)] ++ W([movr(28, 27), hx("A8C17BFB"), ret()]))
       | 22 -> [wd(movz(0, o.a, 0)), jb(100)]
