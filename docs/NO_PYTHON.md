@@ -105,7 +105,9 @@ retained patch or provenance, so there was no prior code change to assess.
    *Status 12-25:* `axiom_modules` and `axiom_interface` now start axcheck
    (`--list-modules`, and `--interface` with the identity, header, uses and
    requires lines of axc.py), tested by `compiler/tests/native/axcheck_interface_test.axc`;
-   `axiom_run` compiles with axs only. Left: `axiom_context` (`--at`).
+   `axiom_run` compiles with axs only. `axiom_context` runs `axcheck --at`
+   (tested by `compiler/tests/native/axcheck_context_test.axc`): the tool
+   server starts no Python.
 2. **Replace the live Python parity gate.** Establish a fresh full-tree baseline
    with the current comparator before retiring it. Use bounded batches if
    needed and account for every tracked `.axc` path. Resolve discrepancies or

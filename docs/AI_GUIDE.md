@@ -16,7 +16,7 @@ an AXIOM program). The full reference is the
 4. Run it: tool `axiom_run`. Programs run as native machine code only. If a feature has no native
    realization yet, the run says so: rewrite with features from section 9, do not look for an
    interpreter.
-5. Unsure what is allowed at some spot? Tool `axiom_context` (or `axc.py prog.axc --at=LINE:COL`)
+5. Unsure what is allowed at some spot? Tool `axiom_context` (or `axcheck --at=LINE:COL prog.axc`)
    lists names in scope, their domains, the facts known there and what can be called.
 6. Test it with AXIOM: a test is a program that names `axiom.test` and reports checks
    (`t.report("suite", [t.eq_int("name", got, want), ...])`). Tool `axiom_test` (or

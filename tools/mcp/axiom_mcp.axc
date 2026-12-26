@@ -333,8 +333,9 @@ runtests(cfg:Cfg, src:Seq[N], lim:Lim) : Seq[N] =
        (ran ? true -> [] | false -> [fld("runner_exit", num(r.exit)), fld("runner_output", q(trimend(r.out ++ r.err)))])))
 context(cfg:Cfg, bs:Seq[N], args:N, src:Seq[N]) : T =
   l = jnat(bs, getpos(bs, args, "line")); c = jnat(bs, getpos(bs, args, "col"));
-  r = sh(["python3", "-I", rp(cfg, "/compiler/axc.py"), txt(src), "--at=" ++ enc(Dec, l) ++ ":" ++ enc(Dec, c)], "");
-  r.exit == 2 or at(r.out, skipws(r.out, 0)) != 123 ? true -> {json: obj([fld("error", q(trimend(r.err)))]), err: true} | false ->
+  r = sh(arm(cfg, [rp(cfg, "/tools/mcp/build/axcheck"), "--modules=" ++ rp(cfg, "/compiler/modules"), "--registry=" ++ rp(cfg, "/compiler/axc_registry.json"),
+                  "--at=" ++ enc(Dec, l) ++ ":" ++ enc(Dec, c), txt(src)]), "");
+  at(r.out, skipws(r.out, 0)) != 123 ? true -> {json: obj([fld("error", q(trimend(r.out ++ r.err)))]), err: true} | false ->
   (full = jtrue(bs, getpos(bs, args, "include_catalog"));
    keep = [m | m <- members(r.out, 0), m.ok];
    {json: obj([qt(txt(m.k)) ++ [58] ++ (full or not (m.k == tb("builtins") or m.k == tb("app_calls") or m.k == tb("forms")) ? true -> slice(r.out, m.v, m.ve)
