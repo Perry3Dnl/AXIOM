@@ -34,6 +34,7 @@
 # not judged.
 # The analysis follows axc.py step by step, including the order it creates fresh atoms in, so the
 # facts and the counterexamples in messages come out the same.
+gpk => axiom.gpu.kernel#ccc4be9cbc19f849
 
 # ============================================================== bytes and text
 tb(t:Text) = enc(Utf8, t)
@@ -3571,8 +3572,244 @@ main =
          (len(g.skip) > 0 ? true -> (>Out path ++ ": not checked by axcheck yet: " ++ txt(g.skip) ++ "\n"; need false !Rejected; 0) | false ->
           (>Out txt([b | w <- g.warns, not ishint(w), b <- tb(path) ++ tb(": warning: ") ++ w ++ [10]]);
            hp = opt(av, "--hints=");
-           (len(hp) > 0 ? true -> (>File[txt(hp)] txt(tb("sites ") ++ tb(enc(Dec, rootsites(pc))) ++ [10] ++ [b | w <- g.warns, ishint(w), b <- slice(w, 1, len(w)) ++ [10]]); 0) | false -> 0);
+           (len(hp) > 0 ? true -> (>File[txt(hp)] txt(tb("sites ") ++ tb(enc(Dec, rootsites(pc))) ++ [10] ++ [b | w <- g.warns, ishint(w), b <- slice(w, 1, len(w)) ++ [10]] ++ [b | l <- gsites(pc), b <- l ++ [10]]); 0) | false -> 0);
            0))))))))))))
+
+# ============================================================== GPU sites (--hints)
+# A loop whose items are independent may run on the GPU: fold(s0, src, (s, x) -> s OP e(x)) with OP
+# one of + xor bor band (s used only there), a map [e(x) | x <- src] or a filter [e(x) | x <-
+# src, p(x)], where src is a range lo..hi [by k] or a captured list, and e is integer arithmetic,
+# comparisons, choices, needs, captured integers and lists, built-ins and calls of the program's own
+# pure definitions (inlined). The hint, keyed by the site's source position, gives axs the captured
+# names and the SPIR-V kernel from axiom.gpu.kernel (64-bit, and the 32-bit one when that differs);
+# axs keeps the CPU loop and the host decides at run time. Sites in modules are not offered yet.
+# Builder slots: 0 x, 1 i, 500 + k capture k, 1000 + j the j-th operation's result, -2 the fold's s.
+GpS = {ops:Seq[gpk.GOp], cs:Seq[I], caps:Seq[Seq[N]], tabs:Seq[Seq[N]], why:Seq[N]}
+GpE = {nm:Seq[N], s:I}
+GpR = {st:GpS, s:I}
+gno(st:GpS, why:Text) : GpR = {st: {ops: st.ops, cs: st.cs, caps: st.caps, tabs: st.tabs, why: (len(st.why) > 0 ? true -> st.why | false -> tb(why))}, s: 0 - 1}
+gpush(st:GpS, opc:I, a:I, b:I, c:I, g:I) : GpR =
+  r = 1000 + len(st.ops);
+  {st: {ops: st.ops ++ [gpk.gop(opc, r, a, b, c, g)], cs: st.cs, caps: st.caps, tabs: st.tabs, why: st.why}, s: r}
+gconst(st:GpS, v:I) : GpR = gpush({ops: st.ops, cs: st.cs ++ [v], caps: st.caps, tabs: st.tabs, why: st.why}, 1, len(st.cs), 0 - 1, 0 - 1, 0 - 1)
+gfind(xs:Seq[Seq[N]], n:Seq[N]) : I = (h = [j | j <- 0..len(xs) - 1, xs[j] == n]; len(h) < 1 ? true -> 0 - 1 | false -> h[0])
+gcap(st:GpS, n:Seq[N]) : GpR =
+  k = gfind(st.caps, n);
+  k >= 0 ? true -> {st: st, s: 500 + k} | false -> {st: {ops: st.ops, cs: st.cs, caps: st.caps ++ [n], tabs: st.tabs, why: st.why}, s: 500 + len(st.caps)}
+gtab(st:GpS, n:Seq[N]) : GpR =
+  k = gfind(st.tabs, n);
+  k >= 0 ? true -> {st: st, s: k} | false -> {st: {ops: st.ops, cs: st.cs, caps: st.caps, tabs: st.tabs ++ [n], why: st.why}, s: len(st.tabs)}
+glook(env:Seq[GpE], n:Seq[N]) : I = (h = [e.s | e <- env, e.nm == n]; len(h) < 1 ? true -> 0 - 1000 | false -> h[len(h) - 1])
+gint(pc:Pc, i:N) : I =
+  w = tword(pc, nd(pc, i).t);
+  v = fold(0, w, (a, c) -> a * 10 + c - 48);
+  nd(pc, i).v == 1 ? true -> 0 - v | false -> v
+# A guard and a condition: the operations run only where both hold.
+gand(st:GpS, g:I, c:I) : GpR = g < 0 ? true -> {st: st, s: c} | false -> gpush(st, 25, g, c, 0 - 1, 0 - 1)
+gnot(st:GpS, c:I) : GpR = gpush(st, 23, c, 0 - 1, 0 - 1, 0 - 1)
+# The expression at node i.
+gpx(d:N, pc:Pc, st:GpS, env:Seq[GpE], g:I, i:N) : GpR =
+  need d >= 1 !Bound;
+  len(st.why) > 0 ? true -> {st: st, s: 0 - 1} | false ->
+  (n = nd(pc, i); ks = kidsof(pc, i);
+   n.k ? 1 -> (len(tword(pc, n.t)) > 18 ? true -> gno(st, "a constant past 18 digits") | false -> gconst(st, gint(pc, i)))
+       | 4 -> gpush(st, 2, n.v, 0 - 1, 0 - 1, 0 - 1)
+       | 5 -> (n.v >= 0 ? true -> gno(st, "an alias member") | false ->
+               (nm = nname(pc, i); sl = glook(env, nm);
+                sl == 0 - 2 ? true -> gno(st, "the fold's state is used in the item") | false ->
+                (sl > 0 - 1000 ? true -> {st: st, s: sl} | false ->
+                 (isdef(pc, nm) ? true -> gcall(d - 1, pc, st, env, g, nm, ([] : Seq[N])) | false -> gcap(st, nm)))))
+       | 6 -> (a = gpx(d - 1, pc, st, env, g, ks[0]); gpush(a.st, 9, a.s, 0 - 1, 0 - 1, g))
+       | 7 -> (a = gpx(d - 1, pc, st, env, g, ks[0]); gnot(a.st, a.s))
+       | 8 -> (a = gpx(d - 1, pc, st, env, g, ks[0]); b = gpx(d - 1, pc, a.st, env, g, ks[1]);
+               n.v ? 43 -> gpush(b.st, 4, a.s, b.s, 0 - 1, g) | 45 -> gpush(b.st, 5, a.s, b.s, 0 - 1, g) | 42 -> gpush(b.st, 6, a.s, b.s, 0 - 1, g)
+                   | 12079 -> gpush(b.st, 7, a.s, b.s, 0 - 1, g) | 37 -> gpush(b.st, 8, a.s, b.s, 0 - 1, g)
+                   | _ -> gno(b.st, "an operation on non-integers"))
+       | 9 -> (a = gpx(d - 1, pc, st, env, g, ks[0]); b = gpx(d - 1, pc, a.st, env, g, ks[1]);
+               n.v ? 15677 -> gpush(b.st, 22, a.s, b.s, 0 - 1, 0 - 1) | 8509 -> (e = gpush(b.st, 22, a.s, b.s, 0 - 1, 0 - 1); gnot(e.st, e.s))
+                   | 60 -> gpush(b.st, 20, a.s, b.s, 0 - 1, 0 - 1) | 15421 -> gpush(b.st, 21, a.s, b.s, 0 - 1, 0 - 1)
+                   | 62 -> gpush(b.st, 20, b.s, a.s, 0 - 1, 0 - 1) | _ -> gpush(b.st, 21, b.s, a.s, 0 - 1, 0 - 1))
+       | 10 -> (a = gpx(d - 1, pc, st, env, g, ks[0]); h = gand(a.st, g, a.s); b = gpx(d - 1, pc, h.st, env, h.s, ks[1]); gpush(b.st, 25, a.s, b.s, 0 - 1, 0 - 1))
+       | 11 -> (a = gpx(d - 1, pc, st, env, g, ks[0]); na = gnot(a.st, a.s); h = gand(na.st, g, na.s); b = gpx(d - 1, pc, h.st, env, h.s, ks[1]); gpush(b.st, 26, a.s, b.s, 0 - 1, 0 - 1))
+       | 23 -> (n.v >= 0 ? true -> gno(st, "a call through an alias") | false -> gcall(d - 1, pc, st, env, g, tword(pc, n.t), ks))
+       | 20 -> (t = nd(pc, ks[0]);
+                t.k == 5 and t.v < 0 and glook(env, nname(pc, ks[0])) == 0 - 1000 and not isdef(pc, nname(pc, ks[0])) ?
+                  true -> (tb0 = gtab(st, nname(pc, ks[0])); j = gpx(d - 1, pc, tb0.st, env, g, ks[1]); gpush(j.st, 31, tb0.s, j.s, 0 - 1, g))
+                | false -> gno(st, "an index into a list made in the loop"))
+       | 29 -> gitems(d - 1, pc, st, env, g, ks)
+       | 35 -> gpx(d - 1, pc, st, env, g, ks[0])
+       | 31 -> gmatch(d - 1, pc, st, env, g, ks)
+       | _ -> gno(st, "an expression the GPU does not run"))
+# Items: name = e, need c !F, then the result.
+gitems(d:N, pc:Pc, st:GpS, env:Seq[GpE], g:I, its:Seq[N]) : GpR =
+  need d >= 1 !Bound;
+  len(its) < 1 ? true -> gno(st, "an empty body") | false ->
+  (r = fold({st: st, env: env, s: 0 - 1}, its, (a, it) ->
+     (q = nd(pc, it); kk = kidsof(pc, it);
+      q.k == 34 ? true -> (e = gpx(d - 1, pc, a.st, a.env, g, kk[0]); {st: e.st, env: a.env ++ [{nm: tword(pc, q.t), s: e.s}], s: e.s})
+      | false -> (q.k == 33 ? true -> (e = gpx(d - 1, pc, a.st, a.env, g, kk[0]); f = gnot(e.st, e.s); h = gand(f.st, g, f.s); ff = gpush(h.st, 33, h.s, 0 - 1, 0 - 1, 0 - 1); {st: ff.st, env: a.env, s: 0 - 1})
+      | false -> (e = gpx(d - 1, pc, a.st, a.env, g, it); {st: e.st, env: a.env, s: e.s}))));
+   {st: r.st, s: r.s})
+# x ? p1 -> e1 | p2 -> e2 | ...: every arm is worked out where it is taken, then selects pick one.
+GpA = {c:I, b:I}
+gmatch(d:N, pc:Pc, st:GpS, env:Seq[GpE], g:I, ks:Seq[N]) : GpR =
+  need d >= 1 !Bound;
+  sb0 = gpx(d - 1, pc, st, env, g, ks[0]);
+  garms = slice(ks, 1, len(ks));
+  pk = [nd(pc, a).v | a <- garms];
+  hasdef = len([1 | v <- pk, v == 9]) > 0;
+  bools = len([1 | v <- pk, v == 5]) > 0 and len([1 | v <- pk, v == 6]) > 0;
+  len([1 | v <- pk, v != 3 and v != 4 and v != 5 and v != 6 and v != 9]) > 0 ? true -> gno(sb0.st, "a choice on a pattern the GPU does not run") | false ->
+  (not hasdef and not bools ? true -> gno(sb0.st, "a choice that can fail to match") | false ->
+   (r = fold({st: sb0.st, prev: 0 - 1, al: ([] : Seq[GpA])}, garms, (a, arm) ->
+      (an = nd(pc, arm);
+       c0 = (an.v == 9 ? true -> gpush(a.st, 2, 1, 0 - 1, 0 - 1, 0 - 1) | false -> (an.v == 5 ? true -> {st: a.st, s: sb0.s} | false -> (an.v == 6 ? true -> gnot(a.st, sb0.s) | false ->
+             (k = gconst(a.st, (an.v == 4 ? true -> 0 - gtokint(pc, an.t) | false -> gtokint(pc, an.t))); gpush(k.st, 22, sb0.s, k.s, 0 - 1, 0 - 1)))));
+       tk0 = (a.prev < 0 ? true -> c0 | false -> (np = gnot(c0.st, a.prev); gpush(np.st, 25, c0.s, np.s, 0 - 1, 0 - 1)));
+       gg = gand(tk0.st, g, tk0.s);
+       b = gpx(d - 1, pc, gg.st, env, gg.s, kidat(pc, arm, 0));
+       pv = (a.prev < 0 ? true -> {st: b.st, s: c0.s} | false -> gpush(b.st, 26, a.prev, c0.s, 0 - 1, 0 - 1));
+       {st: pv.st, prev: pv.s, al: a.al ++ [{c: tk0.s, b: b.s}]}));
+    las = r.al; nl = len(las);
+    nl < 1 ? true -> gno(r.st, "a choice without garms") | false ->
+    (lst = las[nl - 1];
+     sel = fold({st: r.st, s: lst.b}, [nl - 1 - j | j <- 1..nl - 1], (a, j) -> (x = las[j]; gpush(a.st, 30, x.c, x.b, a.s, 0 - 1)));
+     sel)))
+gtokint(pc:Pc, t:I) : I = fold(0, tword(pc, t), (a, c) -> a * 10 + c - 48)
+# A call: a built-in the GPU runs, or one of the program's own pure definitions, inlined.
+gcall(d:N, pc:Pc, st:GpS, env:Seq[GpE], g:I, f:Seq[N], ks:Seq[N]) : GpR =
+  need d >= 1 !Bound;
+  nk = len(ks);
+  bi = (f == tb("xor") ? true -> 12 | false -> (f == tb("band") ? true -> 10 | false -> (f == tb("bor") ? true -> 11 | false ->
+       (f == tb("shl") ? true -> 13 | false -> (f == tb("shr") ? true -> 14 | false -> 0)))));
+  bi > 0 and nk == 2 ? true -> (a = gpx(d - 1, pc, st, env, g, ks[0]); b = gpx(d - 1, pc, a.st, env, g, ks[1]); gpush(b.st, bi, a.s, b.s, 0 - 1, g)) | false ->
+  (f == tb("even") and nk == 1 ? true -> (a = gpx(d - 1, pc, st, env, g, ks[0]); gpush(a.st, 24, a.s, 0 - 1, 0 - 1, 0 - 1)) | false ->
+  (f == tb("len") and nk == 1 and nd(pc, ks[0]).k == 5 and glook(env, nname(pc, ks[0])) == 0 - 1000 and not isdef(pc, nname(pc, ks[0])) ?
+     true -> (tb0 = gtab(st, nname(pc, ks[0])); gpush(tb0.st, 32, tb0.s, 0 - 1, 0 - 1, 0 - 1)) | false ->
+  (k = findef(pc, f);
+   k < 0 ? true -> gno(st, "a call of a function the GPU does not run") | false ->
+   (df = pc.defs[k];
+    df.hase and len(df.effs) > 0 ? true -> gno(st, "a call with effects") | false ->
+    (len(df.ps) != nk or df.pos >= pc.ulen ? true -> gno(st, "a call the GPU does not inline") | false ->
+     (k < len(pc.rg) and len(pc.rg[k]) > 0 ? true -> gno(st, "a recursive call") | false ->
+      (av = fold({st: st, env: ([] : Seq[GpE])}, 0..nk - 1, (a, j) -> (e = gpx(d - 1, pc, a.st, env, g, ks[j]); {st: e.st, env: a.env ++ [{nm: nname(pc, df.ps[j]), s: e.s}]}));
+       gitems(d - 1, pc, av.st, av.env, g, df.body))))))))
+# Interval facts for a name in definition df: N parameters are >= 0; the definition's own leading
+# needs `n <= K`, `n < K`, `n >= K`, `n > K` bound it.
+gfacts(pc:Pc, df:Def, nm:Seq[N]) : gpk.GIv =
+  pn = [p | p <- df.ps, nname(pc, p) == nm];
+  isn = len([1 | p <- pn, nd(pc, p).m > 0, nd(pc, kidat(pc, p, 0)).k == 40, nname(pc, kidat(pc, p, 0)) == tb("N")]) > 0;
+  cs = [{o: nd(pc, c).v, k: gint(pc, kidat(pc, c, 1))} | it <- df.body, nd(pc, it).k == 33, c <- [kidat(pc, it, 0)], nd(pc, c).k == 9,
+        nd(pc, kidat(pc, c, 0)).k == 5, nname(pc, kidat(pc, c, 0)) == nm, nd(pc, kidat(pc, c, 1)).k == 1];
+  his = [(f.o == 15421 ? true -> f.k | false -> f.k - 1) | f <- cs, f.o == 15421 or f.o == 60];
+  los = [(f.o == 15933 ? true -> f.k | false -> f.k + 1) | f <- cs, f.o == 15933 or f.o == 62] ++ (isn ? true -> [0] | false -> ([] : Seq[I]));
+  len(his) > 0 and len(los) > 0 ? true -> gpk.known(fold(los[0], los, (a, v) -> (v > a ? true -> v | false -> a)), fold(his[0], his, (a, v) -> (v < a ? true -> v | false -> a))) | false -> gpk.unknown()
+# The interval of a range bound: literals, names with facts, + and - of those.
+givl(d:N, pc:Pc, df:Def, i:N) : gpk.GIv =
+  need d >= 1 !Bound;
+  n = nd(pc, i);
+  n.k == 1 ? true -> (v = gint(pc, i); gpk.known(v, v)) | false ->
+  (n.k == 5 and n.v < 0 ? true -> gfacts(pc, df, nname(pc, i)) | false ->
+   (n.k == 8 and (n.v == 43 or n.v == 45) ?
+      true -> (a = givl(d - 1, pc, df, kidat(pc, i, 0)); b = givl(d - 1, pc, df, kidat(pc, i, 1));
+               a.known and b.known ? true -> (n.v == 43 ? true -> gpk.known(a.lo + b.lo, a.hi + b.hi) | false -> gpk.known(a.lo - b.hi, a.hi - b.lo)) | false -> gpk.unknown())
+    | false -> gpk.unknown()))
+# A site worked out: the builder's state, kind (0 map, 1 fold, 2 filter), fold op, result, keep,
+# whether the source is a list, x's interval.
+GpF = {st:GpS, kind:I, fop:I, res:I, keep:I, list:B, xiv:gpk.GIv}
+gsrc(d:N, pc:Pc, df:Def, st:GpS, env:Seq[GpE], i:N) : GpF =
+  need d >= 1 !Bound;
+  n = nd(pc, i);
+  n.k == 12 ? true ->
+    (lo = givl(64, pc, df, kidat(pc, i, 0)); hi = givl(64, pc, df, kidat(pc, i, 1)); stp = kidat(pc, i, 2);
+     iv = (lo.known and hi.known and nd(pc, stp).k == 0 ? true -> gpk.known(lo.lo, hi.hi) | false -> gpk.unknown());
+     {st: st, kind: 0, fop: 0, res: 0 - 1, keep: 0 - 1, list: false, xiv: iv})
+  | false -> (n.k == 5 and n.v < 0 and glook(env, nname(pc, i)) == 0 - 1000 and not isdef(pc, nname(pc, i)) ?
+      true -> {st: st, kind: 0, fop: 0, res: 0 - 1, keep: 0 - 1, list: true, xiv: gpk.unknown()}
+    | false -> {st: (gno(st, "the source is not a range or a captured list")).st, kind: 0, fop: 0, res: 0 - 1, keep: 0 - 1, list: false, xiv: gpk.unknown()})
+gmentions(pc:Pc, i:N, nm:Seq[N]) : B = len([1 | j <- i..i + nd(pc, i).n - 1, nd(pc, j).k == 5, nd(pc, j).v < 0, nname(pc, j) == nm]) > 0
+# fold(s0, src, (s, x) -> ... s OP e): the fold op and e's node, or op 0.
+GpH = {fop:I, e:I}
+gshape(pc:Pc, i:N, sn:Seq[N]) : GpH =
+  n = nd(pc, i); ks = kidsof(pc, i);
+  isn = j -> nd(pc, j).k == 5 and nd(pc, j).v < 0 and nname(pc, j) == sn;
+  f = (n.k == 23 and n.v < 0 and len(ks) == 2 ? true -> tword(pc, n.t) | false -> ([] : Seq[N]));
+  fo = (f == tb("xor") ? true -> 12 | false -> (f == tb("bor") ? true -> 11 | false -> (f == tb("band") ? true -> 10 | false ->
+       (n.k == 8 and n.v == 43 ? true -> 4 | false -> 0))));
+  fo == 0 or len(ks) != 2 ? true -> {fop: 0, e: 0} | false ->
+  (isn(ks[0]) and not gmentions(pc, ks[1], sn) ? true -> {fop: fo, e: ks[1]} | false ->
+   (isn(ks[1]) and not gmentions(pc, ks[0], sn) ? true -> {fop: fo, e: ks[0]} | false -> {fop: 0, e: 0}))
+gnew() : GpS = {ops: ([] : Seq[gpk.GOp]), cs: ([] : Seq[I]), caps: ([] : Seq[Seq[N]]), tabs: ([] : Seq[Seq[N]]), why: ([] : Seq[N])}
+gfold(pc:Pc, df:Def, i:N) : GpF =
+  ks = kidsof(pc, i);
+  lam = ks[2]; lk = kidsof(pc, lam); pn = kidsof(pc, lk[0]);
+  len(pn) != 2 ? true -> {st: (gno(gnew(), "the fold's function does not take (s, x)")).st, kind: 1, fop: 0, res: 0 - 1, keep: 0 - 1, list: false, xiv: gpk.unknown()} | false ->
+  (sn = nname(pc, pn[0]); xn = nname(pc, pn[1]);
+   env0 = [{nm: sn, s: 0 - 2}, {nm: xn, s: 0}];
+   src = gsrc(64, pc, df, gnew(), env0, ks[1]);
+   its0 = slice(lk, 1, len(lk));
+   its = (len(its0) == 1 and nd(pc, its0[0]).k == 35 and nd(pc, kidat(pc, its0[0], 0)).k == 29 ? true -> kidsof(pc, kidat(pc, its0[0], 0)) | false -> its0);
+   lastit = (len(its) < 1 ? true -> lam | false -> its[len(its) - 1]);
+   le = (nd(pc, lastit).k == 35 ? true -> kidat(pc, lastit, 0) | false -> lastit);
+   qsh = gshape(pc, le, sn);
+   qsh.fop == 0 ? true -> {st: (gno(src.st, "the fold's step is not s OP e(x) with OP + xor bor band")).st, kind: 1, fop: 0, res: 0 - 1, keep: 0 - 1, list: src.list, xiv: src.xiv} | false ->
+   (bs = fold({st: src.st, env: env0}, slice(its, 0, len(its) - 1), (a, it) ->
+       (q = nd(pc, it);
+        q.k == 34 ? true -> (e = gpx(64, pc, a.st, a.env, 0 - 1, kidat(pc, it, 0)); {st: e.st, env: a.env ++ [{nm: tword(pc, q.t), s: e.s}]})
+        | false -> (e = gitems(64, pc, a.st, a.env, 0 - 1, [it]); {st: e.st, env: a.env})));
+    e = gpx(64, pc, bs.st, bs.env, 0 - 1, qsh.e);
+    {st: e.st, kind: 1, fop: qsh.fop, res: e.s, keep: 0 - 1, list: src.list, xiv: src.xiv}))
+gcomp(pc:Pc, df:Def, i:N) : GpF =
+  ks = kidsof(pc, i);
+  cls = slice(ks, 1, len(ks));
+  len(cls) < 1 or nd(pc, cls[0]).k != 15 or len([1 | c <- slice(cls, 1, len(cls)), nd(pc, c).k != 16]) > 0 ?
+    true -> {st: (gno(gnew(), "not one generator with conditions")).st, kind: 0, fop: 0, res: 0 - 1, keep: 0 - 1, list: false, xiv: gpk.unknown()} | false ->
+  (env0 = [{nm: nname(pc, cls[0]), s: 0}];
+   src = gsrc(64, pc, df, gnew(), env0, kidat(pc, cls[0], 0));
+   kp = fold({st: src.st, s: 0 - 1}, slice(cls, 1, len(cls)), (a, c) ->
+     (e = gpx(64, pc, a.st, env0, a.s, kidat(pc, c, 0)); a.s < 0 ? true -> e | false -> gpush(e.st, 25, a.s, e.s, 0 - 1, 0 - 1)));
+   h = gpx(64, pc, kp.st, env0, kp.s, ks[0]);
+   {st: h.st, kind: (kp.s < 0 ? true -> 0 | false -> 2), fop: 0, res: h.s, keep: kp.s, list: src.list, xiv: src.xiv})
+# Builder slots to the site's: x 0, i 1, the captures, then the operations.
+gslot(nc:I, s:I) : I = s < 0 ? true -> s | false -> (s >= 1000 ? true -> 2 + nc + s - 1000 | false -> (s >= 500 ? true -> 2 + s - 500 | false -> s))
+gren(nc:I, o:gpk.GOp) : gpk.GOp =
+  konst = o.op == 1 or o.op == 2 or o.op == 31 or o.op == 32;
+  gpk.gop(o.op, gslot(nc, o.d), (konst ? true -> o.a | false -> gslot(nc, o.a)), gslot(nc, o.b), gslot(nc, o.c), gslot(nc, o.g))
+ghex(ws:Seq[I]) : Seq[N] = [b | w <- ws, b <- hexw(((w >= 0 ? true -> w | false -> 0)) as N, 8)]
+gnames(xs:Seq[Seq[N]]) : Seq[N] = len(xs) < 1 ? true -> tb("-") | false -> joins(xs, [44])
+# The hint line of the site at node i (in definition df): G<pos> kind fold list ncaps ntabs w aw
+# breakeven result keep xiv consts ops caps tabs kernel64 kernel32 (kernel32: = the same, - none),
+# or R<pos> and why it stays on the CPU.
+gline(pc:Pc, df:Def, i:N) : Seq[N] =
+  n = nd(pc, i);
+  f = (n.k == 14 ? true -> gcomp(pc, df, i) | false -> gfold(pc, df, i));
+  st = f.st; nc = len(st.caps);
+  pos = tb(enc(Dec, n.p));
+  len(st.why) > 0 ? true -> [82] ++ pos ++ [32] ++ st.why | false ->
+  (nc > 8 or len(st.tabs) > 4 ? true -> [82] ++ pos ++ tb(" too many captured values or lists") | false ->
+   (s = gpk.site(f.kind, f.fop, [gren(nc, o) | o <- st.ops], 2 + nc + len(st.ops), nc, len(st.tabs), st.cs, gslot(nc, f.res), gslot(nc, f.keep), f.list, f.xiv,
+                [gfacts(pc, df, c) | c <- st.caps]);
+    k64 = gpk.kernel(s, true);
+    not k64.ok ? true -> [82] ++ pos ++ tb(" a constant needs more than 64 bits") | false ->
+    (k32 = (k64.w == 64 ? true -> gpk.kernel(s, false) | false -> k64);
+     be = gpk.plan_cost(s, k64, gpk.phone()).breakeven;
+     sp0 = [32];
+     [71] ++ pos ++ sp0 ++ tb(enc(Dec, f.kind)) ++ sp0 ++ tb(enc(Dec, f.fop)) ++ sp0 ++ (f.list ? true -> tb("1") | false -> tb("0")) ++ sp0 ++
+     tb(enc(Dec, nc)) ++ sp0 ++ tb(enc(Dec, len(st.tabs))) ++ sp0 ++ tb(enc(Dec, k64.w)) ++ sp0 ++ tb(enc(Dec, k64.aw)) ++ sp0 ++ tb(enc(Dec, be)) ++ sp0 ++ gdesc(s) ++ sp0 ++
+     gnames(st.caps) ++ sp0 ++ gnames(st.tabs) ++ sp0 ++ ghex(k64.words) ++ sp0 ++
+     (k64.w == 64 and k32.ok ? true -> ghex(k32.words) | false -> (k64.w == 32 ? true -> tb("=") | false -> tb("-"))))))
+# The site itself, for tests and tools: result keep x-interval (lo:hi or -) consts (or -) ops
+# (op:d:a:b:c:g, comma-separated). Numbers may be negative.
+gdesc(s:gpk.GSite) : Seq[N] =
+  tb(enc(Dec, s.result)) ++ [32] ++ tb(enc(Dec, s.keep)) ++ [32] ++ (s.xiv.known ? true -> tb(enc(Dec, s.xiv.lo)) ++ [58] ++ tb(enc(Dec, s.xiv.hi)) | false -> tb("-")) ++ [32] ++
+  (len(s.consts) < 1 ? true -> tb("-") | false -> joins([tb(enc(Dec, v)) | v <- s.consts], [44])) ++ [32] ++
+  (len(s.body) < 1 ? true -> tb("-") | false -> joins([joins([tb(enc(Dec, v)) | v <- [o.op, o.d, o.a, o.b, o.c, o.g]], [58]) | o <- s.body], [44]))
+# Every candidate loop in the program's own source, in source order.
+gsites(pc:Pc) : Seq[Seq[N]] =
+  [gline(pc, df, j) | j <- 0..len(pc.ns) - 1, nd(pc, j).p < pc.ulen, gcand(pc, j), df <- [d0 | d0 <- pc.defs, d0.i <= j, j < d0.i + nd(pc, d0.i).n, d0.pos < pc.ulen]]
+gcand(pc:Pc, j:N) : B =
+  n = nd(pc, j);
+  n.k == 14 or (n.k == 23 and n.v < 0 and tword(pc, n.t) == tb("fold") and n.m == 3 and nd(pc, kidat(pc, j, 2)).k == 30)
 
 # ============================================================== --explain
 # What the checker's refusal means for someone who knows other languages: the line that is refused

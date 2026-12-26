@@ -1,0 +1,70 @@
+# GPU sites (axcheck --hints): each loop of sites_sample.axc is offered to the GPU with its kernel or
+# kept on the CPU with the reason. For the offered ones the site in the hint, run by axiom.gpu.kernel's
+# exact reference, gives the program's own answer, and spirv-val accepts both kernels.
+# Needs spirv-val on the PATH and tools/test/build/axcheck.
+#with core/gpu/tests/sites_sample.axc
+gk => axiom.gpu.kernel#ccc4be9cbc19f849
+sp => axiom.gpu.spirv#31024d1bd99824ac
+st(name:Text, ok:B) : N = (>Out (ok ? true -> "PASS " | false -> "FAIL ") ++ name ++ "\n"; ok ? true -> 1 | false -> 0)
+# A hint line split at spaces, and its parts.
+hwords(l:Seq[U8]) : Seq[Seq[U8]] =
+  sp0 = [0 - 1] ++ [i | i <- 0..len(l) - 1, l[i] == 32] ++ [len(l)];
+  [slice(l, (sp0[k] + 1) as N, (sp0[k + 1]) as N) | k <- 0..len(sp0) - 2]
+hsplit(b:Seq[U8], c:I) : Seq[Seq[U8]] =
+  cut = [0 - 1] ++ [i | i <- 0..len(b) - 1, b[i] == c] ++ [len(b)];
+  [slice(b, (cut[k] + 1) as N, (cut[k + 1]) as N) | k <- 0..len(cut) - 2]
+hnum(b:Seq[U8]) : I = (len(b) > 0 and b[0] == 45 ? true -> 0 - fold(0, slice(b, 1, len(b)), (a, c) -> a * 10 + c - 48) | false -> fold(0, b, (a, c) -> a * 10 + c - 48))
+hexv(c:I) : I = c <= 57 ? true -> c - 48 | false -> c - 87
+hexwords(b:Seq[U8]) : Seq[I] = [fold(0, slice(b, 8 * k, 8 * k + 8), (a, c) -> a * 16 + hexv(c)) | k <- 0..len(b) // 8 - 1]
+hat(ws:Seq[Seq[U8]], k:I) : Seq[U8] = (k >= 0 and k < len(ws) ? true -> ws[k] | false -> ([] : Seq[U8]))
+H = {g:B, f:Seq[Seq[U8]]}
+# G<pos> kind fop list ncaps ntabs w aw breakeven result keep xiv consts ops caps tabs k64 k32
+hsite(h:H) : gk.GSite =
+  f = h.f; nc = hnum(hat(f, 4));
+  xv = hat(f, 11); xs = hsplit(xv, 58);
+  cs = (hat(f, 12) == enc(Utf8, "-") ? true -> ([] : Seq[I]) | false -> [hnum(c) | c <- hsplit(hat(f, 12), 44)]);
+  ops = (hat(f, 13) == enc(Utf8, "-") ? true -> ([] : Seq[gk.GOp]) | false -> [(v = [hnum(x) | x <- hsplit(o, 58)]; gk.gop(hnth(v, 0), hnth(v, 1), hnth(v, 2), hnth(v, 3), hnth(v, 4), hnth(v, 5))) | o <- hsplit(hat(f, 13), 44)]);
+  gk.site(hnum(hat(f, 1)), hnum(hat(f, 2)), ops, 2 + nc + len(ops), nc, hnum(hat(f, 5)), cs, hnum(hat(f, 9)), hnum(hat(f, 10)), hat(f, 3) == enc(Utf8, "1"),
+          (xv == enc(Utf8, "-") ? true -> gk.unknown() | false -> gk.known(hnum(hat(xs, 0)), hnum(hat(xs, 1)))), [gk.unknown() | k <- 1..nc])
+hnth(v:Seq[I], k:I) : I = (k >= 0 and k < len(v) ? true -> v[k] | false -> 0 - 1)
+hvalid(name:Text, hx:Seq[U8]) : I =
+  len(hx) < 8 ? true -> 1 | false ->
+  (path = "build/sites-" ++ name ++ ".spv";
+   w = (>File[path] sp.bytes(hexwords(hx)) ? u -> 1 | !Io -> 0);
+   r = run_process("/usr/bin/env", ["spirv-val", "--target-env", "vulkan1.1", path], "") ? p -> p.exit | !Parse -> 0 - 2;
+   w == 1 and r == 0 ? true -> 1 | false -> (>Out "  spirv-val refused " ++ path ++ "\n"; 0))
+main =
+  mk = (make_dir("build") ? u -> 1 | !Io -> 0);
+  cp = (>File["build/sites-sample.axc"] @File["core/gpu/tests/sites_sample.axc"] ++ "main = 0\n" ? u -> 1 | !Io -> 0);
+  un = (run_process("/usr/bin/env", ["uname", "-m"], "") ? p -> p.out | !Parse -> "");
+  pre = (un != "aarch64\n" ? true -> ["qemu-aarch64"] | false -> ([] : Seq[Text]));
+  r = run_process("/usr/bin/env", pre ++ ["tools/test/build/axcheck", "--modules=compiler/modules", "--hints=build/sites-hints.txt", "build/sites-sample.axc"], "") ? p -> p.exit | !Parse -> 0 - 2;
+  ls = hsplit(@Bytes["build/sites-hints.txt"], 10);
+  hs = [{g: l[0] == 71, f: hwords(l)} | l <- ls, len(l) > 0, l[0] == 71 or l[0] == 82];
+  t1 = st("axcheck writes the hints", r == 0 and len(hs) == 7 and cp == 1);
+  g = [h.g | h <- hs];
+  t2 = st("offered: the fold, filter, list sum, div fold and map; kept: the chain and the call with effects", g == [true, false, true, true, true, true, false]);
+  h1 = hs[0].f;
+  t3 = st("the GPU app's fold: xor, 32 bits (x in 0 .. 3999999), worth it on a phone from some thousands of items",
+          hnum(hat(h1, 1)) == 1 and hnum(hat(h1, 2)) == 12 and hnum(hat(h1, 6)) == 32 and hnum(hat(h1, 8)) > 1000 and hnum(hat(h1, 8)) < 100000 and hat(h1, 17) == enc(Utf8, "="));
+  t4 = st("the chain says why", len([1 | b <- hat(hs[1].f, 1) ++ hat(hs[1].f, 2), b == 115]) > 0);
+  t5 = st("the filter captures c and is 64-bit", hat(hs[2].f, 14) == enc(Utf8, "c") and hnum(hat(hs[2].f, 6)) == 64 and hnum(hat(hs[2].f, 1)) == 2);
+  t6 = st("the list sum captures the list t", hat(hs[3].f, 15) == enc(Utf8, "t") and hnum(hat(hs[3].f, 5)) == 1);
+  xs = [x * 37 - 500 | x <- 0..999];
+  r1 = gk.reference(hsite(hs[0]), ([] : Seq[I]), [x | x <- 0..999], 0, ([] : Seq[Seq[I]]));
+  t7 = st("the fold's site gives the program's answer", r1.fail == 0 and r1.acc == gwork(1000));
+  r3 = gk.reference(hsite(hs[2]), [5], xs, 0, ([] : Seq[Seq[I]]));
+  t8 = st("the filter's site gives the program's answer", r3.fail == 0 and r3.vals == gsq(xs, 5));
+  r4 = gk.reference(hsite(hs[3]), ([] : Seq[I]), [j | j <- 0..9], 0, [[4, 0 - 9, 16]]);
+  t9 = st("the list sum's site gives the program's answer", r4.fail == 0 and r4.acc == gtab([4, 0 - 9, 16], 10));
+  ys = [y - 20 | y <- 0..26, y != 27];
+  r5 = gk.reference(hsite(hs[4]), [0 - 3], ys, 0, ([] : Seq[Seq[I]]));
+  t10 = st("the div fold's site gives the program's answer (Euclidean // and %)", r5.fail == 0 and r5.acc == gdiv(ys, 0 - 3));
+  t11 = st("the div fold's need fails where the program's does", gk.reference(hsite(hs[4]), [2], [1, 7], 0, ([] : Seq[Seq[I]])).fail == 3 and
+           gk.reference(hsite(hs[4]), [0], [1], 0, ([] : Seq[Seq[I]])).fail == 1);
+  r6 = gk.reference(hsite(hs[5]), ([] : Seq[I]), [x | x <- 0..1000 by 3], 0, ([] : Seq[Seq[I]]));
+  t12 = st("the map's site gives the program's answer", r6.fail == 0 and r6.vals == gmap(1000));
+  vs = [hvalid("k" ++ enc(Dec, k) ++ "-64", hat(hs[k].f, 16)) + hvalid("k" ++ enc(Dec, k) ++ "-32", hat(hs[k].f, 17)) | k <- 0..len(hs) - 1, hs[k].g];
+  t13 = st("spirv-val accepts every kernel", len(vs) == 5 and sum(vs) == 10);
+  need t1 + t2 + t3 + t4 + t5 + t6 + t7 + t8 + t9 + t10 + t11 + t12 + t13 == 13 !Failed;
+  0
