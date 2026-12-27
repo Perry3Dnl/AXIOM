@@ -2314,7 +2314,7 @@ emit(g, o, i:N) =
       | 72 -> W([lsli(0, 0, 1), push(0)])
       | 73 -> W([ldr(0, 27, 8 * o.a), asri(0, 0, 1)]) ++ [jb(100)]
       | 31 -> W([hx("A9BF7BFB"), subi(27, 28, 8 * o.a), hx("910003E9"), hx("EB1A013F")]) ++ [jbc(3, 200)] ++
-              W([str(31, 27, 8 * s) | s <- o.a..o.b - 1] ++ [movz(9, 8 * o.b, 0), addr(28, 27, 9), cmpr(28, 25)]) ++ [jbc(8, 200)]
+              W(zslots(o.a, o.b) ++ zfend(o.b) ++ [cmpr(28, 25)]) ++ [jbc(8, 200)]
       | 32 -> chkn(ldr(0, 27, 8 * o.a))
       | 33 -> W([ldr(0, 27, 8 * o.a), cmpi(0, 510)]) ++ [jbc(8, 104)]
       | 37 -> [daddr(0, g.lits[i])] ++ W([addi(0, 0, 1)] ++ retain(0) ++ [push(0)])
@@ -2359,7 +2359,13 @@ kimmr(d:N, v:I) = v >= 0 and v < 32768 ? true -> [movz(d, 2 * v, 0)] | false ->
 # tbz w0, #0, +2: skip the next word (a release call) when x0 holds no object.
 skipint() = hx("36000040")
 # as N: a tagged integer below 0, a negative big integer (kind 6) or a rational (kind 7) is !Range.
-chkn(load) = W([load, tbnz0(0, 4), cmpi(0, 0)]) ++ [jbc(11, 104)] ++ W([bra(7), ldur(2, 0, 7), ubfx(2, 2, 0, 8), cmpi(2, 6)]) ++ [jbc(0, 104), wd(cmpi(2, 7)), jbc(0, 104)]
+chkn(load) = W([load]) ++ [jtbnz(0, 63, 104)] ++ W([hx("36000000") + 7 * 32, ldur(2, 0, 7), ubfx(2, 2, 0, 8), cmpi(2, 6)]) ++ [jbc(0, 104), wd(cmpi(2, 7)), jbc(0, 104)]
+# A frame's slots a .. b-1 set to 0 on entry, two at a time (stp xzr, xzr; its offset reaches slot 63).
+zslots(a:I, b:I) =
+  [x | k <- a..b - 1, (k - a) % 2 == 0, x <- (k + 1 < b ? true -> (k <= 62 ? true -> [hx("A9007F7F") + k * 32768] | false -> [str(31, 27, 8 * k), str(31, 27, 8 * k + 8)])
+                                                       | false -> [str(31, 27, 8 * k)])]
+# x28 = x27 + 8b: one add when it fits 12 bits.
+zfend(b:I) = 8 * b < 4096 ? true -> [addi(28, 27, 8 * b)] | false -> [movz(9, 8 * b, 0), addr(28, 27, 9)]
 # PRIM: arguments were pushed in order; pop the last into the highest register first.
 primcall(id:I) =
   id ? 1 -> [jbl(1700)] | 2 -> [jbl(1800)] | 3 -> [jbl(1900)] | 4 -> [jbl(2000)] | 5 -> [jbl(2100)] | 7 -> [jbl(2700)]
