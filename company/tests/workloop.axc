@@ -873,6 +873,28 @@ publicscenario(cfg:Cfg) : Seq[t.Check] =
    t.is_true("money stays off the public page", len([w | w <- ["7777", "654", "321", "$", "cents", " cent ", "Budget", "budget", "Credit", "credit", "spent", "Spent", "cost", "Cost", "reserved"], contains(h, w)]) == 0),
    t.is_true("ids, worker names, forms and scripts stay off the public page", len([w | w <- ["W-0", "C-0", "O-0", "S-0", "worker-", "mystery", "deployglm", "<form", "<script", "<input", "<button", "/company/action"], contains(h, w)]) == 0),
    t.is_true("making the public page changes no record", after == before)]
+# W-0906: the stop-and-check item says "Nothing else runs while this check does (at most 30
+# minutes)", but the gate still offered ordinary items and W-0822 started on deployds while
+# W-0906 was active. An open, workable stop-check: item now holds every other item back: only it
+# is offered, only its own starts are accepted, and blocking it releases the rest.
+stopscenario(cfg:Cfg) : Seq[t.Check] =
+  b = x(cfg, ["budget", "--by=owner", "--left=500"]);
+  o = x(cfg, ["objective", "--by=owner", "--title=Maintenance work", "--outcome=keep the company running"]);
+  w1 = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Write the scalar core", "--intent=write the core", "--accept=report", "--cost=10"]);
+  w2 = x(cfg, ["item", "--by=manager", "--objective=O-0001", "--title=STOP AND CHECK", "--intent=find what is wrong", "--accept=report", "--scope=stop-check:diagnose-waste", "--cost=60"]);
+  g1 = x(cfg, ["next"]);
+  r1 = x(cfg, ["start", "W-0001", "--by=worker-glm-1", "--session=g1", "--approach=write the core", "--rules=v4"]);
+  a1 = x(cfg, ["start", "W-0002", "--by=worker-glm-2", "--session=g2", "--approach=check", "--rules=v4"]);
+  g2 = x(cfg, ["next"]);
+  bl = x(cfg, ["block", "C-0001", "--by=worker-glm-2", "--reason=needs the owner"]);
+  g3 = x(cfg, ["next"]);
+  [t.is_true("a stop-check item holds every other item back and is the only one offered", contains(g1.out, "held: stop-check W-0002") and contains(g1.out, "eligible: W-0002") and not contains(g1.out, "eligible: W-0001")),
+   t.is_true("start refuses an ordinary item while a stop-check item is open", r1.exit == 1 and contains(r1.out, "W-0002 is a stop-check: nothing else runs until it finishes")),
+   t.is_true("the stop-check item starts normally", a1.exit == 0 and contains(a1.out, "C-0001")),
+   t.is_true("the stop-check still holds other work while it is in progress", contains(g2.out, "held: stop-check W-0002") and not contains(g2.out, "eligible: W-0001")),
+   t.is_true("a blocked stop-check releases the other item", bl.exit == 0 and contains(g3.out, "eligible: W-0001") and not contains(g3.out, "held:"))]
+
+
 main =
   args = program_args();
   need len(args) >= 3 !Usage;
@@ -929,6 +951,6 @@ main =
   ccopy = sh(["cp", "-r", "--", ccfg.src, ccfg.root]);
   cwipe = sh(["sh", "-c", "rm -f \"$0\"/records/*/[OWCS]-*.txt && : > \"$0\"/records/history.txt", ccfg.root]);
   need cclean.exit == 0 and ccopy.exit == 0 and cwipe.exit == 0 !Io;
-  t.report("company work loop", checks ++ fresh ++ recurscenario(rcfg) ++ partscenario(pcfg) ++ judgescenario(jcfg) ++ objscenario(ocfg) ++ scorescenario(scfg) ++ inputsscenario(icfg) ++ depscenario(depcfg) ++ hostscenario(hcfg) ++ coolingscenario(ccfg) ++ wastescenario(freshroot({src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-waste"})) ++ publicscenario(freshroot({src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-public"})) ++ filescenario(freshroot({src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-files"})) ++ advisescenario(freshroot({src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-advise"})))
+  t.report("company work loop", checks ++ fresh ++ recurscenario(rcfg) ++ partscenario(pcfg) ++ judgescenario(jcfg) ++ objscenario(ocfg) ++ scorescenario(scfg) ++ inputsscenario(icfg) ++ depscenario(depcfg) ++ hostscenario(hcfg) ++ coolingscenario(ccfg) ++ wastescenario(freshroot({src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-waste"})) ++ stopscenario(freshroot({src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-stop"})) ++ publicscenario(freshroot({src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-public"})) ++ filescenario(freshroot({src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-files"})) ++ advisescenario(freshroot({src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-advise"})))
 
 
