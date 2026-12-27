@@ -1,0 +1,779 @@
+# AXIOM Calculator: a Text-free scalar-profile core (W-0805, direct-native apps).
+#
+# The direct-native scalar profile has no Text, records, Seq, failure handling or recursion, so
+# ui/apps/calculator/calculator.axc cannot call engine.axc/expr.axc. This module owns the same
+# calculator behaviour in scalar form: input state, exact rational evaluation and display
+# formatting. It mirrors engine.axc/expr.axc: value_limit 1000000000, max_digits 18,
+# max_places 9, half-away-from-zero rounding at 9 decimal places with trailing zeros dropped,
+# and the exported error codes of engine.axc/expr.axc (1 div0, 2 overflow, 3 parse,
+# 4 invalid, 5 paren, 6 trailing).
+#
+# Every export has only I, N, U8 or B parameters and results. The module has no `main` and no
+# import header, so it works both as a `direct.py --source-prefix` and as an imported module.
+#
+# STATE (one I value)
+#   s >= 0           editing: a base-18 symbol string, most recent key last. 0 is the empty
+#                    expression. Symbols: 1..10 = digits 0..9, 11 = '.', 12 = '+', 13 = '-',
+#                    14 = '*', 15 = '/', 16 = '(', 17 = ')'. At most 15 symbols.
+#   s in -1..-6      error result, error code = -s (the engine/expr codes above).
+#   s <= -18         exact rational result. P = 0 - s - 16 is packed as
+#                    mag * 2^31 + den * 2 + neg with mag = |num| (<= 1e9), den (1..1e9),
+#                    neg in {0,1}; num = neg ? 0 - mag : mag. The smallest P is 2 (0/1), so
+#                    result states stay <= -18.
+#
+# KEYS (key(s, k))
+#   0..9 digits, 10 '.', 11 '+', 12 '-', 13 '*', 14 '/', 15 '(', 16 ')', 17 '=', 18 'C'
+#   (clear), 19 backspace (drops the last key of the edit). After a result, C clears to 0,
+#   backspace clears the display to 0, '=' keeps the result, digits, '.', '-' and '(' start a
+#   new edit, and '+', '*', '/' and ')' are ignored.
+
+# ---- scalar helpers ------------------------------------------------------------------------
+
+quot(a:I, b:I) : I = b == 0 ? true -> 0 | false -> a // b
+remv(a:I, b:I) : I = b == 0 ? true -> 0 | false -> a % b
+magv(x:I) : I = x >= 0 ? true -> x | false -> 0 - x
+
+power18(p:I) : I = p ?
+  0 -> 1 |
+  1 -> 18 |
+  2 -> 324 |
+  3 -> 5832 |
+  4 -> 104976 |
+  5 -> 1889568 |
+  6 -> 34012224 |
+  7 -> 612220032 |
+  8 -> 11019960576 |
+  9 -> 198359290368 |
+  10 -> 3570467226624 |
+  11 -> 64268410079232 |
+  12 -> 1156831381426176 |
+  13 -> 20822964865671168 |
+  14 -> 374813367582081024 |
+  _ -> 0
+
+power10(p:I) : I = p ?
+  0 -> 1 |
+  1 -> 10 |
+  2 -> 100 |
+  3 -> 1000 |
+  4 -> 10000 |
+  5 -> 100000 |
+  6 -> 1000000 |
+  7 -> 10000000 |
+  8 -> 100000000 |
+  9 -> 1000000000 |
+  10 -> 10000000000 |
+  11 -> 100000000000 |
+  12 -> 1000000000000 |
+  13 -> 10000000000000 |
+  14 -> 100000000000000 |
+  15 -> 1000000000000000 |
+  _ -> 0
+
+# Symbol at 0-based position i from the left of the blen-symbol buffer.
+symat(buf:I, blen:I, i:I) : I = remv(quot(buf, power18(blen - 1 - i)), 18)
+
+# Length (number of base-18 symbols) of an editing buffer.
+digits18(buf:I) : I =
+  fold(0, 0..14, (acc, j) -> (buf >= power18(j) ? true -> acc + 1 | false -> acc))
+
+# Greatest common divisor of two non-negative integers, by 64 folded Euclid steps.
+gcdv(a:I, b:I) : I =
+  s = fold(a * 1000000000 + b, 0..63, (st, k) ->
+        (b0 = remv(st, 1000000000);
+         b0 == 0 ? true -> st
+         | false -> (a0 = quot(st, 1000000000); b0 * 1000000000 + remv(a0, b0))));
+  quot(s, 1000000000)
+
+# ---- result packets ------------------------------------------------------------------------
+# p < 0 is an error code (-1..-6); p >= 0 packs mag * 2^31 + den * 2 + neg.
+
+packp(m:I, d:I, ng:I) : I = m * 2147483648 + d * 2 + ng
+p_mag(p:I) : I = shr(p, 31)
+p_low(p:I) : I = band(p, 2147483647)
+p_den(p:I) : I = quot(band(p, 2147483647), 2)
+p_neg(p:I) : I = remv(band(p, 2147483647), 2)
+p_num(p:I) : I = remv(band(p, 2147483647), 2) == 1 ? true -> 0 - shr(p, 31) | false -> shr(p, 31)
+
+# Reduce n/d to lowest terms and enforce value_limit; d <= 0 and exact zero division are div0.
+finish(n:I, d:I) : I =
+  d <= 0 ? true -> 0 - 1
+  | false -> (g = gcdv(magv(n), d);
+              g <= 0 ? true -> 0 - 1
+              | false -> (nn = quot(n, g);
+                          nd = quot(d, g);
+                          magv(nn) > 1000000000 or nd > 1000000000 ? true -> 0 - 2
+                          | false -> (nn < 0 ? true -> packp(magv(nn), nd, 1)
+                                             | false -> packp(nn, nd, 0))))
+
+addp(a:I, b:I) : I =
+  a < 0 ? true -> a
+  | false -> (b < 0 ? true -> b
+              | false -> finish(p_num(a) * p_den(b) + p_num(b) * p_den(a), p_den(a) * p_den(b)))
+
+subp(a:I, b:I) : I =
+  a < 0 ? true -> a
+  | false -> (b < 0 ? true -> b
+              | false -> finish(p_num(a) * p_den(b) - p_num(b) * p_den(a), p_den(a) * p_den(b)))
+
+mulp(a:I, b:I) : I =
+  a < 0 ? true -> a
+  | false -> (b < 0 ? true -> b
+              | false -> finish(p_num(a) * p_num(b), p_den(a) * p_den(b)))
+
+divp(a:I, b:I) : I =
+  a < 0 ? true -> a
+  | false -> (b < 0 ? true -> b
+              | false -> (bn = p_num(b);
+                          bn == 0 ? true -> 0 - 1
+                          | false -> (n0 = p_num(a) * p_den(b);
+                                      d0 = p_den(a) * bn;
+                                      d0 < 0 ? true -> finish(0 - n0, 0 - d0)
+                                             | false -> finish(n0, d0))))
+
+negp(a:I) : I =
+  a < 0 ? true -> a
+  | false -> (p_mag(a) == 0 ? true -> a
+              | false -> (p_neg(a) == 1 ? true -> a - 1 | false -> a + 1))
+
+# ---- expression scan and numbers -----------------------------------------------------------
+
+operand_end(s:I) : B = (s >= 1 and s <= 10) or s == 11 or s == 17
+target_op(s:I, want:I) : B = want == 0 ? true -> (s == 12 or s == 13) | false -> (s == 14 or s == 15)
+
+# Index of the last top-level operator of the wanted class in [lo, hi); -1 none; -5 parens.
+findop(buf:I, blen:I, lo:I, hi:I, want:I) : I =
+  acc = fold(0, 0..14, (st, j) ->
+          (i = j;
+           i < lo or i >= hi ? true -> st
+           | false -> (bad = quot(st, 4096);
+                       rest = remv(st, 4096);
+                       dep = quot(rest, 32);
+                       lp = remv(rest, 32);
+                       sym = symat(buf, blen, i);
+                       bad != 0 ? true -> st
+                       | false -> (sym == 16 ? true -> (dep + 1) * 32 + lp
+                                   | false -> (sym == 17 ? true -> (dep == 0 ? true -> 4096
+                                                                               | false -> (dep - 1) * 32 + lp)
+                                               | false -> ((dep == 0 and target_op(sym, want)
+                                                            and (i > lo ? true -> operand_end(symat(buf, blen, i - 1)) | false -> false))
+                                                           ? true -> dep * 32 + (i + 1) | false -> st))))));
+  bad = quot(acc, 4096);
+  rest = remv(acc, 4096);
+  dep = quot(rest, 32);
+  lp = remv(rest, 32);
+  bad != 0 or dep != 0 ? true -> 0 - 5 | false -> lp - 1
+
+# Number literal in [lo, hi): digits with an optional fractional part (a leading '.' is
+# allowed, a trailing '.' is not). Returns a rational packet or an error packet.
+number_packet(buf:I, blen:I, lo:I, hi:I) : I =
+  st = fold(0, 0..14, (acc, j) ->
+         (i = j;
+          i < lo or i >= hi ? true -> acc
+          | false -> (bad = quot(acc, 10000);
+                      rest = remv(acc, 10000);
+                      dots = quot(rest, 100);
+                      dp = remv(rest, 100);
+                      sym = symat(buf, blen, i);
+                      bad != 0 ? true -> acc
+                      | false -> (sym >= 1 and sym <= 10 ? true -> acc
+                                  | false -> (sym == 11 ? true -> (dots == 0 ? true -> 100 + i | false -> 10000)
+                                              | false -> 10000)))));
+  bad = quot(st, 10000);
+  rest = remv(st, 10000);
+  dots = quot(rest, 100);
+  dp = remv(rest, 100);
+  bad != 0 ? true -> 0 - 4
+  | false -> (dots > 1 ? true -> 0 - 4
+              | false -> (hi - lo <= 0 ? true -> 0 - 4
+                          | false -> (dots == 1 and dp == hi - 1 ? true -> 0 - 4
+                                      | false -> (dots == 1 and hi - lo == 1 ? true -> 0 - 4
+                                                  | false -> ((hi - lo) - dots > 18 ? true -> 0 - 2
+                                                              | false -> (numv = fold(0, 0..14, (a2, k) ->
+                                                                                   (i2 = k;
+                                                                                    i2 < lo or i2 >= hi ? true -> a2
+                                                                                    | false -> (s2 = symat(buf, blen, i2);
+                                                                                                s2 == 11 ? true -> a2
+                                                                                                | false -> a2 * 10 + (s2 - 1))));
+                                                                            den = dots == 1 ? true -> power10(hi - 1 - dp) | false -> 1;
+                                                                            finish(numv, den)))))))
+
+# Matching ')' for the '(' at st within [st, hi); -1 when there is no matching close.
+close_index(buf:I, blen:I, st:I, hi:I) : I =
+  acc = fold(0, 0..14, (a, j) ->
+          (i = j;
+           i < st or i >= hi ? true -> a
+           | false -> (cp = quot(a, 32);
+                       d = remv(a, 32);
+                       s2 = symat(buf, blen, i);
+                       cp != 0 ? true -> a
+                       | false -> (s2 == 16 ? true -> d + 1
+                                   | false -> (s2 == 17 ? true -> (d == 1 ? true -> (i + 1) * 32
+                                                                              | false -> d - 1)
+                                               | false -> d)))));
+  cp = quot(acc, 32);
+  cp == 0 ? true -> 0 - 1 | false -> cp - 1
+
+# Expression evaluation, dependency level 0 (each recursive step shrinks the range by 2).
+ev0(buf:I, blen:I, lo:I, hi:I) : I =
+  lo >= hi ? true -> 0 - 6
+  | false -> (p = findop(buf, blen, lo, hi, 0);
+              p == 0 - 5 ? true -> 0 - 5
+              | false -> (p >= 0 ? true ->
+                  (l = ev1(buf, blen, lo, p);
+                   l < 0 ? true -> l
+                   | false -> (r = ev1(buf, blen, p + 1, hi);
+                               r < 0 ? true -> r
+                               | false -> (symat(buf, blen, p) == 12 ? true -> addp(l, r)
+                                                                   | false -> subp(l, r))))
+                | false -> (q = findop(buf, blen, lo, hi, 1);
+                            q == 0 - 5 ? true -> 0 - 5
+                            | false -> (q >= 0 ? true ->
+                                (l2 = ev1(buf, blen, lo, q);
+                                 l2 < 0 ? true -> l2
+                                 | false -> (r2 = ev1(buf, blen, q + 1, hi);
+                                             r2 < 0 ? true -> r2
+                                             | false -> (symat(buf, blen, q) == 14 ? true -> mulp(l2, r2)
+                                                                                 | false -> divp(l2, r2))))
+                              | false -> un0(buf, blen, lo, hi)))))
+
+un0(buf:I, blen:I, lo:I, hi:I) : I =
+  st = fold(lo, 0..14, (acc, j) ->
+         (i = j;
+          i < lo or i >= hi ? true -> acc
+          | false -> (acc == i and symat(buf, blen, i) == 13 ? true -> i + 1 | false -> acc)));
+  st >= hi ? true -> 0 - 6
+  | false -> (ng = remv(st - lo, 2);
+              sym0 = symat(buf, blen, st);
+              sym0 == 16 ? true ->
+                (cl = close_index(buf, blen, st, hi);
+                 cl != hi - 1 ? true -> 0 - 5
+                 | false -> (st + 1 >= hi - 1 ? true -> 0 - 4
+                             | false -> (r = ev1(buf, blen, st + 1, hi - 1);
+                                         r < 0 ? true -> r
+                                         | false -> (ng == 1 ? true -> negp(r) | false -> r))))
+              | false ->
+                (r = number_packet(buf, blen, st, hi);
+                 r < 0 ? true -> r
+                 | false -> (ng == 1 ? true -> negp(r) | false -> r)))
+
+# Expression evaluation, dependency level 1 (each recursive step shrinks the range by 2).
+ev1(buf:I, blen:I, lo:I, hi:I) : I =
+  lo >= hi ? true -> 0 - 6
+  | false -> (p = findop(buf, blen, lo, hi, 0);
+              p == 0 - 5 ? true -> 0 - 5
+              | false -> (p >= 0 ? true ->
+                  (l = ev2(buf, blen, lo, p);
+                   l < 0 ? true -> l
+                   | false -> (r = ev2(buf, blen, p + 1, hi);
+                               r < 0 ? true -> r
+                               | false -> (symat(buf, blen, p) == 12 ? true -> addp(l, r)
+                                                                   | false -> subp(l, r))))
+                | false -> (q = findop(buf, blen, lo, hi, 1);
+                            q == 0 - 5 ? true -> 0 - 5
+                            | false -> (q >= 0 ? true ->
+                                (l2 = ev2(buf, blen, lo, q);
+                                 l2 < 0 ? true -> l2
+                                 | false -> (r2 = ev2(buf, blen, q + 1, hi);
+                                             r2 < 0 ? true -> r2
+                                             | false -> (symat(buf, blen, q) == 14 ? true -> mulp(l2, r2)
+                                                                                 | false -> divp(l2, r2))))
+                              | false -> un1(buf, blen, lo, hi)))))
+
+un1(buf:I, blen:I, lo:I, hi:I) : I =
+  st = fold(lo, 0..14, (acc, j) ->
+         (i = j;
+          i < lo or i >= hi ? true -> acc
+          | false -> (acc == i and symat(buf, blen, i) == 13 ? true -> i + 1 | false -> acc)));
+  st >= hi ? true -> 0 - 6
+  | false -> (ng = remv(st - lo, 2);
+              sym0 = symat(buf, blen, st);
+              sym0 == 16 ? true ->
+                (cl = close_index(buf, blen, st, hi);
+                 cl != hi - 1 ? true -> 0 - 5
+                 | false -> (st + 1 >= hi - 1 ? true -> 0 - 4
+                             | false -> (r = ev2(buf, blen, st + 1, hi - 1);
+                                         r < 0 ? true -> r
+                                         | false -> (ng == 1 ? true -> negp(r) | false -> r))))
+              | false ->
+                (r = number_packet(buf, blen, st, hi);
+                 r < 0 ? true -> r
+                 | false -> (ng == 1 ? true -> negp(r) | false -> r)))
+
+# Expression evaluation, dependency level 2 (each recursive step shrinks the range by 2).
+ev2(buf:I, blen:I, lo:I, hi:I) : I =
+  lo >= hi ? true -> 0 - 6
+  | false -> (p = findop(buf, blen, lo, hi, 0);
+              p == 0 - 5 ? true -> 0 - 5
+              | false -> (p >= 0 ? true ->
+                  (l = ev3(buf, blen, lo, p);
+                   l < 0 ? true -> l
+                   | false -> (r = ev3(buf, blen, p + 1, hi);
+                               r < 0 ? true -> r
+                               | false -> (symat(buf, blen, p) == 12 ? true -> addp(l, r)
+                                                                   | false -> subp(l, r))))
+                | false -> (q = findop(buf, blen, lo, hi, 1);
+                            q == 0 - 5 ? true -> 0 - 5
+                            | false -> (q >= 0 ? true ->
+                                (l2 = ev3(buf, blen, lo, q);
+                                 l2 < 0 ? true -> l2
+                                 | false -> (r2 = ev3(buf, blen, q + 1, hi);
+                                             r2 < 0 ? true -> r2
+                                             | false -> (symat(buf, blen, q) == 14 ? true -> mulp(l2, r2)
+                                                                                 | false -> divp(l2, r2))))
+                              | false -> un2(buf, blen, lo, hi)))))
+
+un2(buf:I, blen:I, lo:I, hi:I) : I =
+  st = fold(lo, 0..14, (acc, j) ->
+         (i = j;
+          i < lo or i >= hi ? true -> acc
+          | false -> (acc == i and symat(buf, blen, i) == 13 ? true -> i + 1 | false -> acc)));
+  st >= hi ? true -> 0 - 6
+  | false -> (ng = remv(st - lo, 2);
+              sym0 = symat(buf, blen, st);
+              sym0 == 16 ? true ->
+                (cl = close_index(buf, blen, st, hi);
+                 cl != hi - 1 ? true -> 0 - 5
+                 | false -> (st + 1 >= hi - 1 ? true -> 0 - 4
+                             | false -> (r = ev3(buf, blen, st + 1, hi - 1);
+                                         r < 0 ? true -> r
+                                         | false -> (ng == 1 ? true -> negp(r) | false -> r))))
+              | false ->
+                (r = number_packet(buf, blen, st, hi);
+                 r < 0 ? true -> r
+                 | false -> (ng == 1 ? true -> negp(r) | false -> r)))
+
+# Expression evaluation, dependency level 3 (each recursive step shrinks the range by 2).
+ev3(buf:I, blen:I, lo:I, hi:I) : I =
+  lo >= hi ? true -> 0 - 6
+  | false -> (p = findop(buf, blen, lo, hi, 0);
+              p == 0 - 5 ? true -> 0 - 5
+              | false -> (p >= 0 ? true ->
+                  (l = ev4(buf, blen, lo, p);
+                   l < 0 ? true -> l
+                   | false -> (r = ev4(buf, blen, p + 1, hi);
+                               r < 0 ? true -> r
+                               | false -> (symat(buf, blen, p) == 12 ? true -> addp(l, r)
+                                                                   | false -> subp(l, r))))
+                | false -> (q = findop(buf, blen, lo, hi, 1);
+                            q == 0 - 5 ? true -> 0 - 5
+                            | false -> (q >= 0 ? true ->
+                                (l2 = ev4(buf, blen, lo, q);
+                                 l2 < 0 ? true -> l2
+                                 | false -> (r2 = ev4(buf, blen, q + 1, hi);
+                                             r2 < 0 ? true -> r2
+                                             | false -> (symat(buf, blen, q) == 14 ? true -> mulp(l2, r2)
+                                                                                 | false -> divp(l2, r2))))
+                              | false -> un3(buf, blen, lo, hi)))))
+
+un3(buf:I, blen:I, lo:I, hi:I) : I =
+  st = fold(lo, 0..14, (acc, j) ->
+         (i = j;
+          i < lo or i >= hi ? true -> acc
+          | false -> (acc == i and symat(buf, blen, i) == 13 ? true -> i + 1 | false -> acc)));
+  st >= hi ? true -> 0 - 6
+  | false -> (ng = remv(st - lo, 2);
+              sym0 = symat(buf, blen, st);
+              sym0 == 16 ? true ->
+                (cl = close_index(buf, blen, st, hi);
+                 cl != hi - 1 ? true -> 0 - 5
+                 | false -> (st + 1 >= hi - 1 ? true -> 0 - 4
+                             | false -> (r = ev4(buf, blen, st + 1, hi - 1);
+                                         r < 0 ? true -> r
+                                         | false -> (ng == 1 ? true -> negp(r) | false -> r))))
+              | false ->
+                (r = number_packet(buf, blen, st, hi);
+                 r < 0 ? true -> r
+                 | false -> (ng == 1 ? true -> negp(r) | false -> r)))
+
+# Expression evaluation, dependency level 4 (each recursive step shrinks the range by 2).
+ev4(buf:I, blen:I, lo:I, hi:I) : I =
+  lo >= hi ? true -> 0 - 6
+  | false -> (p = findop(buf, blen, lo, hi, 0);
+              p == 0 - 5 ? true -> 0 - 5
+              | false -> (p >= 0 ? true ->
+                  (l = ev5(buf, blen, lo, p);
+                   l < 0 ? true -> l
+                   | false -> (r = ev5(buf, blen, p + 1, hi);
+                               r < 0 ? true -> r
+                               | false -> (symat(buf, blen, p) == 12 ? true -> addp(l, r)
+                                                                   | false -> subp(l, r))))
+                | false -> (q = findop(buf, blen, lo, hi, 1);
+                            q == 0 - 5 ? true -> 0 - 5
+                            | false -> (q >= 0 ? true ->
+                                (l2 = ev5(buf, blen, lo, q);
+                                 l2 < 0 ? true -> l2
+                                 | false -> (r2 = ev5(buf, blen, q + 1, hi);
+                                             r2 < 0 ? true -> r2
+                                             | false -> (symat(buf, blen, q) == 14 ? true -> mulp(l2, r2)
+                                                                                 | false -> divp(l2, r2))))
+                              | false -> un4(buf, blen, lo, hi)))))
+
+un4(buf:I, blen:I, lo:I, hi:I) : I =
+  st = fold(lo, 0..14, (acc, j) ->
+         (i = j;
+          i < lo or i >= hi ? true -> acc
+          | false -> (acc == i and symat(buf, blen, i) == 13 ? true -> i + 1 | false -> acc)));
+  st >= hi ? true -> 0 - 6
+  | false -> (ng = remv(st - lo, 2);
+              sym0 = symat(buf, blen, st);
+              sym0 == 16 ? true ->
+                (cl = close_index(buf, blen, st, hi);
+                 cl != hi - 1 ? true -> 0 - 5
+                 | false -> (st + 1 >= hi - 1 ? true -> 0 - 4
+                             | false -> (r = ev5(buf, blen, st + 1, hi - 1);
+                                         r < 0 ? true -> r
+                                         | false -> (ng == 1 ? true -> negp(r) | false -> r))))
+              | false ->
+                (r = number_packet(buf, blen, st, hi);
+                 r < 0 ? true -> r
+                 | false -> (ng == 1 ? true -> negp(r) | false -> r)))
+
+# Expression evaluation, dependency level 5 (each recursive step shrinks the range by 2).
+ev5(buf:I, blen:I, lo:I, hi:I) : I =
+  lo >= hi ? true -> 0 - 6
+  | false -> (p = findop(buf, blen, lo, hi, 0);
+              p == 0 - 5 ? true -> 0 - 5
+              | false -> (p >= 0 ? true ->
+                  (l = ev6(buf, blen, lo, p);
+                   l < 0 ? true -> l
+                   | false -> (r = ev6(buf, blen, p + 1, hi);
+                               r < 0 ? true -> r
+                               | false -> (symat(buf, blen, p) == 12 ? true -> addp(l, r)
+                                                                   | false -> subp(l, r))))
+                | false -> (q = findop(buf, blen, lo, hi, 1);
+                            q == 0 - 5 ? true -> 0 - 5
+                            | false -> (q >= 0 ? true ->
+                                (l2 = ev6(buf, blen, lo, q);
+                                 l2 < 0 ? true -> l2
+                                 | false -> (r2 = ev6(buf, blen, q + 1, hi);
+                                             r2 < 0 ? true -> r2
+                                             | false -> (symat(buf, blen, q) == 14 ? true -> mulp(l2, r2)
+                                                                                 | false -> divp(l2, r2))))
+                              | false -> un5(buf, blen, lo, hi)))))
+
+un5(buf:I, blen:I, lo:I, hi:I) : I =
+  st = fold(lo, 0..14, (acc, j) ->
+         (i = j;
+          i < lo or i >= hi ? true -> acc
+          | false -> (acc == i and symat(buf, blen, i) == 13 ? true -> i + 1 | false -> acc)));
+  st >= hi ? true -> 0 - 6
+  | false -> (ng = remv(st - lo, 2);
+              sym0 = symat(buf, blen, st);
+              sym0 == 16 ? true ->
+                (cl = close_index(buf, blen, st, hi);
+                 cl != hi - 1 ? true -> 0 - 5
+                 | false -> (st + 1 >= hi - 1 ? true -> 0 - 4
+                             | false -> (r = ev6(buf, blen, st + 1, hi - 1);
+                                         r < 0 ? true -> r
+                                         | false -> (ng == 1 ? true -> negp(r) | false -> r))))
+              | false ->
+                (r = number_packet(buf, blen, st, hi);
+                 r < 0 ? true -> r
+                 | false -> (ng == 1 ? true -> negp(r) | false -> r)))
+
+# Expression evaluation, dependency level 6 (each recursive step shrinks the range by 2).
+ev6(buf:I, blen:I, lo:I, hi:I) : I =
+  lo >= hi ? true -> 0 - 6
+  | false -> (p = findop(buf, blen, lo, hi, 0);
+              p == 0 - 5 ? true -> 0 - 5
+              | false -> (p >= 0 ? true ->
+                  (l = ev7(buf, blen, lo, p);
+                   l < 0 ? true -> l
+                   | false -> (r = ev7(buf, blen, p + 1, hi);
+                               r < 0 ? true -> r
+                               | false -> (symat(buf, blen, p) == 12 ? true -> addp(l, r)
+                                                                   | false -> subp(l, r))))
+                | false -> (q = findop(buf, blen, lo, hi, 1);
+                            q == 0 - 5 ? true -> 0 - 5
+                            | false -> (q >= 0 ? true ->
+                                (l2 = ev7(buf, blen, lo, q);
+                                 l2 < 0 ? true -> l2
+                                 | false -> (r2 = ev7(buf, blen, q + 1, hi);
+                                             r2 < 0 ? true -> r2
+                                             | false -> (symat(buf, blen, q) == 14 ? true -> mulp(l2, r2)
+                                                                                 | false -> divp(l2, r2))))
+                              | false -> un6(buf, blen, lo, hi)))))
+
+un6(buf:I, blen:I, lo:I, hi:I) : I =
+  st = fold(lo, 0..14, (acc, j) ->
+         (i = j;
+          i < lo or i >= hi ? true -> acc
+          | false -> (acc == i and symat(buf, blen, i) == 13 ? true -> i + 1 | false -> acc)));
+  st >= hi ? true -> 0 - 6
+  | false -> (ng = remv(st - lo, 2);
+              sym0 = symat(buf, blen, st);
+              sym0 == 16 ? true ->
+                (cl = close_index(buf, blen, st, hi);
+                 cl != hi - 1 ? true -> 0 - 5
+                 | false -> (st + 1 >= hi - 1 ? true -> 0 - 4
+                             | false -> (r = ev7(buf, blen, st + 1, hi - 1);
+                                         r < 0 ? true -> r
+                                         | false -> (ng == 1 ? true -> negp(r) | false -> r))))
+              | false ->
+                (r = number_packet(buf, blen, st, hi);
+                 r < 0 ? true -> r
+                 | false -> (ng == 1 ? true -> negp(r) | false -> r)))
+
+# Expression evaluation, dependency level 7 (each recursive step shrinks the range by 2).
+ev7(buf:I, blen:I, lo:I, hi:I) : I =
+  lo >= hi ? true -> 0 - 6
+  | false -> (p = findop(buf, blen, lo, hi, 0);
+              p == 0 - 5 ? true -> 0 - 5
+              | false -> (p >= 0 ? true ->
+                  (l = ev8(buf, blen, lo, p);
+                   l < 0 ? true -> l
+                   | false -> (r = ev8(buf, blen, p + 1, hi);
+                               r < 0 ? true -> r
+                               | false -> (symat(buf, blen, p) == 12 ? true -> addp(l, r)
+                                                                   | false -> subp(l, r))))
+                | false -> (q = findop(buf, blen, lo, hi, 1);
+                            q == 0 - 5 ? true -> 0 - 5
+                            | false -> (q >= 0 ? true ->
+                                (l2 = ev8(buf, blen, lo, q);
+                                 l2 < 0 ? true -> l2
+                                 | false -> (r2 = ev8(buf, blen, q + 1, hi);
+                                             r2 < 0 ? true -> r2
+                                             | false -> (symat(buf, blen, q) == 14 ? true -> mulp(l2, r2)
+                                                                                 | false -> divp(l2, r2))))
+                              | false -> un7(buf, blen, lo, hi)))))
+
+un7(buf:I, blen:I, lo:I, hi:I) : I =
+  st = fold(lo, 0..14, (acc, j) ->
+         (i = j;
+          i < lo or i >= hi ? true -> acc
+          | false -> (acc == i and symat(buf, blen, i) == 13 ? true -> i + 1 | false -> acc)));
+  st >= hi ? true -> 0 - 6
+  | false -> (ng = remv(st - lo, 2);
+              sym0 = symat(buf, blen, st);
+              sym0 == 16 ? true ->
+                (cl = close_index(buf, blen, st, hi);
+                 cl != hi - 1 ? true -> 0 - 5
+                 | false -> (st + 1 >= hi - 1 ? true -> 0 - 4
+                             | false -> (r = ev8(buf, blen, st + 1, hi - 1);
+                                         r < 0 ? true -> r
+                                         | false -> (ng == 1 ? true -> negp(r) | false -> r))))
+              | false ->
+                (r = number_packet(buf, blen, st, hi);
+                 r < 0 ? true -> r
+                 | false -> (ng == 1 ? true -> negp(r) | false -> r)))
+
+# Expression evaluation, dependency level 8 (each recursive step shrinks the range by 2).
+ev8(buf:I, blen:I, lo:I, hi:I) : I =
+  lo >= hi ? true -> 0 - 6
+  | false -> (p = findop(buf, blen, lo, hi, 0);
+              p == 0 - 5 ? true -> 0 - 5
+              | false -> (p >= 0 ? true ->
+                  (l = ev9(buf, blen, lo, p);
+                   l < 0 ? true -> l
+                   | false -> (r = ev9(buf, blen, p + 1, hi);
+                               r < 0 ? true -> r
+                               | false -> (symat(buf, blen, p) == 12 ? true -> addp(l, r)
+                                                                   | false -> subp(l, r))))
+                | false -> (q = findop(buf, blen, lo, hi, 1);
+                            q == 0 - 5 ? true -> 0 - 5
+                            | false -> (q >= 0 ? true ->
+                                (l2 = ev9(buf, blen, lo, q);
+                                 l2 < 0 ? true -> l2
+                                 | false -> (r2 = ev9(buf, blen, q + 1, hi);
+                                             r2 < 0 ? true -> r2
+                                             | false -> (symat(buf, blen, q) == 14 ? true -> mulp(l2, r2)
+                                                                                 | false -> divp(l2, r2))))
+                              | false -> un8(buf, blen, lo, hi)))))
+
+un8(buf:I, blen:I, lo:I, hi:I) : I =
+  st = fold(lo, 0..14, (acc, j) ->
+         (i = j;
+          i < lo or i >= hi ? true -> acc
+          | false -> (acc == i and symat(buf, blen, i) == 13 ? true -> i + 1 | false -> acc)));
+  st >= hi ? true -> 0 - 6
+  | false -> (ng = remv(st - lo, 2);
+              sym0 = symat(buf, blen, st);
+              sym0 == 16 ? true ->
+                (cl = close_index(buf, blen, st, hi);
+                 cl != hi - 1 ? true -> 0 - 5
+                 | false -> (st + 1 >= hi - 1 ? true -> 0 - 4
+                             | false -> (r = ev9(buf, blen, st + 1, hi - 1);
+                                         r < 0 ? true -> r
+                                         | false -> (ng == 1 ? true -> negp(r) | false -> r))))
+              | false ->
+                (r = number_packet(buf, blen, st, hi);
+                 r < 0 ? true -> r
+                 | false -> (ng == 1 ? true -> negp(r) | false -> r)))
+
+# Expression evaluation, dependency level 9 (each recursive step shrinks the range by 2).
+ev9(buf:I, blen:I, lo:I, hi:I) : I =
+  lo >= hi ? true -> 0 - 6
+  | false -> (p = findop(buf, blen, lo, hi, 0);
+              p == 0 - 5 ? true -> 0 - 5
+              | false -> (p >= 0 ? true ->
+                  (l = evx(buf, blen, lo, p);
+                   l < 0 ? true -> l
+                   | false -> (r = evx(buf, blen, p + 1, hi);
+                               r < 0 ? true -> r
+                               | false -> (symat(buf, blen, p) == 12 ? true -> addp(l, r)
+                                                                   | false -> subp(l, r))))
+                | false -> (q = findop(buf, blen, lo, hi, 1);
+                            q == 0 - 5 ? true -> 0 - 5
+                            | false -> (q >= 0 ? true ->
+                                (l2 = evx(buf, blen, lo, q);
+                                 l2 < 0 ? true -> l2
+                                 | false -> (r2 = evx(buf, blen, q + 1, hi);
+                                             r2 < 0 ? true -> r2
+                                             | false -> (symat(buf, blen, q) == 14 ? true -> mulp(l2, r2)
+                                                                                 | false -> divp(l2, r2))))
+                              | false -> un9(buf, blen, lo, hi)))))
+
+un9(buf:I, blen:I, lo:I, hi:I) : I =
+  st = fold(lo, 0..14, (acc, j) ->
+         (i = j;
+          i < lo or i >= hi ? true -> acc
+          | false -> (acc == i and symat(buf, blen, i) == 13 ? true -> i + 1 | false -> acc)));
+  st >= hi ? true -> 0 - 6
+  | false -> (ng = remv(st - lo, 2);
+              sym0 = symat(buf, blen, st);
+              sym0 == 16 ? true ->
+                (cl = close_index(buf, blen, st, hi);
+                 cl != hi - 1 ? true -> 0 - 5
+                 | false -> (st + 1 >= hi - 1 ? true -> 0 - 4
+                             | false -> (r = evx(buf, blen, st + 1, hi - 1);
+                                         r < 0 ? true -> r
+                                         | false -> (ng == 1 ? true -> negp(r) | false -> r))))
+              | false ->
+                (r = number_packet(buf, blen, st, hi);
+                 r < 0 ? true -> r
+                 | false -> (ng == 1 ? true -> negp(r) | false -> r)))
+
+# Unreachable terminal level: the buffer holds at most 15 symbols and every level shrinks it by
+# at least 2, so evaluation finishes by level 7.
+evx(buf:I, blen:I, lo:I, hi:I) : I = 0 - 6
+
+evaluate_buffer(buf:I) : I =
+  blen = digits18(buf);
+  blen <= 0 ? true -> 0 - 4
+  | false -> ev0(buf, blen, 0, blen)
+
+# ---- state encoding, keys and display ------------------------------------------------------
+
+to_state(p:I) : I = p < 0 ? true -> p | false -> 0 - (p + 16)
+
+keysym(k:I) : I =
+  k >= 0 and k <= 9 ? true -> k + 1
+  | false -> (k == 10 ? true -> 11
+              | false -> (k == 11 ? true -> 12
+                          | false -> (k == 12 ? true -> 13
+                                      | false -> (k == 13 ? true -> 14
+                                                  | false -> (k == 14 ? true -> 15
+                                                              | false -> (k == 15 ? true -> 16
+                                                                          | false -> (k == 16 ? true -> 17 | false -> 0)))))))
+
+# Append a symbol when the buffer holds fewer than 15 symbols.
+append_sym(buf:I, sym:I) : I =
+  buf < 374813367582081024 and sym > 0 ? true -> buf * 18 + sym | false -> buf
+
+export value_limit() : I = 1000000000
+export max_digits() : N = 18
+export max_places() : N = 9
+export empty() : I = 0
+
+export is_result(s:I) : B = s <= 0 - 18
+export error_of(s:I) : I = (s <= 0 - 1 and s >= 0 - 6) ? true -> 0 - s | false -> 0
+export num_of(s:I) : I = s <= 0 - 18 ? true -> p_num(0 - s - 16) | false -> 0
+export den_of(s:I) : I = s <= 0 - 18 ? true -> p_den(0 - s - 16) | false -> 1
+
+export key(s:I, k:I) : I =
+  k == 18 ? true -> 0
+  | false -> (k == 19 ? true -> (s >= 0 ? true -> quot(s, 18) | false -> 0)
+              | false -> (k == 17 ? true -> (s >= 0 ? true -> to_state(evaluate_buffer(s)) | false -> s)
+                          | false -> (s >= 0 ? true -> append_sym(s, keysym(k))
+                                      | false -> (((k >= 0 and k <= 10) or k == 12 or k == 15)
+                                                  ? true -> append_sym(0, keysym(k))
+                                                  | false -> s))))
+
+char_of_sym(sym:I) : I =
+  sym >= 1 and sym <= 10 ? true -> 47 + sym
+  | false -> (sym == 11 ? true -> 46
+              | false -> (sym == 12 ? true -> 43
+                          | false -> (sym == 13 ? true -> 45
+                                      | false -> (sym == 14 ? true -> 42
+                                                  | false -> (sym == 15 ? true -> 47
+                                                              | false -> (sym == 16 ? true -> 40
+                                                                          | false -> (sym == 17 ? true -> 41 | false -> 0)))))))
+
+ip_digits(n:I) : I =
+  n < 10 ? true -> 1
+  | false -> (n < 100 ? true -> 2
+              | false -> (n < 1000 ? true -> 3
+                          | false -> (n < 10000 ? true -> 4
+                                      | false -> (n < 100000 ? true -> 5
+                                                  | false -> (n < 1000000 ? true -> 6
+                                                              | false -> (n < 10000000 ? true -> 7
+                                                                          | false -> (n < 100000000 ? true -> 8
+                                                                                      | false -> (n < 1000000000 ? true -> 9 | false -> 10))))))))
+
+# Rounded scaled integer q = floor((2 * |num| * 10^9 + den) / (2 * den)), half away from zero.
+res_q(s:I) : I =
+  p = 0 - s - 16;
+  quot(2 * p_mag(p) * 1000000000 + p_den(p), 2 * p_den(p))
+
+res_neg_flag(s:I) : I =
+  p = 0 - s - 16;
+  q = res_q(s);
+  p_num(p) < 0 and q != 0 ? true -> 1 | false -> 0
+
+# Trailing-zero trim of a 9-digit fraction: packs trimmed value * 32 + kept digit count.
+
+# Trailing-zero trim of a 9-digit fraction: packs trimmed value * 32 + kept digit count.
+trim_pack(fp:I) : I =
+  fold(fp * 32 + 9, 0..9, (a, k) ->
+    (t = quot(a, 32);
+     d = remv(a, 32);
+     (d == 0 or t == 0 or remv(t, 10) != 0) ? true -> a
+     | false -> quot(t, 10) * 32 + (d - 1)))
+
+export display_len(s:I) : I =
+  s >= 0 ? true -> (digits18(s) <= 0 ? true -> 1 | false -> digits18(s))
+  | false -> (s <= 0 - 18 ? true -> (q = res_q(s);
+                                     ip = quot(q, 1000000000);
+                                     fp = remv(q, 1000000000);
+                                     ng = res_neg_flag(s);
+                                     ig = ip_digits(ip);
+                                     fp == 0 ? true -> ng + ig
+                                     | false -> ng + ig + 1 + remv(trim_pack(fp), 32))
+              | false -> 5)
+
+edit_char(s:I, i:I) : I =
+  L = digits18(s);
+  L <= 0 ? true -> (i == 0 ? true -> 48 | false -> 0)
+  | false -> (i < L ? true -> char_of_sym(symat(s, L, i)) | false -> 0)
+
+res_char(s:I, i:I) : I =
+  q = res_q(s);
+  ip = quot(q, 1000000000);
+  fp = remv(q, 1000000000);
+  ng = res_neg_flag(s);
+  ig = ip_digits(ip);
+  tpk = trim_pack(fp);
+  tfp = quot(tpk, 32);
+  tfd = remv(tpk, 32);
+  i < ng ? true -> 45
+  | false -> (i0 = i - ng;
+              i0 < ig ? true -> 48 + remv(quot(ip, power10(ig - 1 - i0)), 10)
+              | false -> (j = i0 - ig;
+                          fp == 0 ? true -> 0
+                          | false -> (j == 0 ? true -> 46
+                                      | false -> (f = j - 1;
+                                                  f >= tfd ? true -> 0
+                                                  | false -> 48 + remv(quot(tfp, power10(tfd - 1 - f)), 10)))))
+
+err_char(i:I) : I =
+  i == 0 ? true -> 69
+  | false -> (i == 1 ? true -> 114
+              | false -> (i == 2 ? true -> 114
+                          | false -> (i == 3 ? true -> 111
+                                      | false -> (i == 4 ? true -> 114 | false -> 0))))
+
+export display_char(s:I, i:I) : I =
+  i < 0 ? true -> 0
+  | false -> (s >= 0 ? true -> edit_char(s, i)
+              | false -> (s <= 0 - 18 ? true -> res_char(s, i) | false -> err_char(i)))
