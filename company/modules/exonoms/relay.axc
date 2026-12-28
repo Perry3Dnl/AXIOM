@@ -180,3 +180,26 @@ export wait(headers:Seq[N]) : N =
   ls = [low(l) | l <- lines(headers)];
   vs = [fold(0, [c - 48 | c <- after(l, 12), c >= 48, c <= 57], (a, d) -> a * 10 + (d as N)) | l <- ls, begins(l, "retry-after:"), len(l) < 24];
   first(vs, 0)
+
+# ============================================================== more than one error for each request
+# The line number the checker gives for file f ("f: line 12:3: ..."), or 0.
+export errorline(says:Seq[N], f:Seq[N]) : N =
+  p = f ++ tb(": line ");
+  ns = [l | l <- lines(says), startsw(l, p)];
+  len(ns) < 1 ? true -> 0 | false ->
+  (t = after(line(ns, 0), len(p));
+   e = first([i | i <- 0..len(t) - 1, t[i] < 48 or t[i] > 57], len(t));
+   e > 9 ? true -> 0 | false -> fold(0, slice(t, 0, e), (n, c) -> n * 10 + (c >= 48 ? true -> c - 48 | false -> 0)))
+# The file with the definition that holds line n (from 1) made empty, so that every other line keeps
+# its number, and the name of that definition: [] when no definition holds it.
+export Rest = {name:Seq[N], out:Seq[Seq[N]]}
+export without(fl:Seq[Seq[N]], n:N) : Rest =
+  ds = [i | i <- 0..len(fl) - 1, i < n, len(name(fl[i])) > 0];
+  len(ds) < 1 ? true -> {name: [], out: fl} | false ->
+  (d = last0(ds); e = stop(fl, d);
+   n > e ? true -> {name: [], out: fl} | false ->
+   {name: name(line(fl, d)), out: [(i >= d and i < e ? true -> [] | false -> fl[i]) | i <- 0..len(fl) - 1]})
+last0(ns:Seq[N]) : N = len(ns) < 1 ? true -> 0 | false -> ns[len(ns) - 1]
+# Does this text name w, as a word of its own?
+export mentions(bs:Seq[N], w:Seq[N]) : B =
+  len(w) > 0 and len([i | i <- 0..len(bs) - len(w), at(bs, i) == at(w, 0), slice(bs, i, i + len(w)) == w, i == 0 or not letter(at(bs, (i > 0 ? true -> i - 1 | false -> 0))), not letter(at(bs, i + len(w)))]) > 0

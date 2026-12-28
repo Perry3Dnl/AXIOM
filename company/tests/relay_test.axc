@@ -1,6 +1,6 @@
 # exonoms.relay: reading a model's answer, putting its change into a file, and the errors of providers.
 t => axiom.test#fffa9012b3381fdb >Out
-r => exonoms.relay#4a9410bd7a505c2b
+r => exonoms.relay#b568ffcf8d6abcd5
 
 tb(s:Text) = enc(Utf8, s)
 txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
@@ -41,4 +41,8 @@ main = t.report("exonoms.relay", [
   t.eq_text("a refused first request is", r.issue(404, tb("no model"), false, false), "configuration"),
   t.eq_text("a server error", r.issue(502, [], false, false), "transient"),
   t.eq_int("how long to wait", r.wait(tb("HTTP/2 429\nRetry-After: 37 \n")), 37),
+  t.eq_int("the line of an error", r.errorline(tb("a\nx.axc: line 12:3: expected\n"), tb("x.axc")), 12),
+  t.eq_int("an error in another file", r.errorline(tb("y.axc: line 12:3: expected\n"), tb("x.axc")), 0),
+  t.eq_text("a definition left out", (w = r.without(file(), 8); txt(w.name ++ r.text(w.out))), "inc# about\nt => axiom.text#0123456789abcdef\n\n# ===== part\n# adds one\n\n\n\n\nold() = 1\n\n# runs\nmain = >Out \"x\"\n"),
+  t.is_true("a word of its own", r.mentions(tb("unknown name inc(x)"), tb("inc")) and not r.mentions(tb("since"), tb("inc"))),
   t.eq_int("no waiting time given", r.wait(tb("HTTP/2 429\n")), 0)])

@@ -27,7 +27,7 @@
 # It prints "status PHASE" lines and at the end: spent CENTS, tokens N, requests N, looks N, changes N,
 # failed N, issue WORD, detail TEXT, exit N. The result is dir/out/result.txt, as every worker writes it.
 c => exonoms.company#ddc54318ba5b95c0
-r => exonoms.relay#4a9410bd7a505c2b
+r => exonoms.relay#b568ffcf8d6abcd5
 
 tb(t:Text) = enc(Utf8, t)
 txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
@@ -139,7 +139,7 @@ Made = {files:Seq[Seq[N]], bad:Seq[N]}
 other() : Seq[Text] = [".py", ".sh", ".js", ".mjs", ".ts", ".c", ".h", ".cpp", ".rs", ".go", ".java", ".kt", ".rb", ".pl", ".lua", ".cs", ".php", ".swift"]
 text(u:Run, f:Seq[N]) : Seq[N] !Io !Deny !Parse !Range @Proc = (p = tool(u, 30, ["cat", txt(f)], ""); p.exit == 0 ? true -> tb(p.out) | false -> [])
 write(u:Run, f:Seq[N], bs:Seq[N]) : B !Io !Deny !Parse !Range @Proc =
-  d = tool(u, 30, ["bash", "-c", "mkdir -p \"$(dirname \"$1\")\" && cat > \"$1\"", "write", txt(f)], txt(bs));
+  d = tool(u, 30, ["bash", "-c", "rm -rf /work/more; mkdir -p \"$(dirname \"$1\")\" && cat > \"$1\"", "write", txt(f)], txt(bs));
   d.exit == 0
 oops(m:Made, v:r.Move, why:Seq[N]) : Made = {files: m.files, bad: m.bad ++ tb(v.k ++ " ") ++ v.arg ++ tb(" was not done: ") ++ why ++ [10]}
 edit(u:Run, m:Made, v:r.Move) : Made !Io !Deny !Parse !Range @Proc =
@@ -219,6 +219,28 @@ before(u:Run, k:Check, tests:B) : Check !Io !Deny !Parse !Range @Proc =
     p = tool(u, 420, ["env", "-C", "/work/base"] ++ cmd ++ roots(k.file) ++ [txt(k.file)], "");
     same = p.exit != 0 and not finishes([b | b <- said(p), b != 10], ": no 'main' definition");
     same ? true -> {file: k.file, ok: true, says: tb("(this one failed before the change too)")} | false -> k))
+# The checker stops at its first error, and an answer for each error is a waste of answers. So the line
+# itself is shown, and the rest of the file is checked too, with the refused definition left out, up to
+# 7 errors in all. What then only says that a left-out definition is missing is not shown.
+lineof(u:Run, f:Seq[N], n:N) : Seq[N] = (ls = r.lines(text(u, f)); n < 1 or n > len(ls) ? true -> [] | false -> tb("  that line: ") ++ slice(ls[n - 1], 0, 300) ++ [10])
+More = {ls:Seq[Seq[N]], gone:Seq[Seq[N]], says:Seq[N], n:N, end:B}
+another(u:Run, f:Seq[N], m:More) : More !Io !Deny !Parse !Range @Proc =
+  x = r.without(m.ls, m.n);
+  copy = tb("/work/more/") ++ f;
+  len(x.name) < 1 or len(m.gone) > 6 ? true -> {ls: m.ls, gone: m.gone, says: m.says, n: 0, end: true} | false ->
+  (w = tool(u, 30, ["bash", "-c", "rm -rf /work/more; mkdir -p \"$(dirname \"$1\")\" && cat > \"$1\"", "copy", txt(copy)], txt(r.text(x.out)));
+   prog = len([1 | l <- x.out, r.name(l) == tb("main")]) > 0;
+   p = tool(u, 120, [bin("axcheck")] ++ (prog ? true -> [] | false -> ["--interface"]) ++ ["--path=/work/more/" ++ txt(upto(f, 47)), "--path=/work/more/compiler/modules"] ++ roots(f) ++ [txt(copy)], "");
+   s = said(p);
+   n = p.exit == 0 ? true -> 0 | false -> r.errorline(s, copy);
+   gone = m.gone ++ [x.name];
+   n == 0 ? true -> {ls: x.out, gone: gone, says: m.says, n: 0, end: true} | false ->
+   (len([1 | g <- gone, r.mentions(s, g)]) > 0 ? true -> {ls: x.out, gone: gone, says: m.says, n: n, end: false} | false ->
+   {ls: x.out, gone: gone, says: m.says ++ tb("and also:\n") ++ cutend([b | l <- r.lines(s), len(l) > 0, b <- (begins(l, "/work/more/") ? true -> slice(l, 11, len(l)) | false -> l) ++ [10]], 1200) ++ lineof(u, f, n), n: n, end: false}))
+allerrors(u:Run, k:Check) : Seq[N] !Io !Deny !Parse !Range !Bound @Proc =
+  n = r.errorline(k.says, k.file);
+  n == 0 ? true -> k.says | false ->
+  until(m -> m.end, m -> another(u, k.file, m), {ls: r.lines(text(u, k.file)), gone: ([] : Seq[Seq[N]]), says: middle(k.says, 1800) ++ lineof(u, k.file, n), n: n, end: false}, 9).says
 Judged = {ok:B, n:N, tests:N, says:Seq[N], first:Seq[N]}
 judge(u:Run) : Judged !Io !Deny !Parse !Range !Oob !Bound @Proc =
   fs = [f | f <- changed(u), finishes(f, ".axc")];
@@ -228,9 +250,12 @@ judge(u:Run) : Judged !Io !Deny !Parse !Range !Oob !Bound @Proc =
   cs = [before(u, pinned(u, f, 3), false) | f <- there];
   good = len([1 | k <- cs, not k.ok]) == 0;
   ts = good ? true -> [before(u, test(u, f), true) | f <- testsof(u, there)] | false -> [];
-  bad = [k | k <- cs ++ ts, not k.ok];
+  bad0 = [k | k <- cs ++ ts, not k.ok];
+  # A test that only repeats the error of the module it uses says nothing new.
+  own = [k | k <- bad0, r.errorline(k.says, k.file) > 0];
+  bad = good or len(own) < 1 ? true -> bad0 | false -> own;
   {ok: len(bad) == 0, n: len(cs), tests: len(ts), first: (len(bad) < 1 ? true -> [] | false -> slice(bad[0].says, 0, 160)),
-   says: [b | k <- slice(bad, 0, 4), b <- k.file ++ tb(":\n") ++ middle(k.says, 2200) ++ [10]] ++ (len(bad) > 4 ? true -> tb("and " ++ enc(Dec, len(bad) - 4) ++ " more files\n") | false -> [])}
+   says: [b | k <- slice(bad, 0, 4), b <- k.file ++ tb(":\n") ++ middle(allerrors(u, k), 5000) ++ [10]] ++ (len(bad) > 4 ? true -> tb("and " ++ enc(Dec, len(bad) - 4) ++ " more files\n") | false -> [])}
 
 # ============================================================== one request
 Answer = {text:Seq[N], cut:B, tokens:N, nanos:N, issue:Text, detail:Text}
