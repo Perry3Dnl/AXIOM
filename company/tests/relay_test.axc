@@ -1,0 +1,48 @@
+# exonoms.relay: reading a model's answer, putting its change into a file, and the errors of providers.
+t => axiom.test#fffa9012b3381fdb >Out
+r => exonoms.relay#b568ffcf8d6abcd5
+
+tb(s:Text) = enc(Utf8, s)
+txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
+kinds(s:Text) = join([m.k | m <- r.moves(tb(s))], " ")
+one(s:Text) = r.moves(tb(s))[0]
+file() = r.lines(tb("# about\nt => axiom.text#0123456789abcdef\n\n# ===== part\n# adds one\ninc(n:N) : N =\n  m = n + 1;\n\n  m\nold() = 1\n\n# runs\nmain = >Out \"x\"\n"))
+def(b:Text) = txt(r.text(r.define(file(), r.lines(tb(b))).out))
+chg(a:Text, b:Text) = r.change(file(), r.lines(tb(a)), r.lines(tb(b)))
+
+main = t.report("exonoms.relay", [
+  t.eq_text("many moves in one answer", kinds("I will look.\nLOOK sort\nREAD a.md 1 20\n- RUN ls\nNOTE keep this\nLOOKING good\nDONE\n<<<\nevidence: 1: RUN it\nLOOK no\n>>>\n"), "LOOK READ RUN NOTE DONE"),
+  t.eq_text("the argument, without marks", txt(one("**LOOK** `a/b.axc:f`").arg), "a/b.axc:f"),
+  t.eq_text("a whole answer inside a fence", kinds("```\nLOOK a\nDEF x.axc\n<<<\nf() = 1\n>>>\n```"), "LOOK DEF"),
+  t.eq_text("a block in a fence instead of marks", txt(r.text(one("DEF x.axc\n```axiom\nf() = 1\n```").new)), "f() = 1\n"),
+  t.eq_text("a fence inside the marks", txt(r.text(one("DEF x.axc\n<<<\n```\nf() = 1\n```\n>>>").new)), "f() = 1\n"),
+  t.eq_int("a block closed with two marks", len(r.moves(tb("DEF x.axc\n<<<\nf() = 1\n>>\nNEW y.axc\n<<<\ng() = 1\n>>>\nDONE"))), 3),
+  t.eq_int("a block that was not closed ends at the next", len(r.moves(tb("DEF x.axc\n<<<\nf() = 1\nNEW y.axc\n<<<\ng() = 1\n>>>\nDONE"))), 3),
+  t.is_false("a block that was cut off", one("DEF x.axc\n<<<\nf() = 1").shut),
+  t.is_false("a change without its middle line", one("CHANGE x.axc\n<<<\na\n>>>").shut),
+  t.is_false("a change without a block", one("CHANGE x.axc\nLOOK a").shut),
+  t.eq_text("old and new lines", (m = one("CHANGE x.axc\n<<<\na\n  b\n===\nc\n>>>"); txt(r.text(m.old) ++ r.text(m.new))), "a\n  b\nc\n"),
+  t.eq_text("a change", txt(r.text(chg("old() = 1  ", "old() = 2").out)), "# about\nt => axiom.text#0123456789abcdef\n\n# ===== part\n# adds one\ninc(n:N) : N =\n  m = n + 1;\n\n  m\nold() = 2\n\n# runs\nmain = >Out \"x\"\n"),
+  t.is_true("a change with other indentation", chg("m = n + 1;", "  m = n + 2;").ok),
+  t.is_false("old lines that are not there", chg("nothing", "x").ok),
+  t.is_true("says what stands there", r.contains(chg("old() = 1\nmore", "x").why, tb("near line 10"))),
+  t.is_false("no old lines", chg("\n", "x").ok),
+  t.eq_text("a definition takes the place of the old one", def("inc(n:N) : N = n + 5"), "# about\nt => axiom.text#0123456789abcdef\n\n# ===== part\n# adds one\ninc(n:N) : N = n + 5\nold() = 1\n\n# runs\nmain = >Out \"x\"\n"),
+  t.eq_text("with its notes when it brings new ones", def("# adds five\ninc(n:N) : N = n + 5"), "# about\nt => axiom.text#0123456789abcdef\n\n# ===== part\n# adds five\ninc(n:N) : N = n + 5\nold() = 1\n\n# runs\nmain = >Out \"x\"\n"),
+  t.eq_text("a new definition stands before main, a header with the others", def("s => axiom.stats\nnew() = 3\nold() = 9"), "# about\nt => axiom.text#0123456789abcdef\ns => axiom.stats\n\n# ===== part\n# adds one\ninc(n:N) : N =\n  m = n + 1;\n\n  m\nold() = 9\n\nnew() = 3\n# runs\nmain = >Out \"x\"\n"),
+  t.is_false("loose lines are no definition", r.define(file(), r.lines(tb("  m = 1;"))).ok),
+  t.eq_text("the header the checker gives", txt(r.text(r.rightheader(tb("a: line 1\nReplace the header with:\nt => axiom.text#aa >Out\ns => b.c#dd\n")))), "t => axiom.text#aa >Out\ns => b.c#dd\n"),
+  t.eq_text("goes into the file", txt(r.text(slice(r.withheader(file(), [tb("t => axiom.text#ff")]), 0, 3))), "# about\nt => axiom.text#ff\n"),
+  t.eq_text("files and modules a task names", txt(r.text(r.named(tb("Fix core/x.axc:f, see `axiom.stats` (core/x.axc:f). E.g. 3.")))), "core/x.axc:f\naxiom.stats\n"),
+  t.eq_text("no credit", r.issue(429, tb("{\"error\":\"Insufficient balance\"}"), false, true), "credits"),
+  t.eq_text("Gemini's limit is always a limit", r.issue(429, tb("check your billing"), true, true), "rate_limit"),
+  t.eq_text("too many requests", r.issue(429, tb("free_daily_pace"), false, true), "rate_limit"),
+  t.eq_text("a refused request later on is not the setup", r.issue(400, tb("too long"), false, true), "transient"),
+  t.eq_text("a refused first request is", r.issue(404, tb("no model"), false, false), "configuration"),
+  t.eq_text("a server error", r.issue(502, [], false, false), "transient"),
+  t.eq_int("how long to wait", r.wait(tb("HTTP/2 429\nRetry-After: 37 \n")), 37),
+  t.eq_int("the line of an error", r.errorline(tb("a\nx.axc: line 12:3: expected\n"), tb("x.axc")), 12),
+  t.eq_int("an error in another file", r.errorline(tb("y.axc: line 12:3: expected\n"), tb("x.axc")), 0),
+  t.eq_text("a definition left out", (w = r.without(file(), 8); txt(w.name ++ r.text(w.out))), "inc# about\nt => axiom.text#0123456789abcdef\n\n# ===== part\n# adds one\n\n\n\n\nold() = 1\n\n# runs\nmain = >Out \"x\"\n"),
+  t.is_true("a word of its own", r.mentions(tb("unknown name inc(x)"), tb("inc")) and not r.mentions(tb("since"), tb("inc"))),
+  t.eq_int("no waiting time given", r.wait(tb("HTTP/2 429\n")), 0)])
