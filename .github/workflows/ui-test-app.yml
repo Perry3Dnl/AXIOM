@@ -10,6 +10,17 @@ on:
       - 'compiler/modules/axiom/game/android.axc'
       - 'ui/platforms/android-native/package.sh'
       - '.github/workflows/ui-test-app.yml'
+  # Changes come from our own server (docs/CODE_STORE.md): main is copied here after its tests there.
+  push:
+    branches: [main]
+    paths:
+      - 'ui/axui/**'
+      - 'ui/apps/**'
+      - 'ui/themes/**'
+      - 'core/native/self/axs.axc'
+      - 'compiler/modules/axiom/game/android.axc'
+      - 'ui/platforms/android-native/package.sh'
+      - '.github/workflows/ui-test-app.yml'
   workflow_dispatch:
     inputs:
       publish:
@@ -26,7 +37,7 @@ jobs:
     # Cheap host checks on every matching PR push; no SDK, emulator or artifacts.
     # Not on dispatch or on the 'platform' label event: the packaging job repeats these steps then.
     # A 'device'-labelled PR runs its own focused job (android-device.yml) instead.
-    if: github.event_name == 'pull_request' && github.event.action != 'labeled' && !contains(github.event.pull_request.labels.*.name, 'device')
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'labeled' && !contains(github.event.pull_request.labels.*.name, 'device'))
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:

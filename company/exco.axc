@@ -1369,7 +1369,7 @@ dashitem(st:St, pv:Seq[PV], i:Seq[c.Field]) : Seq[N] =
      el("span", "work-title", ht("<b>") ++ esc(id) ++ ht("</b> ") ++ esc(c.get(i, "title")) ++ ht(" <span class=\"prio") ++ (v >= 70 ? true -> ht(" prio-high") | false -> (v < 30 ? true -> ht(" prio-low") | false -> [])) ++ ht("\" title=\"") ++ esc(len(c.get(i, "priority")) < 1 ? true -> tb("not scored yet") | false -> c.get(i, "priority_reason")) ++ ht("\">priority ") ++ c.num(v) ++ ht("</span>")) ++ badge(s) ++
      el("span", "work-meter", meter(checked, n, "Verified acceptance conditions") ++ el("small", "", c.num(checked) ++ tb("/") ++ c.num(n) ++ tb(" verified"))) ) ++
      el("p", "muted", ht("Session ceiling: ") ++ c.num(costof(i)) ++ ht(" cents · ") ++ c.num(len(ks)) ++ ht(" contributions")) ++
-     (c.get(i, "pr_state") == tb("merged") ? true -> el("div", "acc", ht("on AXIOM main (pull request ") ++ esc(c.get(i, "pr")) ++ ht(")")) | false ->
+     (c.get(i, "pr_state") == tb("merged") ? true -> el("div", "acc", ht("on AXIOM main") ++ (len(c.get(i, "pr")) > 0 ? true -> ht(" (pull request ") ++ esc(c.get(i, "pr")) ++ ht(")") | false -> [])) | false ->
        (offmain(st, i) ? true -> el("div", "warn", ht("checked, but not on AXIOM main: ") ++ esc(c.get(i, "pr_state")) ++ (len(c.get(i, "pr")) > 0 ? true -> ht(" (pull request ") ++ esc(c.get(i, "pr")) ++ ht(")") | false -> [])) | false -> [])) ++
      [x | r <- c.getall(i, "blocked_reason"), x <- el("div", "warn", ht("blocked: ") ++ esc(r))] ++
      [x | istate(st, i) == tb("blocked"), a <- c.getall(i, "advice"), x <- el("div", "muted", ht("Advice (") ++ esc(c.get(i, "advice_by")) ++ ht("): ") ++ esc(a))] ++
@@ -1947,7 +1947,7 @@ pubwork(st:St, k:Seq[c.Field], now:Seq[N]) : Seq[N] =
 puboneobj(st:St, p:PubObj) : Seq[N] =
   real = [i | i <- st.items, c.get(i, "objective") == tb(p.id), realitem(i)];
   done = len([i | i <- real, pubdone(st, i)]);
-  onmain = publanded(real);
+  onmain = publanded(st, real);
   len(real) < 1 ? true -> [] | false ->
   el("div", "goal", el("div", "goal-head", el("b", "", ht(p.name)) ++ el("span", "count", c.num(done) ++ ht(" of ") ++ c.num(len(real)) ++ ht(" tasks done"))) ++
     ht("<span class=\"bar\"><b style=\"width:") ++ c.num(done * 100 // len(real)) ++ ht("%\"></b></span>") ++
@@ -1965,10 +1965,12 @@ puborigin(st:St, i:Seq[c.Field], n:N) : Seq[Seq[c.Field]] =
    os = [j | j <- st.items, len(its) > 0, c.get(j, "id") == its[0]];
    len(os) < 1 ? true -> [] | false -> puborigin(st, os[0], n - 1)))
 pubchanges(st:St) : Seq[PubChange] =
-  xs = [{pr: c.digits(c.get(i, "pr")), title: c.get(o, "title")} | i <- st.items, publicobj(i), realitem(i), c.get(i, "pr_state") == tb("merged"), alldigits(c.get(i, "pr")), o <- puborigin(st, i, 8), publicobj(o), realitem(o)];
+  # Since the code moved to our own server (owner 12-28) a change has no pull request number; its item number orders it, above the old ones.
+  xs = [{pr: (alldigits(c.get(i, "pr")) ? true -> c.digits(c.get(i, "pr")) | false -> 1000000 + c.digits(slice(c.get(i, "id"), 2, len(c.get(i, "id"))))), title: c.get(o, "title")} | i <- st.items, publicobj(i), realitem(i), c.get(i, "pr_state") == tb("merged"), o <- puborigin(st, i, 8), publicobj(o), realitem(o)];
   fold(([] : Seq[PubChange]), xs, (a, x) -> pubadd(a, x))
-pubadd(a:Seq[PubChange], x:PubChange) : Seq[PubChange] = len([y | y <- a, y.pr == x.pr, y.title == x.title]) > 0 ? true -> a | false -> a ++ [x]
-publanded(is:Seq[Seq[c.Field]]) : N = len(unique([c.get(i, "pr") | i <- is, realitem(i), c.get(i, "pr_state") == tb("merged")]))
+pubadd(a:Seq[PubChange], x:PubChange) : Seq[PubChange] = len([y | y <- a, y.title == x.title, y.pr == x.pr or x.pr >= 1000000]) > 0 ? true -> a | false -> a ++ [x]
+# Old changes count per pull request, because one could hold several items; new ones count per task that made them, however often it was carried over.
+publanded(st:St, is:Seq[Seq[c.Field]]) : N = len(unique([(len(c.get(i, "pr")) > 0 ? true -> c.get(i, "pr") | false -> [b | o <- puborigin(st, i, 8), b <- c.get(o, "id")]) | i <- is, realitem(i), c.get(i, "pr_state") == tb("merged")]))
 pubnewest(xs:Seq[PubChange], n:N) : Seq[PubChange] =
   n < 1 or len(xs) < 1 ? true -> [] | false ->
   (m = fold(0, xs, (a, x) -> x.pr > a ? true -> x.pr | false -> a);
@@ -2031,7 +2033,7 @@ cmd_public(cfg:Cfg) =
     ht(paused(st) ? true -> "Paused" | false -> "Running") ++ ht(" · figures from ") ++ esc(slice(cfg.now, 0, 10)) ++ [32] ++ esc(slice(cfg.now, 11, 16)) ++ ht(" UTC · <a href=\"/\">exonoms.com</a></p></header><main>") ++
     el("div", "tiles",
       pubtile("main", "Tasks done", len([i | i <- real, pubdone(st, i)]), "verified, and code is on main") ++
-      pubtile("main", "Changes landed", publanded(real), "in the public AXIOM code (main)") ++
+      pubtile("main", "Changes landed", publanded(st, real), "in the public AXIOM code (main)") ++
       pubtile("", "Waiting to land", len([i | i <- real, offmain(st, i)]), "verified, not on main yet") ++
       pubtile("", "Open tasks", len([i | i <- real, not endstate(istate(st, i))]), "to build, or being built") ++
       pubtile("", "Blocked", len([i | i <- real, istate(st, i) == tb("blocked")]), "open tasks that are stuck") ++
@@ -2042,7 +2044,7 @@ cmd_public(cfg:Cfg) =
           el("p", "note", ht("The totals at the top also count work that is not listed here, such as the upkeep of the company."))) ++
         el("section", "panel", el("h2", "", ht("Newest changes on main")) ++
           (len(news) < 1 ? true -> el("p", "note", ht("None yet.")) | false ->
-            el("ol", "", [x | n <- news, x <- el("li", "", ht("<a href=\"https://github.com/Perry3Dnl/AXIOM/pull/") ++ c.num(n.pr) ++ ht("\" rel=\"noreferrer\">#") ++ c.num(n.pr) ++ ht("</a>") ++ el("span", "", esc(n.title)))]))) ++
+            el("ol", "", [x | n <- news, x <- el("li", "", (n.pr >= 1000000 ? true -> [] | false -> ht("<a href=\"https://github.com/Perry3Dnl/AXIOM/pull/") ++ c.num(n.pr) ++ ht("\" rel=\"noreferrer\">#") ++ c.num(n.pr) ++ ht("</a>")) ++ el("span", "", esc(n.title)))]))) ++
         el("section", "panel", el("h2", "", ht("Results per AI model")) ++
           [x | r <- rows, x <- pubbar(r, most)] ++
           el("p", "note", ht("Delivered: the model finished the task, and it counts as done. A task several models worked on counts for each of them. Models get different work, so this is not a ranking.")))) ++

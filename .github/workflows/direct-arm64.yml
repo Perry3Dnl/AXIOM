@@ -4,6 +4,12 @@ on:
     paths:
       - 'core/native/**'
       - '.github/workflows/direct-arm64.yml'
+  # Changes come from our own server (docs/CODE_STORE.md): main is copied here after its tests there.
+  push:
+    branches: [main]
+    paths:
+      - 'core/native/**'
+      - '.github/workflows/direct-arm64.yml'
   workflow_dispatch:
 permissions:
   contents: read

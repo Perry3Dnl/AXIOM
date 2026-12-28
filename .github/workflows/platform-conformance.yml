@@ -8,6 +8,14 @@ on:
       - conformance/.gitattributes
       - conformance/run_conformance.py
       - .github/workflows/platform-conformance.yml
+  # Changes come from our own server (docs/CODE_STORE.md): main is copied here after its tests there.
+  push:
+    branches: [main]
+    paths:
+      - conformance/platform.axc
+      - conformance/.gitattributes
+      - conformance/run_conformance.py
+      - .github/workflows/platform-conformance.yml
 
 permissions:
   contents: read

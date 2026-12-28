@@ -10,6 +10,18 @@ on:
       - 'compiler/tests/axs-native/**'
       - 'tools/test/**'
       - '.github/workflows/self-hosting.yml'
+  # Changes come from our own server (docs/CODE_STORE.md): main is copied here after its tests there.
+  push:
+    branches: [main]
+    paths:
+      - 'core/native/self/**'
+      - 'web/wasm/**'
+      - 'ui/platforms/android-native/lab.axc'
+      - 'ui/apps/device/device.axc'
+      - 'compiler/tests/axs/**'
+      - 'compiler/tests/axs-native/**'
+      - 'tools/test/**'
+      - '.github/workflows/self-hosting.yml'
   workflow_dispatch:
 permissions:
   contents: read
