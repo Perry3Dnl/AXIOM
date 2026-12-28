@@ -762,7 +762,7 @@ cmd_unblock(cfg:Cfg) =
   not (startsw(id, tb("W-")) and exists(cfg, id)) or len(cfg.who) < 1 ? true -> refuse([tb("unblock an existing work item, with --by=")]) | false ->
   (i = load(cfg, id);
    c.get(i, "state") != tb("blocked") ? true -> refuse([tb("the item is not blocked")]) | false ->
-   (save(cfg, [f | f <- i, f.k != tb("state"), f.k != tb("blocked_reason"), f.k != tb("advice"), f.k != tb("advice_by"), f.k != tb("advised")] ++ [{k: tb("unblocked"), v: cfg.now ++ [32] ++ one(cfg, "note")}]);
+   (save(cfg, [f | f <- i, f.k != tb("state"), f.k != tb("blocked_reason"), f.k != tb("waits_owner"), f.k != tb("advice"), f.k != tb("advice_by"), f.k != tb("advised")] ++ [{k: tb("unblocked"), v: cfg.now ++ [32] ++ one(cfg, "note")}]);
     record(cfg, tb("unblock"), id, one(cfg, "note"));
     hit = precond(c.get(i, "intent")) ? true -> tb("; the intent states a precondition: record `exco depend ") ++ id ++ tb(" --on=W-...` or `exco precondition ") ++ id ++ tb(" --met=...` before it is offered") | false -> tb("");
     say(id ++ tb(" is open again") ++ hit)))
@@ -952,6 +952,25 @@ requireall(cfg:Cfg, ids:Seq[Seq[N]], mark:Seq[N], off:B, k:N) =
    record(cfg, tb("require"), id, mark ++ (off ? true -> tb(" no longer") | false -> []) ++ (len(one(cfg, "reason")) > 0 ? true -> [32] ++ c.oneline(one(cfg, "reason")) | false -> []));
    say(id ++ (off ? true -> tb(" no longer requires ") | false -> tb(" requires ")) ++ mark);
    requireall(cfg, ids, mark, off, k - 1))
+# ownerwait W- --need=money|key|server|rules --reason= [--off=yes]: a blocked item that only the owner
+# can move on: it needs money, a key, server access or a change of the company rules (owner 12-28: the
+# AIs make and judge their own work; nothing else waits for the owner). Set by the company (manager)
+# after a final decision on blocked work, or by the owner. The dashboard counts and names these.
+cmd_ownerwait(cfg:Cfg) =
+  id = id1(cfg);
+  wanted = one(cfg, "need");
+  isoff = len(one(cfg, "off")) > 0;
+  why = reasons([chk(cfg.who == tb("owner") or cfg.who == tb("manager"), "only the company (--by=manager) or the owner (--by=owner) marks this"),
+                 chk(startsw(id, tb("W-")) and exists(cfg, id), "name an existing work item"),
+                 chk(isoff or member([tb("money"), tb("key"), tb("server"), tb("rules")], wanted), "--need= is money, key, server or rules"),
+                 chk(isoff or len(one(cfg, "reason")) > 0, "give --reason=")]);
+  len(why) > 0 ? true -> refuse(why) | false ->
+  (i = load(cfg, id);
+   not isoff and c.get(i, "state") != tb("blocked") ? true -> refuse([tb("the item is not blocked")]) | false ->
+   (rest = [f | f <- i, f.k != tb("waits_owner")];
+    save(cfg, isoff ? true -> rest | false -> c.setf(c.addf(rest, "waits_owner", wanted), "blocked_reason", tb("waits for the owner (") ++ wanted ++ tb("): ") ++ c.oneline(one(cfg, "reason"))));
+    record(cfg, tb("ownerwait"), id, (isoff ? true -> tb("off") | false -> wanted ++ [32] ++ c.oneline(one(cfg, "reason"))));
+    say(id ++ (isoff ? true -> tb(" no longer waits for the owner") | false -> tb(" waits for the owner (") ++ wanted ++ tb(")")))))
 # published W- --state=merged|open|closed|unpublished [--pr=N]: where a work item's change stands on
 # AXIOM main, set by the company publisher (manager) or the owner. Verified only means the change was
 # checked; the dashboard counts code work as done once it is on main (owner 12-24).
@@ -1146,7 +1165,7 @@ cmd_decide(cfg:Cfg) =
   up = (wk and upkeep(cfg)) or ownmodel(cfg);
   sid = startsw(id, tb("S-")) and exists(cfg, id);
   why = reasons([needby(cfg), chk(sid, "decide names an existing suggestion"),
-                 chk(c.sstate(s), "--state= is open, under_discussion, approved_for_experiment, accepted, rejected, withdrawn or superseded"),
+                 chk(c.sstate(s) or s == tb("voting"), "--state= is open, under_discussion, voting, approved_for_experiment, accepted, rejected, withdrawn or superseded"),
                  chk(not c.ownerstate(s) or cfg.who == tb("owner") or (len(req) > 0 and not wk) or (up and s != tb("approved_for_experiment")), "only the owner approves, accepts or rejects (--by=owner), a model at the owner's request (--owner-request=WHERE), or a worker on the recurring upkeep task"),
                  chk(not up or (sid ? true -> family(c.get(load(cfg, id), "by")) != family(cfg.who) | false -> true), "a worker does not judge a suggestion from its own model family"),
                  chk(not up or s != tb("rejected") or len(one(cfg, "note")) > 0, "declining needs --note= (a reason the author can answer)"),
@@ -1167,6 +1186,94 @@ cmd_decide(cfg:Cfg) =
    save(cfg, (makes ? true -> c.addf(marked, "item", wid) | false -> marked));
    record(cfg, tb("decide"), id, s ++ [32] ++ one(cfg, "note"));
    say(id ++ tb(" is ") ++ s ++ (makes ? true -> tb(", work item ") ++ wid | false -> [])))
+
+# ============================================================== ideas and votes (owner 12-28)
+# The owner gives an idea; the AIs think it over from different aspects, vote with reasons and may
+# overrule the owner. Nothing waits for the owner, except an idea that needs more money, a key, server
+# access or switching off STOP AND CHECK or pause: that one is parked for the owner while all other
+# work goes on. A bigger idea of an AI goes through the same vote (the upkeep judge sends it with
+# decide --state=voting); a small one is just judged or tried.
+# idea --title= --text= --by=owner: the owner's idea, put to the vote at once.
+cmd_idea(cfg:Cfg) =
+  why = reasons([chk(cfg.who == tb("owner"), "an idea comes from the owner (--by=owner); models use suggest"),
+                 chk(len(one(cfg, "title")) > 0, "--title="), chk(len(one(cfg, "text")) > 0, "--text= (the idea)")]);
+  len(why) > 0 ? true -> refuse(why) | false ->
+  (id = newid(cfg, suggestions());
+   save(cfg, [{k: tb("id"), v: id}, {k: tb("title"), v: one(cfg, "title")}, {k: tb("state"), v: tb("voting")}, {k: tb("by"), v: cfg.who}, {k: tb("created"), v: cfg.now},
+              {k: tb("problem"), v: c.oneline(one(cfg, "text"))}, {k: tb("approach"), v: tb("the AIs decide whether and how, by vote")}]);
+   record(cfg, tb("idea"), id, one(cfg, "title"));
+   say(id ++ tb(" is put to the vote")))
+aspects() : Seq[Seq[N]] = [tb("fit"), tb("use"), tb("cost"), tb("risk"), tb("simpler")]
+# vote lines: "ASPECT VERDICT FAMILY WHO TIME rating=N [park=NEED]: reason"
+votes(s:Seq[c.Field]) : Seq[Seq[N]] = c.getall(s, "vote")
+# The head of a vote line ends at its first ": " (the time inside it has colons without a space).
+vsep(v:Seq[N]) : N = (j = [i | i <- 0..len(v) - 2, v[i] == 58, v[i + 1] == 32]; len(j) < 1 ? true -> len(v) | false -> j[0])
+vword(v:Seq[N], k:N) : Seq[N] = (ws = c.cut(slice(v, 0, vsep(v)), 32); len(ws) > k ? true -> ws[k] | false -> [])
+vrating(v:Seq[N]) : N = (p = vword(v, 5); startsw(p, tb("rating=")) ? true -> c.digits(slice(p, 7, len(p))) | false -> 0)
+parkof(v:Seq[N]) : Seq[N] = (p = vword(v, 6); startsw(p, tb("park=")) ? true -> slice(p, 5, len(p)) | false -> [])
+vreason(v:Seq[N]) : Seq[N] = (j = vsep(v); j >= len(v) ? true -> [] | false -> c.oneline(slice(v, j + 2, len(v))))
+# Starting values the company may tune in control.txt (owner 12-28: a choice the owner would make
+# needs 10 approving votes, each counted only when its investigation is rated high enough).
+VoteRule = {approve:N, reject:N, least:N, families:N}
+voterule(cfg:Cfg) : VoteRule =
+  st = state(cfg);
+  {approve: ctlnum(st, "votes_approve", 10), reject: ctlnum(st, "votes_reject", 6), least: ctlnum(st, "vote_rating_least", 60), families: ctlnum(st, "vote_families_least", 3)}
+counted(cfg:Cfg, vs:Seq[Seq[N]]) : Seq[Seq[N]] = (r = voterule(cfg); [v | v <- vs, vrating(v) >= r.least])
+# vote S-.. --aspect=fit|use|cost|risk|simpler --verdict=for|against --reason= --rating=0..100 [--park=money|key|server|stop]
+# One vote per model family and aspect, never by the idea's own family. The voter has not seen the
+# other votes. The rating is the company's, by plain code, of how well the vote was investigated
+# (did it read the code involved, run a trial, name a downside); a vote counts from
+# vote_rating_least (60). votes_approve (10) counted votes for, from at least vote_families_least (3)
+# model families, accept it; votes_reject (6) counted votes against reject it, also against the owner.
+cmd_vote(cfg:Cfg) =
+  id = id1(cfg);
+  sid = startsw(id, tb("S-")) and exists(cfg, id);
+  s = (sid ? true -> load(cfg, id) | false -> ([] : Seq[c.Field]));
+  asp = one(cfg, "aspect"); ver = one(cfg, "verdict"); park = one(cfg, "park"); fam = family(cfg.who); rt = one(cfg, "rating");
+  vs = votes(s);
+  why = reasons([chk(startsw(cfg.who, tb("worker-")), "a vote comes from a worker session (--by=worker-...)"),
+                 chk(sid, "vote names an existing suggestion"),
+                 chk(c.get(s, "state") == tb("voting"), "the suggestion is not put to the vote"),
+                 chk(member(aspects(), asp), "--aspect= is fit, use, cost, risk or simpler"),
+                 chk(ver == tb("for") or ver == tb("against"), "--verdict= is for or against"),
+                 chk(len(one(cfg, "reason")) > 0, "--reason= (a reason that can be checked, best a small trial or an example)"),
+                 chk(len(rt) > 0 and alldigits(rt) and c.digits(rt) <= 100, "--rating= is the investigation rating, 0 to 100"),
+                 chk(len(park) < 1 or member([tb("money"), tb("key"), tb("server"), tb("stop")], park), "--park= is money, key, server or stop"),
+                 chk(family(c.get(s, "by")) != fam, "a model family does not vote on its own idea"),
+                 chk(len([v | v <- vs, vword(v, 2) == fam, vword(v, 0) == asp]) < 1, "this model family has voted on this aspect already: take another")]);
+  len(why) > 0 ? true -> refuse(why) | false ->
+  (vline = asp ++ [32] ++ ver ++ [32] ++ fam ++ [32] ++ cfg.who ++ [32] ++ cfg.now ++ tb(" rating=") ++ c.num(c.digits(rt)) ++ (len(park) > 0 ? true -> tb(" park=") ++ park | false -> []) ++ tb(": ") ++ c.oneline(one(cfg, "reason"));
+   s2 = c.addf(s, "vote", vline);
+   cv = counted(cfg, votes(s2));
+   r = voterule(cfg);
+   nf = len([v | v <- cv, vword(v, 1) == tb("for")]); na = len(cv) - nf;
+   fams = len(uniq([vword(v, 2) | v <- cv, vword(v, 1) == tb("for")]));
+   record(cfg, tb("vote"), id, asp ++ [32] ++ ver ++ tb(" rating ") ++ c.num(c.digits(rt)));
+   na >= r.reject ? true -> tally(cfg, id, s2, cv, false) | false ->
+   (nf >= r.approve and fams >= r.families ? true -> tally(cfg, id, s2, cv, true) | false ->
+    (save(cfg, s2);
+     say(id ++ tb(" vote saved (") ++ (c.digits(rt) >= r.least ? true -> tb("counted") | false -> tb("not counted: investigation rated ") ++ c.num(c.digits(rt)) ++ tb("%, below ") ++ c.num(r.least) ++ tb("%")) ++
+         tb("); counted: ") ++ c.num(nf) ++ tb(" for of ") ++ c.num(r.approve) ++ tb(", ") ++ c.num(na) ++ tb(" against of ") ++ c.num(r.reject)))))
+uniq(xs:Seq[Seq[N]]) : Seq[Seq[N]] = [xs[i] | i <- 0..len(xs) - 1, len([j | j <- 0..i - 1, xs[j] == xs[i]]) < 1]
+tally(cfg:Cfg, id:Seq[N], s:Seq[c.Field], cv:Seq[Seq[N]], won:B) =
+  fors = [v | v <- cv, vword(v, 1) == tb("for")];
+  against = [v | v <- cv, vword(v, 1) == tb("against")];
+  parks = [p | v <- cv, p <- [parkof(v)], len(p) > 0];
+  vsum = c.num(len(fors)) ++ tb(" for, ") ++ c.num(len(against)) ++ tb(" against");
+  why = joins([vword(v, 0) ++ tb(": ") ++ vreason(v) | v <- (won ? true -> fors | false -> against)]);
+  not won ? true ->
+    (save(cfg, c.addf(c.setf(s, "state", tb("rejected")), "decision", cfg.now ++ tb(" the vote rejected (") ++ vsum ++ tb("): ") ++ why));
+     record(cfg, tb("decide"), id, tb("rejected by the vote"));
+     say(id ++ tb(" is rejected by the vote (") ++ vsum ++ tb(")"))) | false ->
+  (len(parks) > 0 ? true ->
+    (save(cfg, c.addf(c.setf(c.setf(s, "state", tb("under_discussion")), "waits_owner", parks[0]), "decision", cfg.now ++ tb(" the vote accepted it (") ++ vsum ++ tb("), but it needs the owner (") ++ parks[0] ++ tb("): ") ++ why));
+     record(cfg, tb("decide"), id, tb("accepted by the vote, waits for the owner"));
+     say(id ++ tb(" is accepted by the vote and waits for the owner (") ++ parks[0] ++ tb(")"))) | false ->
+   (wid = newid(cfg, items());
+    sugitem(cfg, s, id, wid, maintobj(state(cfg)), c.num(learned(state(cfg), cfg.now)), tb("vote"), []);
+    save(cfg, c.addf(c.addf(c.setf(s, "state", tb("accepted")), "decision", cfg.now ++ tb(" the vote accepted it (") ++ vsum ++ tb("): ") ++ why ++ tb(" (work item ") ++ wid ++ tb(")")), "item", wid));
+    record(cfg, tb("decide"), id, tb("accepted by the vote"));
+    say(id ++ tb(" is accepted by the vote, work item ") ++ wid)))
 
 # The work item an accepted suggestion becomes (by decide, or by tidy for one accepted without one).
 # reqs: what it needs, such as environment:host for a change to the scripts on the server, which no worker can make.
@@ -1403,6 +1510,7 @@ dashsug(s:Seq[c.Field]) : Seq[N] =
       [x | f <- ["evidence", "benefit", "cost", "risk"], len(c.get(s, f)) > 0, x <- el("div", "acc", ht(f ++ ": ") ++ esc(c.get(s, f)))] ++
       [x | r <- c.getall(s, "reply"), x <- el("div", "con", esc(r))] ++
       [x | r <- c.getall(s, "decision"), x <- el("div", "con", ht("decision: ") ++ esc(r))] ++
+      [x | v <- votes(s), x <- el("div", "con", ht("vote: ") ++ esc(v))] ++
       form("reply", id, field("text", "reply"), "Reply") ++
       form("decide", id, ht("<select name=\"state\"><option>approved_for_experiment</option><option>accepted</option><option>rejected</option><option>under_discussion</option><option>superseded</option></select>") ++ field("note", "note"), "Decide"))))
 # Each item's status over time, rebuilt from the history: complete (verified or awaiting a check),
@@ -1449,7 +1557,7 @@ mgmtfull(st:St) : B =
   len(os) >= ctlnum(st, "management_floor", 20) and len([i | i <- os, mgmtwork(st, i)]) * 100 > len(os) * ctlnum(st, "management_percent", 25)
 mgmtexempt(cfg:Cfg, fs:Seq[c.Field]) : B =
   cfg.who == tb("owner") or c.get(fs, "report") == tb("yes") or len(c.get(fs, "recurs")) > 0 or
-    len([x | x <- c.getall(fs, "scope"), startsw(x, tb("stop-check:")) or startsw(x, tb("diagnose-"))]) > 0
+    len([x | x <- c.getall(fs, "scope"), startsw(x, tb("stop-check:")) or startsw(x, tb("diagnose-")) or startsw(x, tb("vote-for:"))]) > 0
 mgmtwhy(st:St) : Seq[N] =
   os = openwork(st);
   tb("no new management item while more than ") ++ c.num(ctlnum(st, "management_percent", 25)) ++ tb(" per cent of the open work is management (owner 12-28): ") ++
@@ -1723,7 +1831,7 @@ cmd_dashboard(cfg:Cfg) =
       "*{box-sizing:border-box}body{font:14px/1.55 system-ui,sans-serif;margin:0 auto;max-width:1360px;padding:26px;color:#17233a;background:#f1f4f8}h1{font-size:30px;letter-spacing:-1px;margin:0}h2{font-size:19px;letter-spacing:-.3px;margin:0 0 14px}h3{font-size:15px;margin:10px 0}p{margin:8px 0}a{color:#2456ac}header{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:18px}nav{display:flex;gap:10px;align-items:center;flex-wrap:wrap}nav a{font-weight:600;text-decoration:none}.muted,.metric small,.workerdata{color:#60708a}.panel,section.obj,.bar,.metric,.worker{background:#fff;border:1px solid #dfe5ee;border-radius:12px;padding:18px;box-shadow:0 2px 6px #17233a06}.panel,.bar,section.obj{margin:16px 0}.bar{overflow-wrap:anywhere}ul{padding-left:20px}li{margin:10px 0}.con,.acc,.warn,.q{font-size:13px;color:#53617a;margin:5px 0 5px 8px;overflow-wrap:anywhere}.warn{color:#a33}" ++
       ".s{display:inline-block;font-size:12px;font-weight:650;padding:3px 9px;border-radius:20px;background:#e4e7ed}.ready,.open,.active{color:#17643e;background:#dcf4e7}.in_progress,.under_discussion,.awaiting_verification,.host_required{background:#fff0c9}.blocked,.rejected,.stale{background:#f8d7d7}.verified,.complete,.accepted{background:#dce9ff}" ++
       "form{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;margin:10px 0}label{display:flex;flex-direction:column;gap:5px;font-weight:550;min-width:0}input,textarea,select{font:inherit;padding:9px 10px;border:1px solid #cbd5e1;border-radius:7px;max-width:100%;background:#fff;color:inherit}textarea{width:100%;resize:vertical}button{font:inherit;font-weight:650;padding:9px 14px;border:0;border-radius:7px;background:#244d91;color:white;cursor:pointer}button:hover{background:#183c78}button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid #568ee7;outline-offset:2px}" ++
-      ".grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:12px;margin:12px 0}.metric small{display:block}.metric strong{display:block;font-size:27px;font-variant-numeric:tabular-nums;margin:4px 0;overflow-wrap:anywhere}.worker h3{overflow-wrap:anywhere}.workerdata{font-size:13px;overflow-wrap:anywhere}.workerdata div{margin:4px 0}.empty{color:#53617a;padding:14px;background:#f5f7fa;border-radius:9px}.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px}.controls form{margin:0;padding:14px;background:#f5f7fa;border:1px solid #e4e9f1;border-radius:9px;display:flex;flex-direction:column;align-items:stretch;justify-content:space-between}.controls button{width:100%}.controls input{width:100%}.objective-form form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));align-items:end}.objective-form button{justify-self:start}.model-count{display:flex;justify-content:space-between;gap:10px;border-top:1px solid #e4e9f1;padding:9px 0;overflow-wrap:anywhere}.legend{display:flex;flex-wrap:wrap;gap:18px;font-weight:650;margin-bottom:16px}.chart{display:flex;gap:10px;height:220px;align-items:stretch;padding:4px 8px 4px 0}.axis{display:flex;flex-direction:column;justify-content:space-between;font-size:12px;color:#60708a}.chart svg{flex:1;width:0;min-width:0;height:100%;overflow:visible;background:linear-gradient(to bottom,#dfe5ee 1px,transparent 1px) 0 0/100% 25%}.chart polyline{fill:none;stroke-width:3;vector-effect:non-scaling-stroke;stroke-linecap:round;stroke-linejoin:round}.line-total{stroke:#315da9}.line-verified{stroke:#13836a}.line-checking{stroke:#c58a00}.line-open{stroke:#7b4fc4}.line-shelved{stroke:#8792a6}.obj-cost{display:block;font-size:12px;color:#5b6575;margin-top:2px}.obj-warn{display:block;font-size:12px;color:#b4541a;margin-top:2px}.line-blocked{stroke:#e0732c}.m-blocked .swatch{background:#e0732c}.dashboard .backlog-metrics .m-blocked{background:#fbede4;border-left:3px solid #e0732c}.line-mgmt{stroke:#d9534f;stroke-dasharray:4 3}.mgmt-legend{font-size:12px;font-weight:650}.mgmt-legend .swatch{background:#d9534f}.swatch{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;vertical-align:0}.m-total .swatch{background:#315da9}.m-verified .swatch{background:#13836a}.m-checking .swatch{background:#c58a00}.m-open .swatch{background:#7b4fc4}.m-shelved .swatch{background:#8792a6}.m-real .swatch{background:#2f9e8f}.guide{stroke:#dfe5ee;stroke-width:1;vector-effect:non-scaling-stroke}.dates{display:flex;justify-content:space-between;gap:10px;font-size:12px;color:#60708a;margin:6px 0 8px 24px}.progress p{font-size:12px}.statusline{margin:6px 0 12px;color:#53617a}details summary{cursor:pointer;font-weight:650}details[open] summary{margin-bottom:10px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;margin:0}table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;padding:9px 10px;border-bottom:1px solid #e4e9f1;vertical-align:top}th{color:#53617a;font-weight:650}.table-wrap{overflow-x:auto}@media(max-width:600px){body{padding:14px}.chart{height:160px}.panel,.bar{padding:14px}.dates{font-size:10px}h1{font-size:25px}nav form{margin:0}}" ++
+      ".grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:12px;margin:12px 0}.metric small{display:block}.metric strong{display:block;font-size:27px;font-variant-numeric:tabular-nums;margin:4px 0;overflow-wrap:anywhere}.worker h3{overflow-wrap:anywhere}.workerdata{font-size:13px;overflow-wrap:anywhere}.workerdata div{margin:4px 0}.empty{color:#53617a;padding:14px;background:#f5f7fa;border-radius:9px}.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px}.controls form{margin:0;padding:14px;background:#f5f7fa;border:1px solid #e4e9f1;border-radius:9px;display:flex;flex-direction:column;align-items:stretch;justify-content:space-between}.controls button{width:100%}.controls input{width:100%}.objective-form form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));align-items:end}.objective-form button{justify-self:start}.model-count{display:flex;justify-content:space-between;gap:10px;border-top:1px solid #e4e9f1;padding:9px 0;overflow-wrap:anywhere}.legend{display:flex;flex-wrap:wrap;gap:18px;font-weight:650;margin-bottom:16px}.chart{display:flex;gap:10px;height:220px;align-items:stretch;padding:4px 8px 4px 0}.axis{display:flex;flex-direction:column;justify-content:space-between;font-size:12px;color:#60708a}.chart svg{flex:1;width:0;min-width:0;height:100%;overflow:visible;background:linear-gradient(to bottom,#dfe5ee 1px,transparent 1px) 0 0/100% 25%}.chart polyline{fill:none;stroke-width:3;vector-effect:non-scaling-stroke;stroke-linecap:round;stroke-linejoin:round}.line-total{stroke:#315da9}.line-verified{stroke:#13836a}.line-checking{stroke:#c58a00}.line-open{stroke:#7b4fc4}.line-shelved{stroke:#8792a6}.obj-cost{display:block;font-size:12px;color:#5b6575;margin-top:2px}.obj-warn{display:block;font-size:12px;color:#b4541a;margin-top:2px}.line-blocked{stroke:#e0732c}.m-blocked .swatch{background:#e0732c}.dashboard .backlog-metrics .m-blocked{background:#fbede4;border-left:3px solid #e0732c}.line-mgmt{stroke:#d9534f;stroke-dasharray:4 3}.mgmt-legend{font-size:12px;font-weight:650}.mgmt-legend .swatch{background:#d9534f}.swatch{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;vertical-align:0}.m-total .swatch{background:#315da9}.m-verified .swatch{background:#13836a}.m-checking .swatch{background:#c58a00}.m-open .swatch{background:#7b4fc4}.m-shelved .swatch{background:#8792a6}.m-real .swatch{background:#2f9e8f}.m-owner .swatch{background:#c0392b}.dashboard .backlog-metrics .m-owner{background:#fbe9e7;border-left:3px solid #c0392b}.guide{stroke:#dfe5ee;stroke-width:1;vector-effect:non-scaling-stroke}.dates{display:flex;justify-content:space-between;gap:10px;font-size:12px;color:#60708a;margin:6px 0 8px 24px}.progress p{font-size:12px}.statusline{margin:6px 0 12px;color:#53617a}details summary{cursor:pointer;font-weight:650}details[open] summary{margin-bottom:10px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;margin:0}table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;padding:9px 10px;border-bottom:1px solid #e4e9f1;vertical-align:top}th{color:#53617a;font-weight:650}.table-wrap{overflow-x:auto}@media(max-width:600px){body{padding:14px}.chart{height:160px}.panel,.bar{padding:14px}.dates{font-size:10px}h1{font-size:25px}nav form{margin:0}}" ++
       ".worklist{list-style:none;padding:0;margin:12px 0}.workitem{margin:0;border-top:1px solid #e4e9f1;padding:9px 0}.work-summary{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:center;overflow-wrap:anywhere}.work-summary .s{justify-self:end}.work-summary::marker{font-size:0}.work-title{font-weight:550}.work-meter,.objective-progress{display:flex;align-items:center;gap:10px;min-width:0}.work-meter{grid-column:1/-1}.work-progress{flex:1;min-width:40px;height:7px;accent-color:#17836a;border:0;border-radius:9px;overflow:hidden}.work-progress::-webkit-progress-bar{background:#e5eaf0;border-radius:9px}.work-progress::-webkit-progress-value{background:#17836a;border-radius:9px}.work-progress::-moz-progress-bar{background:#17836a;border-radius:9px}.work-meter small,.objective-progress small{font-size:11px;color:#60708a;white-space:nowrap}.objective-progress{margin:10px 0}.objective-description,.objective-form,.con-history{margin-top:10px;font-size:13px}.work-detail[open]{padding-bottom:8px}@media(max-width:600px){section.obj{padding:14px}.work-summary{gap:4px 6px}.work-summary .s{font-size:11px;padding:2px 6px}}" ++
       ".dashboard{max-width:1480px;padding:18px 22px;background:#eef2f6;line-height:1.4}.dashboard header{margin-bottom:10px;align-items:center}.dashboard header p{margin:2px 0;font-size:12px}.dashboard h1{font-size:26px}.dashboard h2{font-size:17px;margin:0 0 8px}.dashboard h3{margin:8px 0}.dashboard nav form{margin:0}.dashboard button{padding:7px 11px}.dashboard .panel,.dashboard .bar,.dashboard .obj,.dashboard .metric,.dashboard .worker{padding:12px 14px;border-radius:10px;box-shadow:none}.dashboard .panel,.dashboard .bar,.dashboard .obj{margin:8px 0}.dashboard .grid{gap:8px;margin:6px 0}.dashboard .metric strong{font-size:23px;margin:2px 0}.dashboard .metric small{font-size:11px;line-height:1.35}.dashboard .overview-metrics{grid-template-columns:repeat(4,minmax(0,1fr));margin:0 0 8px}.dashboard .backlog-metrics{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px;margin:0 0 10px}.dashboard .backlog-metrics .metric{padding:5px 7px;background:#f4f7fa;border:0;border-radius:6px}.dashboard .backlog-metrics .metric strong{font-size:18px}.dashboard .backlog-metrics .m-total{background:#e6edf9;border-left:3px solid #315da9}.dashboard .backlog-metrics .m-verified{background:#def3ec;border-left:3px solid #13836a}.dashboard .backlog-metrics .m-checking{background:#fbf0d4;border-left:3px solid #c58a00}.dashboard .backlog-metrics .m-open{background:#eee6f9;border-left:3px solid #7b4fc4}.dashboard .backlog-metrics .m-shelved{background:#eceef2;border-left:3px solid #8792a6}.dashboard .backlog-metrics .metric small:last-child{display:none}.dashboard .overview-grid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:10px;align-items:start}.dashboard .overview-grid>*{min-width:0}.dashboard .overview-grid .panel{margin:0 0 8px}.dashboard .chart{height:143px}.dashboard .legend{margin-bottom:8px;gap:12px;font-size:12px}.dashboard .dates{margin:4px 0 4px 24px}.dashboard .progress p{margin:5px 0;font-size:11px}.dashboard .provider-stack .grid{grid-template-columns:repeat(3,minmax(0,1fr))}.dashboard .provider-stack .provider-counts{grid-template-columns:repeat(4,minmax(0,1fr))}.dashboard .provider-stack .metric{padding:7px 8px;background:#f5f7fa}" ++
       ".dashboard .score-list{display:grid;gap:8px}.dashboard .score-row{display:grid;grid-template-columns:110px 1fr 170px;align-items:center;gap:10px;font-size:12px}.dashboard .score-name{font-weight:600}.dashboard .score-bar{height:14px;background:#dde5ee;border-radius:4px;overflow:hidden;min-width:6px}.dashboard .score-fill{display:block;height:100%;background:#13836a;border-radius:4px}.dashboard .score-count{color:#48607c}" ++
@@ -1753,6 +1861,7 @@ cmd_dashboard(cfg:Cfg) =
           cmetric("open", "Open work", c.num(todo)) ++
           cmetric("real", "Real work (of open)", c.num(realopen)) ++
           cmetric("blocked", "Blocked (of open)", c.num(len([i | i <- st.items, istate(st, i) == tb("blocked")]))) ++
+          cmetric("owner", "Waits for you", c.num(len([i | i <- st.items, istate(st, i) == tb("blocked"), len(c.get(i, "waits_owner")) > 0]) + len([x | x <- ss, len(c.get(x, "waits_owner")) > 0, not handled(x)]))) ++
           cmetric("shelved", "Deferred or withdrawn", c.num(len([i | i <- st.items, istate(st, i) == tb("deferred") or istate(st, i) == tb("withdrawn")])))) ++
         progress(st, hist, cfg.now) ++ activity(st, hist, cfg.now) ++ updatehistory(st)) ++
       el("div", "provider-stack", modelactivity(st) ++ ht("<!--provider-status-->"))) ++
@@ -1766,6 +1875,10 @@ cmd_dashboard(cfg:Cfg) =
            [x | o <- os, x <- dashobj(st, pv, o, objcost(its, cs, r, c.get(o, "id")))])) ++
         el("details", "objective-form", el("summary", "", ht("New objective")) ++
           form("objective", [], field("title", "Title") ++ area("outcome", "Outcome") ++ area("accept", "Acceptance evidence (optional)") ++ area("constraint", "Constraints (optional)"), "Create objective"))) ++
+      el("section", "panel", el("h2", "", ht("Your ideas · the AIs vote")) ++
+        el("p", "muted", ht("Give an idea: AIs of different model families each weigh one aspect (fits EXONOMS, use to AIs that write it, cost, risk, a simpler way) without seeing the other votes. A vote counts only when its investigation is rated 60% or more (read the code, ran a trial, named a downside). 10 counted votes for, from 3 or more model families, accept it; 6 against reject it, also against you. Only an idea that needs more money, a key, server access or switching off STOP AND CHECK waits for you.")) ++
+        el("ul", "suggestion-list", [x | i <- [x | x <- ss, c.get(x, "by") == tb("owner")], x <- dashsug(i)]) ++
+        form("idea", [], field("title", "Title") ++ area("text", "Idea"), "Give the idea")) ++
       el("section", "panel", el("h2", "", ht("Suggestion board · ") ++ c.num(len(sopen)) ++ ht(" open")) ++
         (len(sopen) == 0 ? true -> el("p", "muted", ht("No open suggestions.")) | false -> el("ul", "suggestion-list", [x | s <- sopen, x <- dashsug(s)])) ++
         (len(sdone) == 0 ? true -> [] | false -> el("details", "handled", el("summary", "", ht("Show handled (") ++ c.num(len(sdone)) ++ ht(")")) ++
@@ -2114,6 +2227,9 @@ usage() = >Out "usage: exco COMMAND [ID] [--key=value ...]   options for all: --
   "  next [--inputs=DIR]           the launch gate: launch yes|no, the reason, eligible items\n" ++
   "  advise W- --cause= --next= --why= [--first=] [--task= --accept=]  why a blocked item is stalled; may add its first small task\n" ++
   "  require W- [W-] --environment=host [--reason=] [--off=yes]   no worker can make this change: it waits for the host\n" ++
+  "  ownerwait W- --need=money|key|server|rules --reason= [--off=yes]  a blocked item only the owner can move on\n" ++
+  "  idea --title= --text= --by=owner  the owner's idea, put to the vote of the AIs\n" ++
+  "  vote S- --aspect=fit|use|cost|risk|simpler --verdict=for|against --reason= --rating=0..100 [--park=money|key|server|stop]  one vote\n" ++
   "  priority W- --level=0..100 [--reason=]  order of work: 100 right away, 0 left-over work\n" ++
   "  objective --title= --outcome= [--constraint=] [--accept=] [--question=]\n" ++
   "  item --objective=O- --title= --intent= --accept=... [--depends=W-] [--cost=N] [--scope=] [--requires=] [--part-of=W-] [--distinct=] [--recur=N] [--recur-minutes=N] [--report]\n" ++
@@ -2136,7 +2252,7 @@ dispatch(cfg:Cfg) =
   x = txt(cfg.cmd);
   x ? "objective" -> cmd_objective(cfg) | "item" -> cmd_item(cfg) | "context" -> cmd_context(cfg) | "start" -> cmd_start(cfg)
     | "depend" -> cmd_depend(cfg) | "precondition" -> cmd_precondition(cfg)
-    | "heartbeat" -> cmd_heartbeat(cfg) | "checkpoint" -> cmd_checkpoint(cfg) | "block" -> cmd_block(cfg) | "unblock" -> cmd_unblock(cfg) | "advise" -> cmd_advise(cfg) | "priority" -> cmd_priority(cfg) | "require" -> cmd_require(cfg)
+    | "heartbeat" -> cmd_heartbeat(cfg) | "checkpoint" -> cmd_checkpoint(cfg) | "block" -> cmd_block(cfg) | "unblock" -> cmd_unblock(cfg) | "advise" -> cmd_advise(cfg) | "priority" -> cmd_priority(cfg) | "require" -> cmd_require(cfg) | "ownerwait" -> cmd_ownerwait(cfg) | "idea" -> cmd_idea(cfg) | "vote" -> cmd_vote(cfg)
     | "complete" -> cmd_complete(cfg) | "verify" -> cmd_verify(cfg) | "challenge" -> cmd_challenge(cfg)
     | "defer" -> cmd_setstate(cfg, "deferred") | "withdraw" -> cmd_setstate(cfg, "withdrawn") | "reopen" -> cmd_reopen(cfg) | "close" -> cmd_close(cfg) | "published" -> cmd_published(cfg) | "move" -> cmd_move(cfg)
     | "next" -> cmd_next(cfg) | "tidy" -> cmd_tidy(cfg) | "capacity" -> cmd_capacity(cfg) | "budget" -> cmd_budget(cfg) | "pause" -> cmd_pause(cfg, true) | "resume" -> cmd_pause(cfg, false)
