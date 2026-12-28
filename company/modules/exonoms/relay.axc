@@ -1,0 +1,182 @@
+# exonoms.relay: the rules of a relay session that need no program, clock or file: what a model's
+# answer asks for, how its change goes into a file, and what an error of a provider means.
+# The program company/relay.axc runs the session (owner 2026-12-28: more finished work per request).
+#
+# A model answers with lines, not with one tool call at a time. One answer may hold many:
+#   LOOK WORD | FILE | FILE:NAME      READ FILE FROM TO      FIND TEXT      RUN COMMAND
+#   DEF FILE      with a block of whole definitions: each takes the place of the one with its name
+#   CHANGE FILE   with a block "old lines, ===, new lines"      NEW FILE   with a block, the whole file
+#   NOTE TEXT     what the next request must still know         DONE       with a block of result lines
+#   BLOCKED REASON
+# A block starts with a line <<< and ends with a line >>>. What stands outside these lines is ignored.
+export Move = {k:Text, arg:Seq[N], old:Seq[Seq[N]], new:Seq[Seq[N]], shut:B}
+export Edit = {ok:B, out:Seq[Seq[N]], why:Seq[N]}
+
+tb(t:Text) = enc(Utf8, t)
+at(bs:Seq[N], i:N) : N = i < len(bs) ? true -> bs[i] | false -> 0
+line(ls:Seq[Seq[N]], i:N) : Seq[N] = i < len(ls) ? true -> ls[i] | false -> []
+startsw(bs:Seq[N], p:Seq[N]) : B = len(p) <= len(bs) and slice(bs, 0, len(p)) == p
+begins(bs:Seq[N], p:Text) : B = startsw(bs, tb(p))
+after(bs:Seq[N], n:N) : Seq[N] = slice(bs, n, len(bs))
+isws(c:N) : B = c == 32 or c == 9 or c == 13
+trim(bs:Seq[N]) : Seq[N] =
+  ks = [i | i <- 0..len(bs) - 1, not isws(bs[i])];
+  len(ks) < 1 ? true -> [] | false -> slice(bs, ks[0], ks[len(ks) - 1] + 1)
+rtrim(bs:Seq[N]) : Seq[N] =
+  ks = [i | i <- 0..len(bs) - 1, not isws(bs[i])];
+  len(ks) < 1 ? true -> [] | false -> slice(bs, 0, ks[len(ks) - 1] + 1)
+export lines(bs:Seq[N]) : Seq[Seq[N]] =
+  ps = [i | i <- 0..len(bs) - 1, bs[i] == 10];
+  ends = ps ++ [len(bs)];
+  starts = [0] ++ [p + 1 | p <- ps];
+  [slice(bs, starts[k], ends[k]) | k <- 0..len(ends) - 1, starts[k] <= ends[k]]
+# A file's text of its lines: every line ends with a line end, and the file with one.
+export text(ls:Seq[Seq[N]]) : Seq[N] =
+  ks = [i | i <- 0..len(ls) - 1, len(ls[i]) > 0];
+  n = len(ks) < 1 ? true -> 0 | false -> ks[len(ks) - 1] + 1;
+  [b | l <- slice(ls, 0, n), b <- l ++ [10]]
+first(ns:Seq[N], none:N) : N = len(ns) < 1 ? true -> none | false -> ns[0]
+export contains(bs:Seq[N], p:Seq[N]) : B =
+  len(p) > 0 and len([i | i <- 0..len(bs) - len(p), at(bs, i) == at(p, 0), slice(bs, i, i + len(p)) == p]) > 0
+
+# ============================================================== what an answer asks for
+words() : Seq[Text] = ["LOOK", "READ", "FIND", "RUN", "DEF", "CHANGE", "NEW", "NOTE", "DONE", "BLOCKED"]
+blocked(k:Text) : B = k == "DEF" or k == "CHANGE" or k == "NEW" or k == "NOTE" or k == "DONE"
+letter(c:N) : B = (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 95 or (c >= 48 and c <= 57)
+# A line without the marks models like to put before or around it.
+bare(l:Seq[N]) : Seq[N] =
+  ks = [i | i <- 0..len(l) - 1, not (isws(l[i]) or l[i] == 45 or l[i] == 42 or l[i] == 96 or l[i] == 35 or l[i] == 62)];
+  s = len(ks) < 1 ? true -> [] | false -> after(l, ks[0]);
+  es = [i | i <- 0..len(s) - 1, not (isws(s[i]) or s[i] == 96 or s[i] == 42)];
+  len(es) < 1 ? true -> [] | false -> slice(s, 0, es[len(es) - 1] + 1)
+Word = {k:Text, arg:Seq[N]}
+word(l:Seq[N]) : Seq[Word] =
+  b = bare(l);
+  [{k: w, arg: trim((begins(s, "**") ? true -> after(s, 2) | false -> (begins(s, ":") ? true -> after(s, 1) | false -> s)))} |
+    w <- words(), begins(b, w), not letter(at(b, len(w))), s <- [[(c == 96 and w != "RUN" ? true -> 32 | false -> c) | c <- after(b, len(w))]]]
+fence(l:Seq[N]) : B = begins(trim(l), "```")
+opens(l:Seq[N]) : B = begins(trim(l), "<<<") or fence(l)
+closes(l:Seq[N], fenced:B) : B = fenced ? true -> fence(l) | false -> (t = trim(l); begins(t, ">>>") or t == tb(">>"))
+parts(l:Seq[N]) : B = (t = trim(l); len(t) >= 3 and len([1 | c <- t, c != 61]) == 0)
+# A block written as <<<, ```, ..., ```, >>>: without the inner marks.
+last(ls:Seq[Seq[N]]) : Seq[N] = len(ls) < 1 ? true -> [] | false -> ls[len(ls) - 1]
+inner(ls:Seq[Seq[N]]) : Seq[Seq[N]] =
+  n = len(ls);
+  n >= 2 and fence(line(ls, 0)) and fence(last(ls)) ? true -> [ls[i] | i <- 1..n - 2] | false -> ls
+# The next block starts here although the one before was not closed.
+forgot(ls:Seq[Seq[N]], j:N) : B = begins(trim(line(ls, j + 1)), "<<<") and len([1 | w <- word(line(ls, j)), blocked(w.k)]) > 0
+Walk = {i:N, out:Seq[Move]}
+step(ls:Seq[Seq[N]], s:Walk) : Walk =
+  ws = word(line(ls, s.i));
+  len(ws) < 1 ? true -> {i: s.i + 1, out: s.out} | false ->
+  (w = ws[0];
+   o = first([j | j <- 0..len(ls) - 1, j > s.i, j <= s.i + 2, len(trim(line(ls, j))) > 0], len(ls));
+   not blocked(w.k) or o >= len(ls) or not opens(line(ls, o)) ? true ->
+     {i: s.i + 1, out: s.out ++ [{k: w.k, arg: w.arg, old: ([] : Seq[Seq[N]]), new: ([] : Seq[Seq[N]]), shut: w.k == "NOTE" or not blocked(w.k)}]} | false ->
+   (f = fence(line(ls, o));
+    e = first([j | j <- 0..len(ls) - 1, j > o, closes(ls[j], f) or (not f and forgot(ls, j))], len(ls));
+    body = inner([rtrim(ls[j]) | j <- 0..len(ls) - 1, j > o, j < e]);
+    m = w.k == "CHANGE" ? true -> first([j | j <- 0..len(body) - 1, parts(body[j])], len(body)) | false -> 0;
+    v = w.k == "CHANGE" ? true -> {k: w.k, arg: w.arg, old: slice(body, 0, m), new: slice(body, m + 1, len(body)), shut: e < len(ls) and m < len(body)} | false ->
+      {k: w.k, arg: w.arg, old: ([] : Seq[Seq[N]]), new: body, shut: e < len(ls)};
+    {i: (closes(line(ls, e), f) ? true -> e + 1 | false -> e), out: s.out ++ [v]}))
+export moves(bs:Seq[N]) : Seq[Move] !Bound =
+  ls = lines(bs);
+  until(s -> s.i >= len(ls), s -> step(ls, s), {i: 0, out: ([] : Seq[Move])}, len(ls) + 1).out
+
+# ============================================================== a change by its lines
+places(fl:Seq[Seq[N]], ol:Seq[Seq[N]], loose:B) : Seq[N] =
+  f = [(loose ? true -> trim(l) | false -> rtrim(l)) | l <- fl];
+  o = [(loose ? true -> trim(l) | false -> rtrim(l)) | l <- ol];
+  [i | i <- 0..len(f) - len(o), line(f, i) == line(o, 0), slice(f, i, i + len(o)) == o]
+export change(fl:Seq[Seq[N]], ol0:Seq[Seq[N]], nl:Seq[Seq[N]]) : Edit =
+  ks = [i | i <- 0..len(ol0) - 1, len(trim(ol0[i])) > 0];
+  len(ks) < 1 ? true -> {ok: false, out: fl, why: tb("the old lines are empty; use DEF to add a definition")} | false ->
+  (ol = slice(ol0, ks[0], ks[len(ks) - 1] + 1);
+   a = places(fl, ol, false);
+   ps = len(a) > 0 ? true -> a | false -> places(fl, ol, true);
+   len(ps) == 1 ? true -> {ok: true, out: slice(fl, 0, first(ps, 0)) ++ nl ++ slice(fl, first(ps, 0) + len(ol), len(fl)), why: []} | false ->
+   (len(ps) > 1 ? true -> {ok: false, out: fl, why: tb("the old lines stand there " ++ enc(Dec, len(ps)) ++ " times; give more lines around them")} | false ->
+    (near = [i | i <- 0..len(fl) - 1, trim(fl[i]) == trim(line(ol, 0))];
+     {ok: false, out: fl, why: tb("the old lines are not in the file") ++
+       (len(near) < 1 ? true -> [] | false -> (n = first(near, 0); tb("; near line " ++ enc(Dec, n + 1) ++ " it says:\n") ++ [b | l <- slice(fl, n, n + len(ol) + 2), b <- l ++ [10]]))})))
+
+# ============================================================== a change by its definitions
+# The name a line at the start of a line defines, or [].
+export name(l:Seq[N]) : Seq[N] =
+  s = begins(l, "export type ") ? true -> after(l, 12) | false -> (begins(l, "export ") ? true -> after(l, 7) | false -> l);
+  n = first([i | i <- 0..len(s) - 1, not letter(s[i])], len(s));
+  n == 0 or (at(s, 0) >= 48 and at(s, 0) <= 57) ? true -> [] | false ->
+  (r = trim(after(s, n));
+   begins(r, "(") or begins(r, "=") or begins(r, ":") ? true -> slice(s, 0, n) | false -> [])
+header(l:Seq[N]) : B = (n = name(l); len(n) > 0 and begins(trim(after(l, len(n))), "=>"))
+note(l:Seq[N]) : B = at(l, 0) == 35
+bar(l:Seq[N]) : B = begins(l, "# ===")
+# The line after the last line of the definition that starts at line d.
+stop(fl:Seq[Seq[N]], d:N) : N =
+  e = first([i | i <- d + 1..len(fl) - 1, len(trim(fl[i])) > 0, not isws(at(fl[i], 0)), at(fl[i], 0) != 41, at(fl[i], 0) != 125, at(fl[i], 0) != 93], len(fl));
+  ks = [i | i <- d..e - 1, i < len(fl), len(trim(line(fl, i))) > 0];
+  len(ks) < 1 ? true -> d + 1 | false -> ks[len(ks) - 1] + 1
+# The first line of the notes that stand right above line d.
+above(fl:Seq[Seq[N]], d:N) : N =
+  ks = [i | i <- 0..d - 1, not note(line(fl, i)) or bar(line(fl, i))];
+  len(ks) < 1 ? true -> 0 | false -> ks[len(ks) - 1] + 1
+Piece = {name:Seq[N], head:B, noted:B, ls:Seq[Seq[N]]}
+pieces(bl:Seq[Seq[N]]) : Seq[Piece] =
+  ds = [i | i <- 0..len(bl) - 1, len(name(bl[i])) > 0];
+  ups = [above(bl, d) | d <- ds];
+  [{name: name(line(bl, ds[k])), head: header(line(bl, ds[k])), noted: note(line(bl, from)), ls: slice(bl, from, stop(bl, ds[k]))} |
+    k <- 0..len(ds) - 1, k < len(ups), from <- [(k == 0 ? true -> first([i | i <- 0..len(bl) - 1, len(trim(bl[i])) > 0], 0) | false -> ups[k])]]
+put(fl:Seq[Seq[N]], p:Piece) : Seq[Seq[N]] =
+  ds = [i | i <- 0..len(fl) - 1, name(fl[i]) == p.name];
+  len(ds) > 0 ? true ->
+    (d = first(ds, 0); a = p.noted ? true -> above(fl, d) | false -> d; slice(fl, 0, a) ++ p.ls ++ slice(fl, stop(fl, d), len(fl))) | false ->
+  (hs = [i | i <- 0..len(fl) - 1, header(fl[i])];
+   any = [i | i <- 0..len(fl) - 1, len(name(fl[i])) > 0];
+   p.head ? true -> (h = len(hs) > 0 ? true -> hs[len(hs) - 1] + 1 | false -> above(fl, first(any, len(fl))); slice(fl, 0, h) ++ p.ls ++ slice(fl, h, len(fl))) | false ->
+   (ms = [i | i <- any, name(line(fl, i)) == tb("main")];
+    len(ms) < 1 ? true -> lines(text(fl)) ++ p.ls | false ->
+    (m = above(fl, first(ms, 0)); slice(fl, 0, m) ++ p.ls ++ slice(fl, m, len(fl)))))
+export define(fl:Seq[Seq[N]], bl:Seq[Seq[N]]) : Edit =
+  ps = pieces(bl);
+  len(ps) < 1 ? true -> {ok: false, out: fl, why: tb("the block holds no whole definition that starts at the beginning of a line")} | false ->
+  {ok: true, out: fold([l | l <- lines(text(fl)), true], ps, (f, p) -> put(lines(text(f)), p)), why: []}
+
+# ============================================================== header lines with module hashes
+# The checker prints the header lines a file should have. A model never writes a hash itself.
+export rightheader(says:Seq[N]) : Seq[Seq[N]] =
+  ls = lines(says);
+  s = first([i | i <- 0..len(ls) - 1, begins(ls[i], "Replace the header with")], len(ls));
+  e = first([i | i <- s + 1..len(ls) - 1, not header(ls[i])], len(ls));
+  slice(ls, s + 1, e)
+export withheader(fl:Seq[Seq[N]], hs:Seq[Seq[N]]) : Seq[Seq[N]] =
+  ks = [i | i <- 0..len(fl) - 1, header(fl[i])];
+  len(ks) < 1 ? true -> fl | false -> [l | i <- 0..len(fl) - 1, l <- (i == ks[0] ? true -> hs | false -> (header(fl[i]) ? true -> [] | false -> [fl[i]]))]
+
+# ============================================================== what a task names
+pathlike(c:N) : B = letter(c) or c == 46 or c == 47 or c == 45 or c == 58
+# The words of a task that can name a file, a file:definition or a module, each once.
+export named(bs:Seq[N]) : Seq[Seq[N]] =
+  g = [(pathlike(c) ? true -> c | false -> 10) | c <- bs];
+  ws = [w | l <- lines(g), w <- [edges(l)], len([1 | c <- w, c == 46 or c == 47]) > 0, len(w) > 4, len(w) < 160];
+  [ws[i] | i <- 0..len(ws) - 1, len([1 | j <- 0..i - 1, line(ws, j) == ws[i]]) == 0]
+edges(w:Seq[N]) : Seq[N] =
+  ks = [i | i <- 0..len(w) - 1, letter(w[i])];
+  len(ks) < 1 ? true -> [] | false -> slice(w, ks[0], ks[len(ks) - 1] + 1)
+
+# ============================================================== what an error means
+low(bs:Seq[N]) : Seq[N] = [(b >= 65 and b <= 90 ? true -> b + 32 | false -> b) | b <- bs]
+# The company's word for a refused request: authentication, credits, rate_limit, configuration or
+# transient. started: this session had an accepted request, so a 400 is about this one request.
+export issue(code:N, body:Seq[N], gemini:B, started:B) : Text =
+  t = low(body);
+  money = len([1 | w <- ["balance", "insufficient", "billing", "credit", "exceeded_current_quota", "payment"], contains(t, tb(w))]) > 0;
+  code == 401 or code == 403 ? true -> "authentication" | false ->
+  (code == 402 or code == 405 ? true -> "credits" | false ->
+   (code == 429 ? true -> (money and not gemini ? true -> "credits" | false -> "rate_limit") | false ->
+    ((code == 400 or code == 404 or code == 422) and not started ? true -> "configuration" | false -> "transient")))
+# How long a provider asks to wait, from its header lines (0: it did not say).
+export wait(headers:Seq[N]) : N =
+  ls = [low(l) | l <- lines(headers)];
+  vs = [fold(0, [c - 48 | c <- after(l, 12), c >= 48, c <= 57], (a, d) -> a * 10 + (d as N)) | l <- ls, begins(l, "retry-after:"), len(l) < 24];
+  first(vs, 0)

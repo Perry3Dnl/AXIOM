@@ -16,7 +16,8 @@ works under, and `exco`, the company tool, written in AXIOM.
 | `exco.axc` | the company tool (the operations of design section 9) |
 | `modules/exonoms/company.axc` | the deterministic rules: record format, item states, evidence check, launch gate |
 | `codex.axc`, `modules/exonoms/codex.axc` | runs one session of OpenAI's Codex CLI as a worker: its container, the gateway that holds the key, the cost after every request, wrap-up and stop |
-| `tests/` | `records_test.axc`, `codex_test.axc` (axiom-test) and `workloop.axc` (the whole loop end to end) |
+| `relay.axc`, `modules/exonoms/relay.axc` | a work session that needs few requests: the program looks up what the task names, makes the change the model answers with, checks it, and asks again only with what is still wrong. `relay yield RECORDS REQUESTS.TSV` counts finished work for each 100 requests, per model and way of working |
+| `tests/` | `records_test.axc`, `codex_test.axc`, `relay_test.axc` (axiom-test) and `workloop.axc` (the whole loop end to end) |
 
 Records are plain text, one `key: value` per line, so any model can read them with no tool, and the
 format still works printed on paper. Every change writes one record atomically and appends one
