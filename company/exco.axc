@@ -264,6 +264,15 @@ cooling(cfg:Cfg, st:St, i:Seq[c.Field]) : B =
   | false -> waste(st, i) >= wastepatience() and fruitless(st, i) < streak() and c.minutes(cfg.now) - lastwaste(st, i) < coolmin()
 coolcount(st:St, i:Seq[c.Field]) : N = len(c.get(i, "recurs")) > 0 ? true -> stalled(st, i) | false -> waste(st, i)
 
+# A stop-check item runs alone (W-0906: "Nothing else runs while this check does (at most 30
+# minutes)"). While one is open and workable (ready, in progress or awaiting its check), no other
+# item may start or be offered, so the waste cannot grow while it is being diagnosed. A blocked,
+# finished, withdrawn or deferred stop-check holds nothing, and neither does one still waiting on a
+# dependency: the rest of the company resumes as soon as the stop-check ends.
+stopchecking(st:St) : Seq[Seq[N]] =
+  [c.get(i, "id") | i <- st.items, c.workable(istate(st, i)),
+   len([s | s <- c.getall(i, "scope"), startsw(s, tb("stop-check:"))]) > 0]
+
 reserved(st:St) : N = fold(0, active(st), (s, k) -> s + c.digits(c.get(k, "reserved")))
 available(st:St) : I = c.digits(c.get(st.ctl, "budget_left")) - reserved(st)
 paused(st:St) : B = yes(c.get(st.ctl, "paused"))
@@ -672,10 +681,12 @@ cmd_start(cfg:Cfg) =
   (st = state(cfg);
    i = load(cfg, id);
    s = istate(st, i);
+   hold = stopchecking(st);
    why2 = reasons([chk(not paused(st), "the company is paused: " ++ txt(c.get(st.ctl, "pause_reason"))),
                    chk(one(cfg, "rules") == rulesnow(cfg), "you must work under the current rules: pass --rules=" ++ txt(rulesnow(cfg)) ++ " after reading company/rules/" ++ txt(rulesnow(cfg))),
                    chk(not c.hostrequired(i), "the item requires " ++ txt(joinw(c.hostenvs(i))) ++ " (host-required): no worker can claim it; it awaits the owner or an authorized host operator"),
                    chk(not cooling(cfg, st, i), txt(id) ++ " is cooling down: " ++ txt(c.num(coolcount(st, i))) ++ " sessions ended without measurable progress; it probes at most once per " ++ txt(c.num(coolmin())) ++ " minutes instead of being relaunched (measurable progress or the next window makes it eligible again)"),
+                   chk(len(hold) == 0 or member(hold, id), txt(joinw(hold)) ++ " is a stop-check: nothing else runs until it finishes"),
                    chk(c.hostrequired(i) or c.workable(s), s == tb("precondition") ? true -> "the item's intent states a precondition; record what satisfies it first: exco depend " ++ txt(id) ++ " --on=W-... (waits until that item is verified) or exco precondition " ++ txt(id) ++ " --met=EVIDENCE (the check that it holds)" | false -> "the item is " ++ txt(s) ++ ", not ready, in progress or awaiting verification"),
                    chk(costof(i) <= itemcap(st.ctl), "the item costs more than the item cap of " ++ txt(c.num(itemcap(st.ctl))) ++ ": split it first"),
                    chk(len(one(cfg, "reserve")) < 1 or (alldigits(one(cfg, "reserve")) and c.digits(one(cfg, "reserve")) >= 1 and c.digits(one(cfg, "reserve")) <= costof(i)), "--reserve= is a whole number from 1 up to the item's estimate"),
@@ -1030,18 +1041,20 @@ cmd_close(cfg:Cfg) =
 # next: the launch gate (design section 11). Deterministic, no model call. Prints launch: yes|no.
 cmd_next(cfg:Cfg) =
   (st = state(cfg);
-   rv = reqviews(st, cfg);
+   hold = stopchecking(st);
+   rv = [v | v <- reqviews(st, cfg), len(hold) == 0 or member(hold, v.id)];
    miss = [v | v <- rv, len(v.ms) > 0];
    # Cooling is asked only of items that could start (W-0824 made it scan every session of every
    # ordinary item, and the gate went from about 40 seconds to past its 5-minute limit).
    wids = [v.id | v <- rv, len(v.ms) == 0, c.workable(v.state)];
    cool = [i | i <- st.items, member(wids, c.get(i, "id")) ? true -> cooling(cfg, st, i) | false -> false];
    g = gateview(st, [{id: v.id, state: v.state, cost: v.cost, active: v.active} | v <- rv, len(v.ms) == 0, len([j | j <- cool, c.get(j, "id") == v.id]) == 0]);
-   g0 = (len(miss) > 0 and not g.launch) ? true -> gate(st) | false -> g;
+   g0 = (len(miss) > 0 and not g.launch) ? true -> (len(hold) == 0 ? true -> gate(st) | false -> gateview(st, [v | v <- views(st), member(hold, v.id)])) | false -> g;
    say(tb("launch: ") ++ (g.launch ? true -> tb("yes") | false -> tb("no")));
    say(tb("reason: ") ++ ((not g.launch and g0.launch) ? true -> reqwhy(miss) | false -> g.why));
    >Out fold("", [i | i <- st.items, istate(st, i) == tb("host_required")],
              (a, i) -> a ++ "host-required: " ++ txt(c.get(i, "id") ++ [32] ++ c.get(i, "title")) ++ " requires " ++ txt(joinw(c.hostenvs(i))) ++ "; awaiting the owner or an authorized host operator\n");
+  >Out (len(hold) == 0 ? true -> "" | false -> "held: stop-check " ++ txt(joinw(hold)) ++ " is open; nothing else runs until it finishes\n");
    >Out fold("", g.eligible, (a, e) -> a ++ "eligible: " ++ txt(e) ++ "\n") ++
     fold("", miss, (a, v) -> a ++ "not eligible (missing inputs): " ++ txt(v.id) ++ " " ++ txt(joins(v.ms)) ++ "\n");
    >Out fold("", cool, (a, i) -> a ++ "cooling: " ++ txt(c.get(i, "id")) ++ " " ++ txt(c.num(coolcount(st, i))) ++ " sessions ended without measurable progress; it probes at most once per " ++ txt(c.num(coolmin())) ++ " minutes\n");
