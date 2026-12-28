@@ -15,6 +15,21 @@ on:
       - 'compiler/axc_modules.py'
       - 'axiom_adapter/axiom_vm2.c'
       - '.github/workflows/relay-portability.yml'
+  # Changes come from our own server (docs/CODE_STORE.md): main is copied here after its tests there.
+  push:
+    branches: [main]
+    paths:
+      - 'axiom_adapter/axiom_dhmp_mailbox.*'
+      - 'axiom_adapter/dhmp_mailbox.c'
+      - 'axiom_adapter/console_host.c'
+      - 'axiom_adapter/build_windows.cmd'
+      - 'axiom_adapter/tools/test_dhmp_mailbox.py'
+      - 'compiler/tests/test_relay*.py'
+      - 'compiler/tests/test_describe.py'
+      - 'compiler/tests/test_remote_compute.py'
+      - 'compiler/axc_modules.py'
+      - 'axiom_adapter/axiom_vm2.c'
+      - '.github/workflows/relay-portability.yml'
   workflow_dispatch:
 permissions:
   contents: read

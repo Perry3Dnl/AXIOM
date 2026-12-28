@@ -8,6 +8,13 @@ on:
       - 'core/native/windows/**'
       - 'core/native/x64/**'
       - '.github/workflows/windows-demo.yml'
+  # Changes come from our own server (docs/CODE_STORE.md): main is copied here after its tests there.
+  push:
+    branches: [main]
+    paths:
+      - 'core/native/windows/**'
+      - 'core/native/x64/**'
+      - '.github/workflows/windows-demo.yml'
   workflow_dispatch:
 permissions:
   contents: read

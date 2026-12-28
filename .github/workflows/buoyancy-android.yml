@@ -8,6 +8,16 @@ on:
       - 'core/native/self/axs.axc'
       - 'compiler/modules/axiom/game/android.axc'
       - '.github/workflows/buoyancy-android.yml'
+  # Changes come from our own server (docs/CODE_STORE.md): main is copied here after its tests there.
+  push:
+    branches: [main]
+    paths:
+      - 'ui/apps/buoyancy/**'
+      - 'core/physics/dddb/**'
+      - 'ui/axui/**'
+      - 'core/native/self/axs.axc'
+      - 'compiler/modules/axiom/game/android.axc'
+      - '.github/workflows/buoyancy-android.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -100,7 +110,7 @@ jobs:
   publish:
     # A direct public download of the exact APK that just passed the emulator checks.
     needs: native
-    if: github.repository == 'Perry3Dnl/AXIOM' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.repository == 'Perry3Dnl/AXIOM' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
