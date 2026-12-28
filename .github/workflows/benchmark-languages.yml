@@ -5,6 +5,8 @@ on:
       - '.github/workflows/benchmark-languages.yml'
       - 'benchmarks/languages/**'
       - '!benchmarks/languages/RESULTS.json'
+      - '!benchmarks/languages/RESULTS-BLOOD.json'
+      - '!benchmarks/languages/README.md'
   workflow_dispatch:
 permissions:
   contents: read
@@ -40,12 +42,6 @@ jobs:
         run: |
           set -o pipefail
           python3 benchmarks/languages/compare_arm64.py --runs 3 --limit 120 languages.json | tee languages.jsonl
-      - name: The same comparison with EXONOMS built by axs (benchmarks/languages/compare.axc)
-        shell: bash
-        run: |
-          set -o pipefail
-          sh ui/axui/build.sh --program benchmarks/languages/compare.axc build/compare
-          build/compare --runs=3 --limit=120 --only=EXONOMS,"EXONOMS + EAM",C languages-axs.json | tee languages-axs.jsonl
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -53,5 +49,38 @@ jobs:
           path: |
             languages.json
             languages.jsonl
-            languages-axs.json
-            languages-axs.jsonl
+  # EXONOMS against Blood (with C and Rust as yardsticks), by the runner written in EXONOMS.
+  blood:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    env:
+      BLOOD_VERSION: 0.0.25
+      BLOOD_SHA256: 68a0dd09f4386ee8a39c4120857e015fc94afa1830ca98341bb7a0fb294b2249
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust
+        run: |
+          command -v rustc || { curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal; echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"; }
+      - name: Blood (the release archive at a pinned checksum, not its install script)
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/blood.tar.gz" "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-linux-arm64.tar.gz"
+          echo "$BLOOD_SHA256  $RUNNER_TEMP/blood.tar.gz" | sha256sum -c
+          mkdir "$RUNNER_TEMP/blood" && tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP/blood"
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - name: Tool versions
+        run: cc --version | head -1; clang --version | head -1; rustc --version; blood --version; lscpu | head -20
+      - name: Build axs1 and axcheck (bootstraps axs from the seed)
+        run: sh tools/test/build.sh
+      - name: Same-worker comparison (benchmarks/languages/compare.axc)
+        shell: bash
+        run: |
+          set -o pipefail
+          sh ui/axui/build.sh --program benchmarks/languages/compare.axc build/compare
+          build/compare --runs=5 --limit=120 --only=EXONOMS,"EXONOMS + EAM",C,"C (factored)",Rust,Blood languages-blood.json | tee languages-blood.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: benchmark-blood
+          path: |
+            languages-blood.json
+            languages-blood.jsonl

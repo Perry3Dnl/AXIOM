@@ -18,6 +18,21 @@ not NumPy or other C helpers.
 Builds: C `cc -O3 -march=native`, Rust `rustc -C opt-level=3 -C target-cpu=native`,
 Go `go build`, Java `javac` and the default JVM, Node.js and CPython as installed.
 
+## Blood
+
+[Blood](https://github.com/anomalyco/blood) (0.0.25, early pre-alpha, native code through LLVM) is compared by
+`compare.axc`, the runner written in EXONOMS, in the workflow's `blood` job, with C and Rust on the
+same worker as yardsticks. `reference.blood` is the same port as `reference.rs`: same algorithms and
+data layout, no `unsafe`, no FFI.
+
+- Build: `blood build --release` for this machine's CPU, with Blood's own defaults: LLVM `-O3`, and overflow
+  and bounds checks on. Rust `-O` checks bounds but not overflow; C checks neither.
+- `EXONOMS` is the same algorithm as the others. `EXONOMS + EAM` is a different mathematical method (for
+  the matrix, compare it with `C (factored)`), so it says nothing about how fast the compiled code is.
+- Blood is installed from its release archive at a pinned SHA-256, not with its install script.
+
+## Method and runs
+
 Method (`compare_arm64.py`): one untimed run of every program, then three timed runs in
 rotating order; wall time of the whole process, so JVM, Node.js and CPython start-up
 are included, as is AXIOM's and C's process start. Every output is checked against the
