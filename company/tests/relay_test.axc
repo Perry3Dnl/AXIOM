@@ -1,6 +1,6 @@
 # exonoms.relay: reading a model's answer, putting its change into a file, and the errors of providers.
 t => axiom.test#fffa9012b3381fdb >Out
-r => exonoms.relay#3b17629918aeaed5
+r => exonoms.relay#8c383a8122e364b6
 
 tb(s:Text) = enc(Utf8, s)
 txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
@@ -11,6 +11,8 @@ def(b:Text) = txt(r.text(r.define(file(), r.lines(tb(b))).out))
 chg(a:Text, b:Text) = r.change(file(), r.lines(tb(a)), r.lines(tb(b)))
 
 pat(b:Text) : Text = (m = one("CHANGE x.axc\n<<<\n" ++ b ++ "\n>>>"); txt(r.text(r.patch(file(), m.old, m.new, m.both).out)))
+mend(s:Text) : Text = txt(r.text(r.mended(r.lines(tb(s)))))
+good() : Text = "f(xs:Seq[N]) : N =\n  s = fold(0, xs, (m, x) -> (x > m ? true -> (y = x; y) | false -> m));  # a | b ? c\n  s ? 0 -> 1 | m -> m\n\ng(x:N) = f([x]) ? !Oob -> 0 | v -> v\nh() = '|'\n"
 main = t.report("exonoms.relay", [
   t.eq_text("many moves in one answer", kinds("I will look.\nLOOK sort\nREAD a.md 1 20\n- RUN ls\nNOTE keep this\nLOOKING good\nDONE\n<<<\nevidence: 1: RUN it\nLOOK no\n>>>\n"), "LOOK READ RUN NOTE DONE"),
   t.eq_text("the argument, without marks", txt(one("**LOOK** `a/b.axc:f`").arg), "a/b.axc:f"),
@@ -28,6 +30,11 @@ main = t.report("exonoms.relay", [
   t.is_true("dashes between old and new lines", one("CHANGE x.axc\n<<<\na\n---\nb\n>>>").both),
   t.eq_text("a list in a text is no diff", txt(r.text(one("CHANGE x.md\n<<<\n- a\n===\n+ b\n>>>").old)), "- a\n"),
   t.eq_text("only new lines, given as the old ones", pat("inc(n:N) : N = n + 7\n==="), def("inc(n:N) : N = n + 7")),
+  t.eq_text("a choice without its last pattern", mend("f(x:N) : N = x > 3 ? true -> 1 | 2\ng(x:N) = [y > 3 ? true -> 1 | false -> 0 | y <- [x]]"), "f(x:N) : N = x > 3 ? true -> 1 | false -> 2\ng(x:N) = [y > 3 ? true -> 1 | false -> 0 | y <- [x]]\n"),
+  t.eq_text("a second choice in the last arm", mend("f(x:N) : N =\n  x > 3 ? true -> 1 | false ->\n    x > 2 ? true -> g(\"| ? \\\"\")\n      | h(x, 1)\n# note\n\ng() = 1"), "f(x:N) : N =\n  x > 3 ? true -> 1 | false -> (\n    x > 2 ? true -> g(\"| ? \\\"\")\n      | false -> h(x, 1))\n# note\n\ng() = 1\n"),
+  t.eq_text("steps in an arm", mend("f(x:N) : N = (x > 3 ? true -> 1 |\n  m = x + 1;\n  m == 2 ? true -> 5 | 6) + 1;\ng() = 1"), "f(x:N) : N = (x > 3 ? true -> 1 | false -> (\n  m = x + 1;\n  m == 2 ? true -> 5 | false -> 6)) + 1\ng() = 1\n"),
+  t.eq_text("steps in the first arm", mend("f(x:N) : N = x > 3 ? true -> m = x; m | false -> 0"), "f(x:N) : N = x > 3 ? true -> ( m = x; m) | false -> 0\n"),
+  t.eq_text("good code stays as it is", mend(good()), good()),
   t.is_true("how an error is mended", r.contains(r.mend(tb("line 2:3: index must be an integer, got Q")), tb("//")) and len(r.mend(tb("other"))) == 0),
   t.is_false("loose lines without old lines", r.patch(file(), r.lines(tb("m = 1;")), [], false).ok),
   t.eq_text("definitions that stand there twice become one", txt(r.text(r.define(r.lines(tb("f() = 1\ng() = 2\nf() = 3\n")), r.lines(tb("f() = 4"))).out)), "f() = 4\ng() = 2\n"),

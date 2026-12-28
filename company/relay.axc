@@ -27,7 +27,7 @@
 # It prints "status PHASE" lines and at the end: spent CENTS, tokens N, requests N, looks N, changes N,
 # failed N, issue WORD, detail TEXT, exit N. The result is dir/out/result.txt, as every worker writes it.
 c => exonoms.company#ddc54318ba5b95c0
-r => exonoms.relay#3b17629918aeaed5
+r => exonoms.relay#8c383a8122e364b6
 
 tb(t:Text) = enc(Utf8, t)
 txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
@@ -183,6 +183,19 @@ pinned(u:Run, f:Seq[N], k:N) : Check !Io !Deny !Parse !Range @Proc =
   k == 0 or a.ok or len(hs) < 1 ? true -> a | false ->
   (w = write(u, f, r.text(r.withheader(r.lines(text(u, f)), hs)));
    k ? 0 -> a | m -> pinned(u, f, m - 1))
+# A file the checker cannot read, with the slips a program can mend put right; as it was when that does
+# not bring the checker further.
+tidy(u:Run, f:Seq[N]) : B !Io !Deny !Parse !Range !Bound @Proc =
+  old = text(u, f);
+  a = look(u, f);
+  unread = r.contains(a.says, tb(": expected ")) or r.contains(a.says, tb("a body must end"));
+  a.ok or not unread or len(old) > 60000 ? true -> false | false ->
+  (new = r.text(r.mended(r.lines(old)));
+   new == old ? true -> false | false ->
+   (w = write(u, f, new);
+    b = look(u, f);
+    n = r.errorline(b.says, f);
+    b.ok or n == 0 or n > r.errorline(a.says, f) or not r.contains(b.says, tb(": expected ")) ? true -> true | false -> (back = write(u, f, old); false)))
 # "name axiom.x" and "header x => axiom.x#hash" of a module, or [] when the file is none.
 Id = {name:Seq[N], pin:Seq[N]}
 identity(u:Run, f:Seq[N]) : Seq[Id] !Io !Deny !Parse !Range !Oob @Proc =
@@ -243,10 +256,12 @@ another(u:Run, f:Seq[N], m:More) : More !Io !Deny !Parse !Range @Proc =
 allerrors(u:Run, k:Check) : Seq[N] !Io !Deny !Parse !Range !Bound @Proc =
   n = r.errorline(k.says, k.file);
   n == 0 ? true -> k.says ++ r.mend(k.says) | false ->
-  until(m -> m.end, m -> another(u, k.file, m), {ls: r.lines(text(u, k.file)), gone: ([] : Seq[Seq[N]]), says: middle(k.says, 1800) ++ lineof(u, k.file, n), n: n, end: false}, 9).says ++ r.mend(k.says)
+  (all = until(m -> m.end, m -> another(u, k.file, m), {ls: r.lines(text(u, k.file)), gone: ([] : Seq[Seq[N]]), says: middle(k.says, 1800) ++ lineof(u, k.file, n), n: n, end: false}, 9).says;
+   all ++ r.mend(all))
 Judged = {ok:B, n:N, tests:N, says:Seq[N], first:Seq[N]}
 judge(u:Run) : Judged !Io !Deny !Parse !Range !Oob !Bound @Proc =
   fs = [f | f <- changed(u), finishes(f, ".axc")];
+  mended = [tidy(u, f) | f <- fs, len(text(u, f)) > 0];
   sp = until(s -> len(s.todo) < 1 or len(s.seen) > 60, s -> spread(u, s), {todo: [f | f <- fs, not istest(f)], seen: ([] : Seq[Seq[N]])}, 80);
   now2 = [f | f <- changed(u), finishes(f, ".axc")];
   there = [f | f <- now2, len(text(u, f)) > 0];

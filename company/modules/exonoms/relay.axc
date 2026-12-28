@@ -226,6 +226,89 @@ export wait(headers:Seq[N]) : N =
   vs = [fold(0, [c - 48 | c <- after(l, 12), c >= 48, c <= 57], (a, d) -> a * 10 + (d as N)) | l <- ls, begins(l, "retry-after:"), len(l) < 24];
   first(vs, 0)
 
+# ============================================================== grammar slips a program can mend
+# Models that know other languages write a choice as "test ? true -> a | b", put a second choice or
+# steps in its last arm without parentheses, and end a definition with a semicolon. In a trial 7 of 12
+# requests went to the first of these alone (2026-12-28). What is meant is certain in each case, so
+# mended() writes it as EXONOMS has it. It is only used on a file the checker refuses.
+# Tok: gap is the white space and the notes before it. top: it starts a line at its beginning.
+Tok = {gap:Seq[N], s:Seq[N], top:B}
+Cut = {i:N, gap:N, out:Seq[Tok]}
+twos() : Seq[Text] = ["->", "<-", "==", "!=", "<=", ">=", "=>", "++", "//", "..", "&&", "||"]
+# The end of the text or character that starts at i with mark q.
+quoted(bs:Seq[N], i:N, q:N) : N =
+  e = fold({z: 0, esc: false}, [i + k | k <- 1..4000, i + k < len(bs)], (s, j) ->
+    (s.z > 0 ? true -> s | false -> (s.esc ? true -> {z: 0, esc: false} | false -> (at(bs, j) == 92 ? true -> {z: 0, esc: true} | false -> {z: (at(bs, j) == q or at(bs, j) == 10 ? true -> j + 1 | false -> 0), esc: false}))));
+  e.z == 0 ? true -> len(bs) | false -> e.z
+linestart(bs:Seq[N], i:N) : B = i < 1 ? true -> true | false -> at(bs, i - 1) == 10
+cut(bs:Seq[N], s:Cut) : Cut =
+  ch = at(bs, s.i);
+  isws(ch) or ch == 10 ? true -> {i: s.i + 1, gap: s.gap, out: s.out} | false ->
+  (ch == 35 ? true -> {i: first([s.i + k | k <- 0..2000, at(bs, s.i + k) == 10], len(bs)), gap: s.gap, out: s.out} | false ->
+   (e = ch == 34 or ch == 39 ? true -> quoted(bs, s.i, ch) | false ->
+      (letter(ch) ? true -> first([s.i + k | k <- 0..200, not letter(at(bs, s.i + k))], len(bs)) | false ->
+       (len([1 | w <- twos(), slice(bs, s.i, s.i + 2) == tb(w)]) > 0 ? true -> s.i + 2 | false -> s.i + 1));
+    {i: e, gap: e, out: s.out ++ [{gap: slice(bs, s.gap, s.i), s: slice(bs, s.i, e), top: linestart(bs, s.i)}]}))
+tok(ts:Seq[Tok], i:N) : Tok = i < len(ts) ? true -> ts[i] | false -> {gap: [], s: [], top: true}
+is(ts:Seq[Tok], i:N, w:Text) : B = i < len(ts) and ts[i].s == tb(w)
+was(ts:Seq[Tok], i:N, w:Text) : B = i > 0 and is(ts, i - 1, w)
+opening(s:Seq[N]) : B = s == [40] or s == [91] or s == [123]
+closing(s:Seq[N]) : B = s == [41] or s == [93] or s == [125]
+newdef(t:Tok) : B = t.top and not closing(t.s) and t.s != [124]
+# Does the arm that starts at token i begin with a step, "name = ..."?
+steps(ts:Seq[Tok], i:N) : B = i + 1 < len(ts) and letter(at(ts[i].s, 0)) and is(ts, i + 1, "=")
+# Is there a choice in the arm that starts at token i, outside parentheses?
+nested(ts:Seq[Tok], i:N) : B =
+  fold({d: 0, said: 0}, [i + k | k <- 0..len(ts) - 1, i + k < len(ts)], (s, j) ->
+    (s.said > 0 ? true -> s | false ->
+     (t = tok(ts, j);
+      opening(t.s) ? true -> {d: s.d + 1, said: 0} | false ->
+      (closing(t.s) and s.d > 0 ? true -> {d: (s.d > 0 ? true -> s.d - 1 | false -> 0), said: 0} | false ->
+       (s.d > 0 ? true -> s | false ->
+        (t.s == [63] ? true -> {d: 0, said: 1} | false ->
+         (closing(t.s) or t.s == [124] or t.s == [44] or t.s == [59] or (newdef(t) and j > i) ? true -> {d: 0, said: 2} | false -> s))))))).said == 1
+# k: 0 a definition, 40 91 123 a bracket, 1 parentheses put around steps, 2 around a choice.
+# c: the choice open there: 0 none, 1 its true arm, 2 its false arm, 9 one with other patterns.
+Open = {k:N, c:N}
+Mending = {open:Seq[Open], out:Seq[N], n:N}
+top(os:Seq[Open]) : Open = len(os) < 1 ? true -> {k: 0, c: 0} | false -> os[len(os) - 1]
+less1(os:Seq[Open]) : Seq[Open] = [os[i] | i <- 0..len(os) - 1, i + 1 < len(os)]
+setc(os:Seq[Open], c:N) : Seq[Open] = less1(os) ++ [{k: top(os).k, c: c}]
+# How many of our own parentheses at the end of os close before token s.
+shut(os:Seq[Open], s:Seq[N], fresh:B) : N =
+  fold({n: 0, go: true}, [os[len(os) - 1 - i] | i <- 0..len(os) - 1], (a, o) ->
+    (not a.go or not (o.k == 1 or o.k == 2) ? true -> {n: a.n, go: false} | false ->
+     (closing(s) or fresh or s == [44] or (s == [59] and o.k == 2) or (s == [124] and o.c != 1 and o.c != 9) ? true -> {n: a.n + 1, go: true} | false -> {n: a.n, go: false}))).n
+# The start of an arm at token i: our own parenthesis when it needs one.
+arm(ts:Seq[Tok], i:N, m:Mending) : Mending =
+  k = steps(ts, i) ? true -> 1 | false -> (top(m.open).c == 2 and nested(ts, i) ? true -> 2 | false -> 0);
+  k == 0 ? true -> m | false -> {open: m.open ++ [{k: k, c: 0}], out: m.out ++ [32, 40], n: m.n + 1}
+mendone(ts:Seq[Tok], m0:Mending, i:N) : Mending =
+  t = i < len(ts) ? true -> ts[i] | false -> {gap: [], s: [], top: true};
+  fresh = i >= len(ts) or newdef(t);
+  n = shut(m0.open, t.s, fresh);
+  os0 = m0.open;
+  os = [os0[j] | j <- 0..len(os0) - 1, j + n < len(os0)];
+  m = {open: (fresh ? true -> [{k: 0, c: 0}] | false -> os), out: m0.out ++ [41 | _ <- 1..n], n: m0.n};
+  next = i + 1 >= len(ts) or newdef(ts[i + 1]);
+  # A semicolon behind the last expression of a definition.
+  t.s == [59] and next and top(m.open).k == 0 ? true -> {open: m.open, out: m.out ++ t.gap, n: m.n + 1} | false ->
+  (w = {open: m.open, out: m.out ++ t.gap ++ t.s, n: m.n};
+   opening(t.s) ? true -> {open: w.open ++ [{k: at(t.s, 0), c: 0}], out: w.out, n: w.n} | false ->
+   (closing(t.s) ? true -> {open: less1(w.open), out: w.out, n: w.n} | false ->
+    (t.s == [59] or t.s == [44] ? true -> {open: setc(w.open, 0), out: w.out, n: w.n} | false ->
+     (t.s == [63] ? true -> {open: setc(w.open, (is(ts, i + 1, "true") and is(ts, i + 2, "->") ? true -> 1 | false -> 9)), out: w.out, n: w.n} | false ->
+      (t.s == [124] and top(w.open).c == 1 and top(w.open).k != 91 ? true ->
+        (v = {open: setc(w.open, 2), out: w.out, n: w.n};
+         is(ts, i + 2, "->") ? true -> v | false -> arm(ts, i + 1, {open: v.open, out: v.out ++ tb(" false ->"), n: v.n + 1})) | false ->
+       (t.s == tb("->") and (top(w.open).c == 1 or top(w.open).c == 2) and (was(ts, i, "true") or was(ts, i, "false")) ? true -> arm(ts, i + 1, w) | false -> w))))))
+# The lines of a file with its slips mended; the same lines when there are none.
+export mended(fl:Seq[Seq[N]]) : Seq[Seq[N]] !Bound =
+  bs = text(fl);
+  ts = until(s -> s.i >= len(bs), s -> cut(bs, s), {i: 0, gap: 0, out: ([] : Seq[Tok])}, len(bs) + 1);
+  m = fold({open: [{k: 0, c: 0}], out: ([] : Seq[N]), n: 0}, 0..len(ts.out), (m, i) -> mendone(ts.out, m, i));
+  m.n == 0 ? true -> fl | false -> lines(m.out ++ slice(bs, ts.gap, len(bs)))
+
 # ============================================================== how an error is mended
 # What the checker says, and how it is written instead: for errors a model met more than once in one
 # session because the words alone did not tell it what to write.
@@ -233,7 +316,9 @@ Mend = {says:Text, how:Text}
 mends() : Seq[Mend] = [
   {says: "can fail with", how: "Add the failure to the signature only when the task allows it. Otherwise catch it where it arises, for example (xs[i] ? !_ -> 0 | v -> v) for a list item, or test first so that it cannot happen."},
   {says: "index must be an integer, got Q", how: "a / b gives an exact fraction (Q). For a place in a list use whole division: xs[n // 2]."},
-  {says: "not proven >= 0", how: "A difference can be below 0. Show that it is not with a choice on the same name: m > 0 ? true -> xs[m - 1] | false -> 0."}]
+  {says: "not proven >= 0", how: "A difference can be below 0. Show that it is not with a choice on the same name: m > 0 ? true -> xs[m - 1] | false -> 0."},
+  {says: "does not accept Seq[N]", how: "The Text of bytes is dec(Utf8, [(b as U8) | b <- bs]); the text of one number is enc(Dec, n)."},
+  {says: "no strictly decreasing N measure", how: "Go along a list with fold, or with until(stop, step, start, most), which can fail with !Bound: until(s -> s.i >= len(xs), s -> {i: s.i + 1, out: s.out ++ slice(xs, s.i, s.i + 1)}, {i: 0, out: ([] : Seq[N])}, len(xs) + 1).out"}]
 export mend(says:Seq[N]) : Seq[N] = [b | m <- mends(), contains(says, tb(m.says)), b <- tb(m.how ++ "\n")]
 
 # ============================================================== more than one error for each request
