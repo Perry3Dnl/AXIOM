@@ -21,10 +21,10 @@ scenario(cfg:Cfg) : Seq[t.Check] =
   big = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Huge", "--intent=all of it", "--accept=done", "--cost=5000"]);
   bad = x(cfg, ["item", "--by=claude", "--objective=O-0009", "--title=x", "--intent=y", "--accept=z"]);
   g1 = x(cfg, ["next"]);
-  early = x(cfg, ["start", "W-0002", "--by=gpt", "--approach=try", "--rules=v4"]);
+  early = x(cfg, ["start", "W-0002", "--by=gpt", "--approach=try", "--rules=v5"]);
   stale = x(cfg, ["start", "W-0001", "--by=gpt", "--approach=survey", "--rules=v0"]);
-  c1 = x(cfg, ["start", "W-0001", "--by=gpt", "--approach=survey", "--rules=v4", "--model=gpt-test", "--predicted=40", "--predicted-basis=measured: test"]);
-  c2 = x(cfg, ["start", "W-0001", "--by=claude", "--approach=alternative", "--rules=v4"]);
+  c1 = x(cfg, ["start", "W-0001", "--by=gpt", "--approach=survey", "--rules=v5", "--model=gpt-test", "--predicted=40", "--predicted-basis=measured: test"]);
+  c2 = x(cfg, ["start", "W-0001", "--by=claude", "--approach=alternative", "--rules=v5"]);
   active_db = x(cfg, ["dashboard"]);
   g2 = x(cfg, ["next"]);
   noev = x(cfg, ["complete", "C-0001", "--by=gpt", "--reflection=no suggestion"]);
@@ -35,13 +35,13 @@ scenario(cfg:Cfg) : Seq[t.Check] =
   pz = x(cfg, ["pause", "--by=gpt", "--reason=x"]);
   po = x(cfg, ["pause", "--by=owner", "--reason=checking costs"]);
   g3 = x(cfg, ["next"]);
-  st = x(cfg, ["start", "W-0002", "--by=gpt", "--approach=try", "--rules=v4"]);
+  st = x(cfg, ["start", "W-0002", "--by=gpt", "--approach=try", "--rules=v5"]);
   re = x(cfg, ["resume", "--by=owner"]);
-  c3 = x(cfg, ["start", "W-0002", "--by=gpt", "--approach=blocked soon", "--rules=v4"]);
-  money = x(cfg, ["start", "W-0002", "--by=claude", "--approach=second", "--rules=v4"]);
+  c3 = x(cfg, ["start", "W-0002", "--by=gpt", "--approach=blocked soon", "--rules=v5"]);
+  money = x(cfg, ["start", "W-0002", "--by=claude", "--approach=second", "--rules=v5"]);
   bl = x(cfg, ["block", "C-0003", "--by=gpt", "--reason=needs GPU host"]);
   ub = x(cfg, ["unblock", "W-0002", "--by=owner", "--note=host ready"]);
-  c4 = x(cfg, ["start", "W-0002", "--by=claude", "--approach=check", "--rules=v4"]);
+  c4 = x(cfg, ["start", "W-0002", "--by=claude", "--approach=check", "--rules=v5"]);
   half = x(cfg, ["complete", "C-0004", "--by=claude", "--evidence=2: proofs", "--reflection=no suggestion"]);
   full = x(cfg, ["complete", "C-0004", "--by=claude", "--evidence=1: table", "--evidence=2: proofs", "--reflection=item was the right size", "--needs-check"]);
   self = x(cfg, ["verify", "W-0002", "--by=claude", "--result=pass", "--evidence=my own table"]);
@@ -58,11 +58,11 @@ scenario(cfg:Cfg) : Seq[t.Check] =
   db = x(cfg, ["dashboard"]);
   o2 = x(cfg, ["objective", "--by=owner", "--title=Loops", "--outcome=no endless relaunch"]);
   w5 = x(cfg, ["item", "--by=owner", "--objective=O-0002", "--title=Hard", "--intent=workers cannot finish it", "--accept=done", "--cost=10"]);
-  k1 = x(cfg, ["start", "W-0004", "--by=worker-openai-1", "--approach=one session", "--rules=v4"]);
+  k1 = x(cfg, ["start", "W-0004", "--by=worker-openai-1", "--approach=one session", "--rules=v5"]);
   p1 = x(cfg, ["checkpoint", "C-0005", "--by=worker-openai-1", "--note=part", "--progress=yes"]);
-  k2 = at(cfg, "2026-12-21T12:02Z", ["start", "W-0004", "--by=worker-claude-2", "--approach=one session", "--rules=v4"]);
+  k2 = at(cfg, "2026-12-21T12:02Z", ["start", "W-0004", "--by=worker-claude-2", "--approach=one session", "--rules=v5"]);
   p2 = at(cfg, "2026-12-21T12:10Z", ["checkpoint", "C-0006", "--by=worker-claude-2", "--note=part", "--spent=3"]);
-  k3 = at(cfg, "2026-12-21T12:12Z", ["start", "W-0004", "--by=worker-openai-3", "--approach=one session", "--rules=v4"]);
+  k3 = at(cfg, "2026-12-21T12:12Z", ["start", "W-0004", "--by=worker-openai-3", "--approach=one session", "--rules=v5"]);
   p3 = at(cfg, "2026-12-21T12:20Z", ["checkpoint", "C-0007", "--by=worker-openai-3", "--note=part", "--spent=3"]);
   g4 = x(cfg, ["next"]);
   db2 = x(cfg, ["dashboard"]);
@@ -71,7 +71,7 @@ scenario(cfg:Cfg) : Seq[t.Check] =
    refused("an item needs an existing objective", bad, "--objective= must name an existing objective (O-NNNN)"),
    ok("the gate launches for unclaimed ready work", g1, "launch: yes\nreason: eligible work and resources\neligible: W-0001\n"),
    refused("a queued item cannot start", early, "the item is queued, not ready, in progress or awaiting verification"),
-   refused("old rules cannot start", stale, "you must work under the current rules: pass --rules=v4 after reading company/rules/v4"),
+   refused("old rules cannot start", stale, "you must work under the current rules: pass --rules=v5 after reading company/rules/v5"),
    ok("a contribution starts", c1, "C-0001\n"),
    ok("parallel work is visible", c2, "C-0002\nnote: C-0001 by gpt is also working on W-0001: survey\n"),
    ok("work in progress is no reason to launch", g2, "launch: no\nreason: no unclaimed eligible work: the open items are in progress, awaiting a check, blocked, deferred, waiting on dependencies or waiting on a stated precondition\n"),
@@ -137,25 +137,25 @@ scenario(cfg:Cfg) : Seq[t.Check] =
    t.is_true("the stale session keeps its record", contains(file(cfg, "records/contributions/C-0002.txt"), "state: stale"))]
 freshscenario(cfg:Cfg) : Seq[t.Check] =
   w = x(cfg, ["item", "--by=owner", "--objective=O-0002", "--title=Fresh review", "--intent=check", "--accept=evidence", "--cost=10"]);
-  a = x(cfg, ["start", "W-0005", "--by=worker-openai-100", "--approach=author", "--rules=v4"]);
+  a = x(cfg, ["start", "W-0005", "--by=worker-openai-100", "--approach=author", "--rules=v5"]);
   d = x(cfg, ["complete", "C-0008", "--by=worker-openai-100", "--evidence=1: result", "--reflection=review", "--needs-check"]);
   u = x(cfg, ["verify", "W-0005", "--by=worker-openai-101", "--result=pass", "--evidence=unassigned"]);
   w2 = x(cfg, ["item", "--by=owner", "--objective=O-0002", "--title=Exact check", "--intent=review", "--accept=evidence", "--scope=verification-for:W-0005:C-0008", "--cost=10"]);
-  a2 = x(cfg, ["start", "W-0006", "--by=worker-openai-100", "--approach=self", "--rules=v4"]);
+  a2 = x(cfg, ["start", "W-0006", "--by=worker-openai-100", "--approach=self", "--rules=v5"]);
   self = x(cfg, ["verify", "W-0005", "--by=worker-openai-100", "--result=pass", "--evidence=self"]);
   p = x(cfg, ["checkpoint", "C-0009", "--by=worker-openai-100", "--note=handoff"]);
-  a3 = x(cfg, ["start", "W-0006", "--by=worker-openai-101", "--approach=independent", "--rules=v4"]);
+  a3 = x(cfg, ["start", "W-0006", "--by=worker-openai-101", "--approach=independent", "--rules=v5"]);
   v = x(cfg, ["verify", "W-0005", "--by=worker-openai-101", "--result=pass", "--evidence=independent rerun"]);
   wi = x(cfg, ["item", "--by=owner", "--objective=O-0002", "--title=Interrupted", "--intent=retry", "--accept=t", "--cost=10"]);
-  i1 = x(cfg, ["start", "W-0007", "--by=worker-openai-102", "--approach=interrupted", "--rules=v4"]);
+  i1 = x(cfg, ["start", "W-0007", "--by=worker-openai-102", "--approach=interrupted", "--rules=v5"]);
   i2 = x(cfg, ["checkpoint", "C-0011", "--by=worker-openai-102", "--note=interrupted", "--spent=0"]);
-  i3 = at(cfg, "2026-12-21T12:01Z", ["start", "W-0007", "--by=worker-openai-103", "--approach=interrupted", "--rules=v4"]);
+  i3 = at(cfg, "2026-12-21T12:01Z", ["start", "W-0007", "--by=worker-openai-103", "--approach=interrupted", "--rules=v5"]);
   i4 = at(cfg, "2026-12-21T12:05Z", ["checkpoint", "C-0012", "--by=worker-openai-103", "--note=four minutes, no change", "--spent=5"]);
-  i5 = at(cfg, "2026-12-21T12:06Z", ["start", "W-0007", "--by=worker-openai-104", "--approach=read", "--rules=v4"]);
+  i5 = at(cfg, "2026-12-21T12:06Z", ["start", "W-0007", "--by=worker-openai-104", "--approach=read", "--rules=v5"]);
   i6 = at(cfg, "2026-12-21T12:11Z", ["checkpoint", "C-0013", "--by=worker-openai-104", "--note=provider unavailable", "--spent=5", "--unavailable=transient"]);
-  i7 = at(cfg, "2026-12-21T12:12Z", ["start", "W-0007", "--by=worker-openai-105", "--approach=read", "--rules=v4"]);
+  i7 = at(cfg, "2026-12-21T12:12Z", ["start", "W-0007", "--by=worker-openai-105", "--approach=read", "--rules=v5"]);
   i8 = at(cfg, "2026-12-21T12:14Z", ["checkpoint", "C-0014", "--by=worker-openai-105", "--note=read only", "--spent=3", "--progress=no"]);
-  i9 = at(cfg, "2026-12-21T12:15Z", ["start", "W-0007", "--by=worker-openai-106", "--approach=read", "--rules=v4"]);
+  i9 = at(cfg, "2026-12-21T12:15Z", ["start", "W-0007", "--by=worker-openai-106", "--approach=read", "--rules=v5"]);
   i10 = at(cfg, "2026-12-21T12:17Z", ["checkpoint", "C-0015", "--by=worker-openai-106", "--note=read only", "--spent=3", "--progress=no"]);
   [ok("fresh review parent", w, "W-0005\n"), ok("author starts", a, "C-0008\n"), ok("awaiting check", d, "W-0005 awaits verification\n"),
    t.is_true("unassigned session refused", u.exit != 0), ok("linked checker", w2, "W-0006\n"), ok("self starts review", a2, "C-0009\n"),
@@ -178,33 +178,33 @@ recurscenario(cfg:Cfg) : Seq[t.Check] =
   other = x(cfg, ["item", "--by=owner", "--objective=O-0001", "--title=Other work", "--intent=y", "--accept=z", "--cost=10"]);
   rbad = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Review", "--intent=look after the company", "--accept=report", "--recur=0"]);
   rw = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Review the company", "--intent=look after the company", "--accept=report", "--cost=10", "--recur=2"]);
-  rs = x(cfg, ["start", "W-0002", "--by=gpt", "--approach=review", "--rules=v4"]);
+  rs = x(cfg, ["start", "W-0002", "--by=gpt", "--approach=review", "--rules=v5"]);
   rc = x(cfg, ["complete", "C-0001", "--by=gpt", "--evidence=1: report written", "--reflection=no suggestion"]);
   rt0 = x(cfg, ["tidy"]);
-  ra = x(cfg, ["start", "W-0001", "--by=claude", "--approach=first try", "--rules=v4"]);
+  ra = x(cfg, ["start", "W-0001", "--by=claude", "--approach=first try", "--rules=v5"]);
   rt1 = x(cfg, ["tidy"]);
   rp = x(cfg, ["checkpoint", "C-0002", "--by=claude", "--note=half"]);
-  rb = x(cfg, ["start", "W-0001", "--by=gpt", "--approach=second try", "--rules=v4"]);
+  rb = x(cfg, ["start", "W-0001", "--by=gpt", "--approach=second try", "--rules=v5"]);
   rt2 = x(cfg, ["tidy"]);
   rt3 = x(cfg, ["tidy"]);
   hw = x(cfg, ["item", "--by=owner", "--objective=O-0001", "--title=Hourly summary", "--intent=a short update for the owner", "--accept=a summary of progress and breakthroughs since the last one", "--cost=5", "--recur=1", "--recur-minutes=60", "--report"]);
-  hs = x(cfg, ["start", "W-0004", "--by=worker-openai-9", "--approach=summarize", "--rules=v4"]);
+  hs = x(cfg, ["start", "W-0004", "--by=worker-openai-9", "--approach=summarize", "--rules=v5"]);
   hc = x(cfg, ["complete", "C-0004", "--by=worker-openai-9", "--evidence=1: Two items moved <b>forward</b>; nothing broke.", "--reflection=no suggestion", "--needs-check"]);
-  ho = at(cfg, "2026-12-21T12:30Z", ["start", "W-0001", "--by=claude", "--approach=third try", "--rules=v4"]);
+  ho = at(cfg, "2026-12-21T12:30Z", ["start", "W-0001", "--by=claude", "--approach=third try", "--rules=v5"]);
   ht1 = at(cfg, "2026-12-21T12:40Z", ["tidy"]);
   ht2 = at(cfg, "2026-12-21T13:05Z", ["tidy"]);
-  hs2 = at(cfg, "2026-12-21T13:06Z", ["start", "W-0005", "--by=worker-claude-9", "--approach=summarize", "--rules=v4"]);
+  hs2 = at(cfg, "2026-12-21T13:06Z", ["start", "W-0005", "--by=worker-claude-9", "--approach=summarize", "--rules=v5"]);
   hc2 = at(cfg, "2026-12-21T13:08Z", ["complete", "C-0006", "--by=worker-claude-9", "--evidence=1: Quiet hour: one retry on W-0001.", "--reflection=no suggestion", "--needs-check"]);
   ht3 = at(cfg, "2026-12-21T14:30Z", ["tidy"]);
   hdb = x(cfg, ["dashboard"]);
   ow = at(cfg, "2026-12-21T14:31Z", ["item", "--by=owner", "--objective=O-0001", "--title=Outage item", "--intent=x", "--accept=y", "--cost=5"]);
-  os1 = at(cfg, "2026-12-21T14:32Z", ["start", "W-0006", "--by=worker-openai-21", "--approach=a", "--rules=v4"]);
+  os1 = at(cfg, "2026-12-21T14:32Z", ["start", "W-0006", "--by=worker-openai-21", "--approach=a", "--rules=v5"]);
   oc1 = at(cfg, "2026-12-21T14:33Z", ["checkpoint", "C-0007", "--by=worker-openai-21", "--note=OpenAI unavailable (credits)", "--unavailable=credits"]);
-  os2 = at(cfg, "2026-12-21T14:34Z", ["start", "W-0006", "--by=worker-cursor-22", "--approach=a", "--rules=v4"]);
+  os2 = at(cfg, "2026-12-21T14:34Z", ["start", "W-0006", "--by=worker-cursor-22", "--approach=a", "--rules=v5"]);
   oc2 = at(cfg, "2026-12-21T14:35Z", ["checkpoint", "C-0008", "--by=worker-cursor-22", "--note=Cursor unavailable (rate_limit)", "--unavailable=rate_limit"]);
-  os3 = at(cfg, "2026-12-21T14:36Z", ["start", "W-0006", "--by=worker-openai-23", "--approach=a", "--rules=v4"]);
+  os3 = at(cfg, "2026-12-21T14:36Z", ["start", "W-0006", "--by=worker-openai-23", "--approach=a", "--rules=v5"]);
   oc3 = at(cfg, "2026-12-21T14:37Z", ["checkpoint", "C-0009", "--by=worker-openai-23", "--note=OpenAI unavailable (credits)", "--unavailable=credits"]);
-  os4 = at(cfg, "2026-12-21T14:38Z", ["start", "W-0006", "--by=worker-openai-24", "--approach=a", "--rules=v4"]);
+  os4 = at(cfg, "2026-12-21T14:38Z", ["start", "W-0006", "--by=worker-openai-24", "--approach=a", "--rules=v5"]);
   oc4 = at(cfg, "2026-12-21T14:39Z", ["checkpoint", "C-0010", "--by=worker-openai-24", "--note=part", "--unavailable=nonsense"]);
   [ok("an item hit by provider outages", ow, "W-0006
 "), ok("outage session 1", os1, "C-0007
@@ -257,8 +257,8 @@ partscenario(cfg:Cfg) : Seq[t.Check] =
   sg3 = x(cfg, ["suggest", "--by=gpt", "--title=Still open", "--problem=p", "--approach=a"]);
   sdb = x(cfg, ["dashboard"]);
   g1 = x(cfg, ["next"]);
-  rbad = x(cfg, ["start", "W-0002", "--by=claude", "--approach=types", "--rules=v4", "--reserve=11"]);
-  s1 = x(cfg, ["start", "W-0002", "--by=claude", "--approach=types", "--rules=v4", "--reserve=3"]);
+  rbad = x(cfg, ["start", "W-0002", "--by=claude", "--approach=types", "--rules=v5", "--reserve=11"]);
+  s1 = x(cfg, ["start", "W-0002", "--by=claude", "--approach=types", "--rules=v5", "--reserve=3"]);
   c1 = x(cfg, ["complete", "C-0001", "--by=claude", "--evidence=1: tests pass", "--reflection=none", "--needs-check"]);
   v1 = x(cfg, ["verify", "W-0002", "--by=gpt", "--result=pass", "--evidence=ran them"]);
   wd = x(cfg, ["withdraw", "W-0003", "--by=claude", "--reason=not needed after all"]);
@@ -267,7 +267,7 @@ partscenario(cfg:Cfg) : Seq[t.Check] =
   # S-0063: a recovery or part item that repeats every path an already verified sibling of the same
   # recovery parent delivers is refused, unless --distinct= says why it is a different follow-up.
   pv = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Euler-14 oracle", "--intent=write challenges/euler-14/verify_test.axc", "--accept=challenges/euler-14/verify_test.axc passes", "--cost=10", "--part-of=W-0001"]);
-  pvs = x(cfg, ["start", "W-0005", "--by=claude", "--approach=write the oracle test", "--rules=v4"]);
+  pvs = x(cfg, ["start", "W-0005", "--by=claude", "--approach=write the oracle test", "--rules=v5"]);
   pvc = x(cfg, ["complete", "C-0002", "--by=claude", "--evidence=1: the oracle test passes", "--reflection=none", "--needs-check"]);
   dupwait = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Recover euler-14 test", "--intent=older checkpoint asks for challenges/euler-14/verify_test.axc", "--accept=challenges/euler-14/verify_test.axc exists and passes", "--cost=10", "--part-of=W-0001"]);
   pvv = x(cfg, ["verify", "W-0005", "--by=gpt", "--result=pass", "--evidence=ran the oracle test"]);
@@ -276,7 +276,7 @@ partscenario(cfg:Cfg) : Seq[t.Check] =
   oth = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Euler-78 oracle", "--intent=write challenges/euler-78/verify_test.axc", "--accept=challenges/euler-78/verify_test.axc passes", "--cost=10", "--part-of=W-0001"]);
   halfc = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Two oracles", "--intent=cover both challenges", "--accept=challenges/euler-14/verify_test.axc and challenges/euler-78/verify_test.axc pass", "--cost=10", "--part-of=W-0001"]);
   rf1 = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Recover the docs note", "--intent=add a note to docs/TESTING.md", "--accept=docs/TESTING.md mentions the fold pattern", "--cost=10", "--scope=recovery-for:W-0002:initial"]);
-  rf1s = x(cfg, ["start", "W-0009", "--by=claude", "--approach=recover the docs note", "--rules=v4"]);
+  rf1s = x(cfg, ["start", "W-0009", "--by=claude", "--approach=recover the docs note", "--rules=v5"]);
   rf1c = x(cfg, ["complete", "C-0003", "--by=claude", "--evidence=1: docs/TESTING.md updated", "--reflection=none", "--needs-check"]);
   rf2 = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Recover the docs note again", "--intent=older note asks for docs/TESTING.md", "--accept=docs/TESTING.md updated", "--cost=10", "--scope=recovery-for:W-0002:initial"]);
   plain = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Review the euler-14 oracle", "--intent=check challenges/euler-14/verify_test.axc", "--accept=challenges/euler-14/verify_test.axc reviewed", "--cost=10"]);
@@ -288,8 +288,8 @@ partscenario(cfg:Cfg) : Seq[t.Check] =
   depwd = x(cfg, ["depend", "W-0004", "--by=claude", "--on=W-0003"]);
   g3 = x(cfg, ["next"]);
   ov = x(cfg, ["context"]);
-  st4 = x(cfg, ["start", "W-0004", "--by=gpt", "--approach=writer", "--rules=v4"]);
-  s1b = x(cfg, ["start", "W-0010", "--by=claude", "--approach=review the oracle", "--rules=v4"]);
+  st4 = x(cfg, ["start", "W-0004", "--by=gpt", "--approach=writer", "--rules=v5"]);
+  s1b = x(cfg, ["start", "W-0010", "--by=claude", "--approach=review the oracle", "--rules=v5"]);
   c1b = x(cfg, ["complete", "C-0004", "--by=claude", "--evidence=1: reviewed", "--reflection=none"]);
   g4 = x(cfg, ["next"]);
   dnbad = x(cfg, ["decide", "S-0003", "--by=claude", "--state=rejected", "--owner-request=owner chat 12-22", "--note=duplicate", "--done=PR 103"]);
@@ -377,7 +377,7 @@ judgescenario(cfg:Cfg) : Seq[t.Check] =
   sb = x(cfg, ["suggest", "--by=worker-cursor-1", "--title=From cursor", "--problem=p", "--approach=a"]);
   sc = x(cfg, ["suggest", "--by=gemini", "--title=Duplicate", "--problem=p", "--approach=a"]);
   other = x(cfg, ["decide", "S-0002", "--by=worker-openai-2", "--state=accepted"]);
-  k = x(cfg, ["start", "W-0001", "--by=worker-openai-2", "--approach=upkeep", "--rules=v4"]);
+  k = x(cfg, ["start", "W-0001", "--by=worker-openai-2", "--approach=upkeep", "--rules=v5"]);
   own = x(cfg, ["decide", "S-0001", "--by=worker-openai-2", "--state=accepted"]);
   scx = x(cfg, ["suggest", "--by=worker-codex-1", "--title=From codex", "--problem=p", "--approach=a"]);
   owncx = x(cfg, ["decide", "S-0004", "--by=worker-openai-2", "--state=accepted"]);
@@ -385,23 +385,23 @@ judgescenario(cfg:Cfg) : Seq[t.Check] =
   bare = x(cfg, ["decide", "S-0002", "--by=worker-openai-2", "--state=rejected"]);
   acc = x(cfg, ["decide", "S-0002", "--by=worker-openai-2", "--state=accepted", "--cost=20"]);
   dup = x(cfg, ["decide", "S-0003", "--by=worker-openai-2", "--state=superseded", "--note=same as S-0002"]);
-  kb = x(cfg, ["start", "W-0002", "--by=worker-claude-3", "--approach=long", "--rules=v4"]);
+  kb = x(cfg, ["start", "W-0002", "--by=worker-claude-3", "--approach=long", "--rules=v5"]);
   pbig = x(cfg, ["item", "--by=worker-claude-3", "--objective=O-0001", "--title=Rest", "--intent=the rest", "--accept=y", "--cost=50", "--part-of=W-0002"]);
   psmall = x(cfg, ["item", "--by=worker-claude-3", "--objective=O-0001", "--title=Rest", "--intent=the rest", "--accept=y", "--cost=20", "--part-of=W-0002"]);
   rep = x(cfg, ["item", "--by=owner", "--objective=O-0001", "--title=Hourly update", "--intent=summary", "--accept=summary", "--cost=5", "--recur=1", "--recur-minutes=60", "--report"]);
   gq = x(cfg, ["next"]);
-  r1 = x(cfg, ["start", "W-0005", "--by=worker-gemini-7", "--approach=write", "--rules=v4"]);
+  r1 = x(cfg, ["start", "W-0005", "--by=worker-gemini-7", "--approach=write", "--rules=v5"]);
   q1 = x(cfg, ["checkpoint", "C-0003", "--by=worker-gemini-7", "--note=provider error"]);
-  r2 = x(cfg, ["start", "W-0005", "--by=worker-cursor-8", "--approach=write", "--rules=v4"]);
+  r2 = x(cfg, ["start", "W-0005", "--by=worker-cursor-8", "--approach=write", "--rules=v5"]);
   q2 = x(cfg, ["checkpoint", "C-0004", "--by=worker-cursor-8", "--note=cut short"]);
   pw = x(cfg, ["priority", "W-0004", "--by=worker-cursor-8", "--level=high"]);
   pbad = x(cfg, ["priority", "W-0004", "--by=owner", "--level=urgent"]);
   pr = x(cfg, ["priority", "W-0004", "--by=owner", "--level=high"]);
   gp = x(cfg, ["next"]);
   u1 = x(cfg, ["checkpoint", "C-0001", "--by=worker-openai-2", "--note=looked, nothing changed"]);
-  u2 = x(cfg, ["start", "W-0001", "--by=worker-cursor-9", "--approach=upkeep", "--rules=v4"]);
+  u2 = x(cfg, ["start", "W-0001", "--by=worker-cursor-9", "--approach=upkeep", "--rules=v5"]);
   u3 = x(cfg, ["checkpoint", "C-0005", "--by=worker-cursor-9", "--note=looked again"]);
-  u4 = x(cfg, ["start", "W-0001", "--by=worker-gemini-10", "--approach=score", "--rules=v4"]);
+  u4 = x(cfg, ["start", "W-0001", "--by=worker-gemini-10", "--approach=score", "--rules=v5"]);
   sv1 = x(cfg, ["priority", "W-0004", "--by=worker-gemini-10", "--level=10", "--reason=cheap"]);
   sv2 = x(cfg, ["priority", "W-0002", "--by=worker-gemini-10", "--level=95", "--reason=waited on by two items"]);
   [ok("the recurring upkeep is never blocked for sessions without progress", u3, "checkpointed; W-0001 is open for the next worker\n"),
@@ -450,14 +450,14 @@ depscenario(cfg:Cfg) : Seq[t.Check] =
   c3 = x(cfg, ["context", "W-0003"]);
   c5 = x(cfg, ["context", "W-0005"]);
   n0 = x(cfg, ["next", "--by=claude"]);
-  s3 = x(cfg, ["start", "W-0003", "--by=worker-openai-1", "--session=s1", "--approach=try", "--rules=v4"]);
-  si = x(cfg, ["start", "W-0001", "--by=worker-openai-1", "--session=s1", "--approach=build", "--rules=v4"]);
+  s3 = x(cfg, ["start", "W-0003", "--by=worker-openai-1", "--session=s1", "--approach=try", "--rules=v5"]);
+  si = x(cfg, ["start", "W-0001", "--by=worker-openai-1", "--session=s1", "--approach=build", "--rules=v5"]);
   ci = x(cfg, ["complete", "C-0001", "--by=worker-openai-1", "--evidence=1: checks pass", "--reflection=ok", "--needs-check"]);
   vi = x(cfg, ["verify", "W-0001", "--by=claude", "--result=pass", "--evidence=independent rerun"]);
   n1 = x(cfg, ["next", "--by=claude"]);
   ub = x(cfg, ["unblock", "W-0002", "--by=owner", "--note=work can start"]);
   c2 = x(cfg, ["context", "W-0002"]);
-  s2 = x(cfg, ["start", "W-0002", "--by=worker-openai-1", "--session=s1", "--approach=try", "--rules=v4"]);
+  s2 = x(cfg, ["start", "W-0002", "--by=worker-openai-1", "--session=s1", "--approach=try", "--rules=v5"]);
   pm2 = x(cfg, ["precondition", "W-0002", "--by=claude", "--met=axs1 probe cost(() -> 1) compiled and ran"]);
   c2b = x(cfg, ["context", "W-0002"]);
   n2 = x(cfg, ["next", "--by=claude"]);
@@ -498,11 +498,11 @@ scorescenario(cfg:Cfg) : Seq[t.Check] =
   so = x(cfg, ["objective", "--by=owner", "--title=Scoreboard", "--outcome=bars per model family"]);
   sw1 = x(cfg, ["item", "--by=owner", "--objective=O-0001", "--title=Finished work", "--intent=x", "--accept=y", "--cost=5"]);
   sw2 = x(cfg, ["item", "--by=owner", "--objective=O-0001", "--title=Open work", "--intent=x", "--accept=y", "--cost=5"]);
-  sc1 = at(cfg, "2026-12-21T10:01Z", ["start", "W-0001", "--by=worker-openai-1", "--approach=a", "--rules=v4"]);
+  sc1 = at(cfg, "2026-12-21T10:01Z", ["start", "W-0001", "--by=worker-openai-1", "--approach=a", "--rules=v5"]);
   sd1 = at(cfg, "2026-12-21T10:02Z", ["complete", "C-0001", "--by=worker-openai-1", "--evidence=1: done", "--reflection=no suggestion"]);
-  sc2 = at(cfg, "2026-12-21T10:03Z", ["start", "W-0002", "--by=worker-openai-2", "--approach=b", "--rules=v4"]);
+  sc2 = at(cfg, "2026-12-21T10:03Z", ["start", "W-0002", "--by=worker-openai-2", "--approach=b", "--rules=v5"]);
   sk2 = at(cfg, "2026-12-21T10:04Z", ["checkpoint", "C-0002", "--by=worker-openai-2", "--note=part", "--progress=yes"]);
-  sc3 = at(cfg, "2026-12-21T10:05Z", ["start", "W-0002", "--by=worker-claude-1", "--approach=c", "--rules=v4"]);
+  sc3 = at(cfg, "2026-12-21T10:05Z", ["start", "W-0002", "--by=worker-claude-1", "--approach=c", "--rules=v5"]);
   sk3 = at(cfg, "2026-12-21T10:06Z", ["checkpoint", "C-0003", "--by=worker-claude-1", "--note=part"]);
   sdb = at(cfg, "2026-12-21T10:07Z", ["dashboard"]);
   [ok("scoreboard: budget", sb, "budget_left: 500\n"), ok("scoreboard: objective", so, "O-0001\n"),
@@ -532,13 +532,13 @@ hostscenario(cfg:Cfg) : Seq[t.Check] =
   hn = x(cfg, ["next"]);
   hctl = file(cfg, "control.txt");
   hstart = file(cfg, "records/history.txt");
-  hs1 = x(cfg, ["start", "W-0001", "--by=worker-openai-1", "--approach=try", "--rules=v4"]);
-  hs2 = x(cfg, ["start", "W-0001", "--by=owner", "--approach=direct", "--rules=v4"]);
+  hs1 = x(cfg, ["start", "W-0001", "--by=worker-openai-1", "--approach=try", "--rules=v5"]);
+  hs2 = x(cfg, ["start", "W-0001", "--by=owner", "--approach=direct", "--rules=v5"]);
   hc1 = x(cfg, ["complete", "C-0001", "--by=worker-openai-1", "--evidence=1: x", "--reflection=no suggestion"]);
   hafter = file(cfg, "records/history.txt");
   hctl2 = file(cfg, "control.txt");
   hls = sh(["sh", "-c", "ls \"$0\"/records/contributions/C-*.txt 2>/dev/null | wc -l", cfg.root]);
-  hok = x(cfg, ["start", "W-0002", "--by=worker-openai-1", "--approach=normal", "--rules=v4"]);
+  hok = x(cfg, ["start", "W-0002", "--by=worker-openai-1", "--approach=normal", "--rules=v5"]);
   hd = x(cfg, ["context", "W-0001"]);
   hdb = x(cfg, ["dashboard"]);
   [ok("host: budget", hb, "budget_left: 500\n"), ok("host: objective", ho, "O-0001\n"),
@@ -582,18 +582,18 @@ inputsscenario(cfg:Cfg) : Seq[t.Check] =
   w5 = x(cfg, ["item", "--by=owner", "--objective=O-0001", "--title=Two missing", "--intent=names each one", "--accept=done", "--cost=10", "--requires=source:host-manager:" ++ com2, "--requires=path:docs/never.axc"]);
   w6 = x(cfg, ["item", "--by=owner", "--objective=O-0001", "--title=Context only", "--intent=declares a context", "--accept=done", "--cost=10", "--requires=context:gpu-host"]);
   g1 = x(cfg, ["next", "--inputs=" ++ dir]);
-  s1 = x(cfg, ["start", "W-0001", "--by=gpt", "--approach=snapshot work", "--rules=v4", "--inputs=" ++ dir]);
-  s5 = x(cfg, ["start", "W-0005", "--by=gpt", "--approach=two missing", "--rules=v4", "--inputs=" ++ dir]);
+  s1 = x(cfg, ["start", "W-0001", "--by=gpt", "--approach=snapshot work", "--rules=v5", "--inputs=" ++ dir]);
+  s5 = x(cfg, ["start", "W-0005", "--by=gpt", "--approach=two missing", "--rules=v5", "--inputs=" ++ dir]);
   ctl = file(cfg, "control.txt");
   hstart = file(cfg, "records/history.txt");
   clean = sh(["sh", "-c", "ls -A \"$0\"/records/contributions", cfg.root]);
   mk = sh(["sh", "-c", "mkdir -p \"$0\" && printf 'w-0473 fixture patch' > \"$0\"/host-" ++ com1 ++ ".tar.gz && mkdir -p \"$0\"/docs && printf 'fixture' > \"$0\"/docs/x.axc", dir]);
-  s1b = x(cfg, ["start", "W-0001", "--by=gpt", "--approach=snapshot work", "--rules=v4", "--inputs=" ++ dir]);
-  s3 = x(cfg, ["start", "W-0003", "--by=gpt", "--approach=path work", "--rules=v4", "--inputs=" ++ dir]);
+  s1b = x(cfg, ["start", "W-0001", "--by=gpt", "--approach=snapshot work", "--rules=v5", "--inputs=" ++ dir]);
+  s3 = x(cfg, ["start", "W-0003", "--by=gpt", "--approach=path work", "--rules=v5", "--inputs=" ++ dir]);
   pbad = sh(["sh", "-c", "printf 'wrong content' > \"$0\"/required-C-0009.patch", dir]);
-  s2 = x(cfg, ["start", "W-0002", "--by=gpt", "--approach=patch work", "--rules=v4", "--inputs=" ++ dir]);
+  s2 = x(cfg, ["start", "W-0002", "--by=gpt", "--approach=patch work", "--rules=v5", "--inputs=" ++ dir]);
   pgood = sh(["sh", "-c", "printf 'w-0473 fixture patch' > \"$0\"/required-C-0009.patch", dir]);
-  s2b = x(cfg, ["start", "W-0002", "--by=gpt", "--approach=patch work", "--rules=v4", "--inputs=" ++ dir]);
+  s2b = x(cfg, ["start", "W-0002", "--by=gpt", "--approach=patch work", "--rules=v5", "--inputs=" ++ dir]);
   g2 = x(cfg, ["next", "--inputs=" ++ dir]);
   [ok("inputs: budget", b, "budget_left: 500\n"),
    ok("inputs: objective", o, "O-0001\n"),
@@ -704,7 +704,7 @@ advisescenario(cfg:Cfg) : Seq[t.Check] =
   a2 = x(cfg, ["advise", "W-0001"] ++ say ++ small);
   a3 = x(cfg, ["advise", "W-0001"] ++ say ++ small);
   a4 = x(cfg, ["advise", "W-0002"] ++ say ++ small);
-  bl = x(cfg, ["start", "W-0004", "--by=gpt", "--approach=port", "--rules=v4"]);
+  bl = x(cfg, ["start", "W-0004", "--by=gpt", "--approach=port", "--rules=v5"]);
   bk = x(cfg, ["block", "C-0001", "--by=gpt", "--reason=stuck"]);
   a5 = x(cfg, ["advise", "W-0004"] ++ say ++ small);
   wd = x(cfg, ["withdraw", "W-0004", "--by=owner", "--reason=test"]);
@@ -721,11 +721,31 @@ advisescenario(cfg:Cfg) : Seq[t.Check] =
   d3 = x(cfg, ["decide", "S-0001", "--by=local", "--state=rejected", "--note=One line in one task."]);
   sh1 = x(cfg, ["suggest", "--by=gpt", "--title=Pack the notes", "--problem=p", "--approach=change worker.sh"]);
   d4 = x(cfg, ["decide", "S-0002", "--by=local", "--state=accepted", "--note=It failed twice.", "--requires=environment:host"]);
-  hi = x(cfg, ["start", "W-0006", "--by=gpt", "--approach=port", "--rules=v4"]);
+  hi = x(cfg, ["start", "W-0006", "--by=gpt", "--approach=port", "--rules=v5"]);
   hm = x(cfg, ["require", "W-0003", "W-0006", "--by=local", "--environment=host", "--reason=It changes worker.sh."]);
-  hn = x(cfg, ["start", "W-0003", "--by=gpt", "--approach=port", "--rules=v4"]);
+  hn = x(cfg, ["start", "W-0003", "--by=gpt", "--approach=port", "--rules=v5"]);
   hr = x(cfg, ["require", "W-0003", "--by=gpt", "--environment=host"]);
   ho = x(cfg, ["require", "W-0003", "--by=local", "--environment=host", "--off=yes"]);
+  ow0 = x(cfg, ["ownerwait", "W-0001", "--by=gpt", "--need=money", "--reason=x"]);
+  ow1 = x(cfg, ["ownerwait", "W-0001", "--by=manager", "--need=love", "--reason=x"]);
+  ow2 = x(cfg, ["ownerwait", "W-0001", "--by=manager", "--need=key", "--reason=It needs a Nebius key."]);
+  owf = file(cfg, "records/items/W-0001.txt");
+  owd = x(cfg, ["dashboard", "--by=owner"]);
+  id0 = x(cfg, ["idea", "--by=gpt", "--title=t", "--text=x"]);
+  id1 = x(cfg, ["idea", "--by=owner", "--title=Keep one test per module", "--text=Every module gets one test file."]);
+  isn = "S-000" ++ enc(Dec, 3);
+  v1 = x(cfg, ["vote", isn, "--by=worker-deepseek-123456789", "--aspect=fit", "--verdict=for", "--reason=It matches the test runner."]);
+  v2 = x(cfg, ["vote", isn, "--by=worker-deepseek-223456789", "--aspect=use", "--verdict=for", "--reason=again"]);
+  v3 = x(cfg, ["vote", isn, "--by=worker-free1-123456789", "--aspect=fit", "--verdict=against", "--reason=taken"]);
+  v4 = x(cfg, ["vote", isn, "--by=worker-free1-123456789", "--aspect=cost", "--verdict=against", "--reason=Three new files per module cost more than they find."]);
+  v5 = x(cfg, ["vote", isn, "--by=worker-free2-123456789", "--aspect=risk", "--verdict=against", "--reason=Tests for generated modules break on every change."]);
+  ivf = file(cfg, "records/suggestions/" ++ isn ++ ".txt");
+  id2 = x(cfg, ["idea", "--by=owner", "--title=Pay for a bigger model", "--text=Use a bigger model for checks."]);
+  isk = "S-000" ++ enc(Dec, 4);
+  w1v = x(cfg, ["vote", isk, "--by=worker-deepseek-123456789", "--aspect=use", "--verdict=for", "--reason=Checks found more defects in the exam."]);
+  w2v = x(cfg, ["vote", isk, "--by=worker-free1-123456789", "--aspect=cost", "--verdict=for", "--park=money", "--reason=It needs a higher money limit."]);
+  w3v = x(cfg, ["vote", isk, "--by=worker-free2-123456789", "--aspect=risk", "--verdict=for", "--reason=Easy to undo."]);
+  ikf = file(cfg, "records/suggestions/" ++ isk ++ ".txt");
   [ok("a blocked item can be advised about", w1, "W-0001\n"),
    refused("open work gets no advice", a0, "advice is for a blocked item"),
    refused("an unknown cause is refused", a1, "--cause= is sessions_died, too_big, waits_for_other_work, needs_access, technical_problem, nearly_done or already_done"),
@@ -740,6 +760,21 @@ advisescenario(cfg:Cfg) : Seq[t.Check] =
    t.is_true("a retry clears old advice", not contains(file(cfg, "records/items/W-0002.txt"), "advice")),
    ok("our own model scores an item", p1, "W-0003 priority 35\n"),
    t.is_true("another model without the owner's request does not", p2.exit != 0),
+   t.is_true("only the company or the owner marks waiting for the owner", ow0.exit != 0),
+   refused("a need outside money, key, server and rules is refused", ow1, "--need= is money, key, server or rules"),
+   ok("the company marks a blocked item as waiting for the owner", ow2, "W-0001 waits for the owner (key)\n"),
+   t.is_true("the item says what it waits for", contains(owf, "waits_owner: key\n") and contains(owf, "blocked_reason: waits for the owner (key): It needs a Nebius key.\n")),
+   t.is_true("the dashboard counts it", contains(owd.out, "Waits for you")),
+   t.is_true("only the owner gives an idea", id0.exit != 0),
+   ok("the owner's idea goes to the vote", id1, isn ++ " is put to the vote\n"),
+   ok("a first vote", v1, isn ++ " vote 1 of 3\n"),
+   refused("one vote per model family", v2, "this model family has voted on it already"),
+   refused("one vote per aspect", v3, "this aspect has its vote already: take another"),
+   ok("a second vote", v4, isn ++ " vote 2 of 3\n"),
+   ok("the majority overrules the owner", v5, isn ++ " is rejected by the vote (1 for, 2 against)\n"),
+   ok("an accepted idea that needs money waits for the owner", w3v, isk ++ " is accepted by the vote and waits for the owner (money)\n"),
+   t.is_true("it is marked for the owner", contains(ikf, "waits_owner: money\n") and contains(ikf, "state: under_discussion\n")),
+   t.is_true("the answer says why", contains(ivf, "state: rejected\n") and contains(ivf, "cost: Three new files per module cost more than they find.")),
    ok("a suggestion to judge", sg, "S-0001\n"),
    t.is_true("our own model declines only with a reason and approves no experiment", d1.exit != 0 and d2.exit != 0),
    ok("our own model judges a suggestion", d3, "S-0001 is rejected\n"),
@@ -766,14 +801,14 @@ coolingscenario(cfg:Cfg) : Seq[t.Check] =
   b = x(cfg, ["budget", "--by=owner", "--left=500"]);
   o = x(cfg, ["objective", "--by=owner", "--title=Run the company", "--outcome=it runs"]);
   rc = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Look after the company", "--intent=look after the company", "--accept=report", "--cost=10", "--recur=2"]);
-  s1 = at(cfg, "2026-12-21T16:00Z", ["start", "W-0001", "--by=worker-glm-1", "--session=g1", "--approach=upkeep", "--rules=v4"]);
+  s1 = at(cfg, "2026-12-21T16:00Z", ["start", "W-0001", "--by=worker-glm-1", "--session=g1", "--approach=upkeep", "--rules=v5"]);
   p1 = at(cfg, "2026-12-21T16:07Z", ["checkpoint", "C-0001", "--by=worker-glm-1", "--note=plan only", "--spent=2", "--progress=no"]);
-  s2 = at(cfg, "2026-12-21T16:10Z", ["start", "W-0001", "--by=worker-glm-2", "--session=g2", "--approach=upkeep", "--rules=v4"]);
+  s2 = at(cfg, "2026-12-21T16:10Z", ["start", "W-0001", "--by=worker-glm-2", "--session=g2", "--approach=upkeep", "--rules=v5"]);
   p2 = at(cfg, "2026-12-21T16:17Z", ["checkpoint", "C-0002", "--by=worker-glm-2", "--note=plan only again", "--spent=2", "--progress=no"]);
   g1 = at(cfg, "2026-12-21T16:20Z", ["next"]);
-  r1 = at(cfg, "2026-12-21T16:21Z", ["start", "W-0001", "--by=worker-glm-3", "--session=g3", "--approach=upkeep", "--rules=v4"]);
+  r1 = at(cfg, "2026-12-21T16:21Z", ["start", "W-0001", "--by=worker-glm-3", "--session=g3", "--approach=upkeep", "--rules=v5"]);
   g2 = at(cfg, "2026-12-21T17:30Z", ["next"]);
-  s3 = at(cfg, "2026-12-21T17:31Z", ["start", "W-0001", "--by=worker-glm-4", "--session=g4", "--approach=upkeep", "--rules=v4"]);
+  s3 = at(cfg, "2026-12-21T17:31Z", ["start", "W-0001", "--by=worker-glm-4", "--session=g4", "--approach=upkeep", "--rules=v5"]);
   [t.is_true("a recurring item in a no-progress storm is not offered while it cools", contains(g1.out, "cooling: W-0001") and not contains(g1.out, "eligible: W-0001")),
    t.is_true("start refuses a cooling recurring item instead of reserving its cost", r1.exit == 1 and contains(r1.out, "is cooling down: 2 sessions ended without measurable progress")),
    t.is_true("after the probe window the recurring item is offered again", contains(g2.out, "eligible: W-0001")),
@@ -792,30 +827,30 @@ wastescenario(cfg:Cfg) : Seq[t.Check] =
   o = x(cfg, ["objective", "--by=owner", "--title=Run the company", "--outcome=it runs"]);
   rc1 = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Write the scalar core", "--intent=write the core", "--accept=report", "--cost=10"]);
   rc2 = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Write the result formatting", "--intent=format results", "--accept=report", "--cost=10"]);
-  s1 = at(cfg, "2026-12-21T16:00Z", ["start", "W-0001", "--by=worker-deployds-1", "--session=d1", "--approach=write the core", "--rules=v4"]);
-  s2 = at(cfg, "2026-12-21T16:02Z", ["start", "W-0002", "--by=worker-claude-1", "--session=c1", "--approach=format", "--rules=v4"]);
+  s1 = at(cfg, "2026-12-21T16:00Z", ["start", "W-0001", "--by=worker-deployds-1", "--session=d1", "--approach=write the core", "--rules=v5"]);
+  s2 = at(cfg, "2026-12-21T16:02Z", ["start", "W-0002", "--by=worker-claude-1", "--session=c1", "--approach=format", "--rules=v5"]);
   p1 = at(cfg, "2026-12-21T16:03Z", ["checkpoint", "C-0001", "--by=worker-deployds-1", "--note=read the sources", "--spent=5"]);
   p2 = at(cfg, "2026-12-21T16:04Z", ["checkpoint", "C-0002", "--by=worker-claude-1", "--note=no credits", "--unavailable=credits"]);
-  s3 = at(cfg, "2026-12-21T16:10Z", ["start", "W-0001", "--by=worker-deployds-2", "--session=d2", "--approach=write the core", "--rules=v4"]);
-  s4 = at(cfg, "2026-12-21T16:12Z", ["start", "W-0002", "--by=worker-claude-2", "--session=c2", "--approach=format", "--rules=v4"]);
+  s3 = at(cfg, "2026-12-21T16:10Z", ["start", "W-0001", "--by=worker-deployds-2", "--session=d2", "--approach=write the core", "--rules=v5"]);
+  s4 = at(cfg, "2026-12-21T16:12Z", ["start", "W-0002", "--by=worker-claude-2", "--session=c2", "--approach=format", "--rules=v5"]);
   p3 = at(cfg, "2026-12-21T16:13Z", ["checkpoint", "C-0003", "--by=worker-deployds-2", "--note=read the sources again", "--spent=5"]);
   p4 = at(cfg, "2026-12-21T16:14Z", ["checkpoint", "C-0004", "--by=worker-claude-2", "--note=no credits again", "--unavailable=credits"]);
-  s5 = at(cfg, "2026-12-21T16:20Z", ["start", "W-0001", "--by=worker-deployds-3", "--session=d3", "--approach=write the core", "--rules=v4"]);
-  s6 = at(cfg, "2026-12-21T16:22Z", ["start", "W-0002", "--by=worker-claude-3", "--session=c3", "--approach=format", "--rules=v4"]);
+  s5 = at(cfg, "2026-12-21T16:20Z", ["start", "W-0001", "--by=worker-deployds-3", "--session=d3", "--approach=write the core", "--rules=v5"]);
+  s6 = at(cfg, "2026-12-21T16:22Z", ["start", "W-0002", "--by=worker-claude-3", "--session=c3", "--approach=format", "--rules=v5"]);
   p5 = at(cfg, "2026-12-21T16:23Z", ["checkpoint", "C-0005", "--by=worker-deployds-3", "--note=third short look", "--spent=5"]);
   p6 = at(cfg, "2026-12-21T16:24Z", ["checkpoint", "C-0006", "--by=worker-claude-3", "--note=third refusal", "--unavailable=credits"]);
   # W-0805 C-2916: a paid five-minute session the host marked --unavailable (provider transient)
   # was attempted (spent and dur >= shortmin()) yet excluded from fruitless by --unavailable and
   # not wasted (wasted needed not attempted), so it cooled nothing. It now counts as wasted.
   rc3 = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=Write the third part", "--intent=write it", "--accept=report", "--cost=10"]);
-  s7 = at(cfg, "2026-12-21T16:00Z", ["start", "W-0003", "--by=worker-deployds-7", "--session=d7", "--approach=write it", "--rules=v4"]);
+  s7 = at(cfg, "2026-12-21T16:00Z", ["start", "W-0003", "--by=worker-deployds-7", "--session=d7", "--approach=write it", "--rules=v5"]);
   q1 = at(cfg, "2026-12-21T16:06Z", ["checkpoint", "C-0007", "--by=worker-deployds-7", "--note=provider died", "--spent=6", "--unavailable=transient"]);
-  s8 = at(cfg, "2026-12-21T16:10Z", ["start", "W-0003", "--by=worker-deployds-8", "--session=d8", "--approach=write it", "--rules=v4"]);
+  s8 = at(cfg, "2026-12-21T16:10Z", ["start", "W-0003", "--by=worker-deployds-8", "--session=d8", "--approach=write it", "--rules=v5"]);
   q2 = at(cfg, "2026-12-21T16:16Z", ["checkpoint", "C-0008", "--by=worker-deployds-8", "--note=provider died again", "--spent=6", "--unavailable=transient"]);
-  s9 = at(cfg, "2026-12-21T16:20Z", ["start", "W-0003", "--by=worker-deployds-9", "--session=d9", "--approach=write it", "--rules=v4"]);
+  s9 = at(cfg, "2026-12-21T16:20Z", ["start", "W-0003", "--by=worker-deployds-9", "--session=d9", "--approach=write it", "--rules=v5"]);
   q3 = at(cfg, "2026-12-21T16:26Z", ["checkpoint", "C-0009", "--by=worker-deployds-9", "--note=provider died thrice", "--spent=6", "--unavailable=transient"]);
   g1 = at(cfg, "2026-12-21T16:30Z", ["next"]);
-  r1 = at(cfg, "2026-12-21T16:31Z", ["start", "W-0001", "--by=worker-deployds-4", "--session=d4", "--approach=write the core", "--rules=v4"]);
+  r1 = at(cfg, "2026-12-21T16:31Z", ["start", "W-0001", "--by=worker-deployds-4", "--session=d4", "--approach=write the core", "--rules=v5"]);
   g2 = at(cfg, "2026-12-21T17:30Z", ["next"]);
   [t.is_true("a run of short paid checkpoints cools an ordinary item", contains(g1.out, "cooling: W-0001 3 sessions") and not contains(g1.out, "eligible: W-0001")),
    t.is_true("provider refusals do not cool an ordinary item (S-0057)", contains(g1.out, "eligible: W-0002") and not contains(g1.out, "cooling: W-0002")),
@@ -833,16 +868,16 @@ publicscenario(cfg:Cfg) : Seq[t.Check] =
   w2 = x(cfg, ["item", "--by=claude", "--objective=O-0005", "--title=SECRETTITLE", "--intent=SECRETINTENT", "--accept=works", "--cost=10"]);
   w3 = x(cfg, ["item", "--by=claude", "--objective=O-0002", "--title=SECRETOPEN", "--intent=SECRETINTENT", "--accept=works", "--cost=10"]);
   w4 = x(cfg, ["item", "--by=claude", "--objective=O-0001", "--title=SECRETPRIVATE", "--intent=SECRETINTENT", "--accept=works", "--cost=10"]);
-  s1 = x(cfg, ["start", "W-0001", "--by=worker-openai-111111111", "--approach=SECRETAPPROACH", "--rules=v4", "--model=SECRETMODEL"]);
+  s1 = x(cfg, ["start", "W-0001", "--by=worker-openai-111111111", "--approach=SECRETAPPROACH", "--rules=v5", "--model=SECRETMODEL"]);
   c1 = x(cfg, ["complete", "C-0001", "--by=worker-openai-111111111", "--evidence=1: SECRETEVIDENCE", "--reflection=SECRETNOTE", "--spent=321"]);
-  s2 = x(cfg, ["start", "W-0002", "--by=worker-deployglm-222222222", "--approach=SECRETAPPROACH", "--rules=v4"]);
+  s2 = x(cfg, ["start", "W-0002", "--by=worker-deployglm-222222222", "--approach=SECRETAPPROACH", "--rules=v5"]);
   c2 = x(cfg, ["complete", "C-0002", "--by=worker-deployglm-222222222", "--evidence=1: SECRETEVIDENCE", "--reflection=SECRETNOTE", "--spent=5"]);
-  s4 = x(cfg, ["start", "W-0004", "--by=worker-claude-444444444", "--approach=SECRETAPPROACH", "--rules=v4"]);
+  s4 = x(cfg, ["start", "W-0004", "--by=worker-claude-444444444", "--approach=SECRETAPPROACH", "--rules=v5"]);
   c4 = x(cfg, ["complete", "C-0003", "--by=worker-claude-444444444", "--evidence=1: SECRETEVIDENCE", "--reflection=SECRETNOTE", "--spent=5"]);
   p1 = x(cfg, ["published", "W-0001", "--by=manager", "--state=merged", "--pr=12"]);
   p2 = x(cfg, ["published", "W-0002", "--by=manager", "--state=open", "--pr=13"]);
   p4 = x(cfg, ["published", "W-0004", "--by=manager", "--state=merged", "--pr=14"]);
-  s3 = x(cfg, ["start", "W-0003", "--by=worker-mystery-333333333", "--approach=SECRETAPPROACH", "--rules=v4"]);
+  s3 = x(cfg, ["start", "W-0003", "--by=worker-mystery-333333333", "--approach=SECRETAPPROACH", "--rules=v5"]);
   sg = x(cfg, ["suggest", "--by=claude", "--title=SECRETIDEA", "--problem=SECRETIDEA", "--approach=SECRETIDEA"]);
   po = x(cfg, ["pause", "--by=owner", "--reason=SECRETPAUSE"]);
   before = file(cfg, "records/history.txt");
@@ -851,13 +886,13 @@ publicscenario(cfg:Cfg) : Seq[t.Check] =
   after = file(cfg, "records/history.txt");
   rs = x(cfg, ["resume", "--by=owner"]);
   w5 = x(cfg, ["item", "--by=manager", "--objective=O-0005", "--title=Carry W-0001 over", "--intent=SECRETINTENT", "--accept=works", "--cost=10", "--scope=conflict-of:C-0001"]);
-  s5 = x(cfg, ["start", "W-0005", "--by=worker-openai-555555555", "--approach=SECRETAPPROACH", "--rules=v4"]);
+  s5 = x(cfg, ["start", "W-0005", "--by=worker-openai-555555555", "--approach=SECRETAPPROACH", "--rules=v5"]);
   c5 = x(cfg, ["complete", "C-0005", "--by=worker-openai-555555555", "--evidence=1: SECRETEVIDENCE", "--reflection=SECRETNOTE", "--spent=5"]);
   w6 = x(cfg, ["item", "--by=manager", "--objective=O-0005", "--title=Carry W-0005 over", "--intent=SECRETINTENT", "--accept=works", "--cost=10", "--scope=conflict-of:C-0005"]);
-  s6 = x(cfg, ["start", "W-0006", "--by=worker-openai-666666666", "--approach=SECRETAPPROACH", "--rules=v4"]);
+  s6 = x(cfg, ["start", "W-0006", "--by=worker-openai-666666666", "--approach=SECRETAPPROACH", "--rules=v5"]);
   c6 = x(cfg, ["complete", "C-0006", "--by=worker-openai-666666666", "--evidence=1: SECRETEVIDENCE", "--reflection=SECRETNOTE", "--spent=5"]);
   w7 = x(cfg, ["item", "--by=manager", "--objective=O-0005", "--title=Carry W-0004 over", "--intent=SECRETINTENT", "--accept=works", "--cost=10", "--scope=conflict-of:C-0003"]);
-  s7 = x(cfg, ["start", "W-0007", "--by=worker-openai-777777778", "--approach=SECRETAPPROACH", "--rules=v4"]);
+  s7 = x(cfg, ["start", "W-0007", "--by=worker-openai-777777778", "--approach=SECRETAPPROACH", "--rules=v5"]);
   c7 = x(cfg, ["complete", "C-0007", "--by=worker-openai-777777778", "--evidence=1: SECRETEVIDENCE", "--reflection=SECRETNOTE", "--spent=5"]);
   q = [x(cfg, ["published", id, "--by=manager", "--state=merged", "--pr=" ++ (id == "W-0007" ? true -> "16" | false -> "15")]).exit | id <- ["W-0001", "W-0005", "W-0006", "W-0007"]];
   h2 = at(cfg, "2026-12-21T13:06Z", ["public"]).out;
