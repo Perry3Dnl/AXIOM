@@ -27,7 +27,7 @@
 # It prints "status PHASE" lines and at the end: spent CENTS, tokens N, requests N, looks N, changes N,
 # failed N, issue WORD, detail TEXT, exit N. The result is dir/out/result.txt, as every worker writes it.
 c => exonoms.company#ddc54318ba5b95c0
-r => exonoms.relay#b568ffcf8d6abcd5
+r => exonoms.relay#52c4138f60e823c2
 
 tb(t:Text) = enc(Utf8, t)
 txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
@@ -145,15 +145,15 @@ oops(m:Made, v:r.Move, why:Seq[N]) : Made = {files: m.files, bad: m.bad ++ tb(v.
 edit(u:Run, m:Made, v:r.Move) : Made !Io !Deny !Parse !Range @Proc =
   f = clean(upto(v.arg, 58));
   len(f) < 1 ? true -> oops(m, v, tb("give a path inside the working copy, such as core/x.axc")) | false ->
-  (not v.shut ? true -> oops(m, v, tb("its block has no <<< or no >>>" ++ (v.k == "CHANGE" ? true -> ", or no === between the old and the new lines" | false -> "") ++ "; it may have been cut off, give a shorter one")) | false ->
+  (not v.shut ? true -> oops(m, v, tb("its block has no <<< or no >>>" ++ "; it may have been cut off, give a shorter one")) | false ->
    (len([1 | e <- other(), finishes(f, e)]) > 0 and v.k != "CHANGE" ? true -> oops(m, v, tb("code is written only in EXONOMS (.axc)")) | false ->
     (old = r.lines(text(u, f));
      none = len(old) < 2;
      e = v.k == "NEW" ? true -> {ok: true, out: v.new, why: ([] : Seq[N])} | false ->
        (v.k == "DEF" ? true -> r.define(old, v.new) | false ->
-        (none ? true -> {ok: false, out: old, why: tb("there is no such file")} | false -> r.change(old, v.old, v.new)));
+        (none ? true -> {ok: false, out: old, why: tb("there is no such file")} | false -> r.patch(old, v.old, v.new, v.both)));
      not e.ok ? true -> oops(m, v, e.why) | false ->
-     (w = write(u, f, r.text(e.out));
+     (w = write(u, f, r.text(finishes(f, ".axc") ? true -> r.unpinned(e.out) | false -> e.out));
       w ? true -> {files: [x | x <- m.files, x != f] ++ [f], bad: m.bad} | false -> oops(m, v, tb("the file could not be written"))))))
 changed(u:Run) : Seq[Seq[N]] !Io !Deny !Parse !Range @Proc =
   a = tool(u, 60, ["git", "add", "-A", "-N", "--", ".", ":(exclude,glob)**/*.orig", ":(exclude,glob)**/*.rej"], "");
@@ -237,10 +237,12 @@ another(u:Run, f:Seq[N], m:More) : More !Io !Deny !Parse !Range @Proc =
    n == 0 ? true -> {ls: x.out, gone: gone, says: m.says, n: 0, end: true} | false ->
    (len([1 | g <- gone, r.mentions(s, g)]) > 0 ? true -> {ls: x.out, gone: gone, says: m.says, n: n, end: false} | false ->
    {ls: x.out, gone: gone, says: m.says ++ tb("and also:\n") ++ cutend([b | l <- r.lines(s), len(l) > 0, b <- (begins(l, "/work/more/") ? true -> slice(l, 11, len(l)) | false -> l) ++ [10]], 1200) ++ lineof(u, f, n), n: n, end: false}))
+# How a failure that the signature does not name is caught where it arises.
+catching(says:Seq[N]) : Seq[N] = r.contains(says, tb("can fail with")) ? true -> tb("Add the failure to the signature only when the task allows it. Otherwise catch it where it arises, for example (xs[i] ? !_ -> 0 | v -> v) for a list item, or change the test so that it cannot happen.\n") | false -> []
 allerrors(u:Run, k:Check) : Seq[N] !Io !Deny !Parse !Range !Bound @Proc =
   n = r.errorline(k.says, k.file);
-  n == 0 ? true -> k.says | false ->
-  until(m -> m.end, m -> another(u, k.file, m), {ls: r.lines(text(u, k.file)), gone: ([] : Seq[Seq[N]]), says: middle(k.says, 1800) ++ lineof(u, k.file, n), n: n, end: false}, 9).says
+  n == 0 ? true -> k.says ++ catching(k.says) | false ->
+  until(m -> m.end, m -> another(u, k.file, m), {ls: r.lines(text(u, k.file)), gone: ([] : Seq[Seq[N]]), says: middle(k.says, 1800) ++ lineof(u, k.file, n), n: n, end: false}, 9).says ++ catching(k.says)
 Judged = {ok:B, n:N, tests:N, says:Seq[N], first:Seq[N]}
 judge(u:Run) : Judged !Io !Deny !Parse !Range !Oob !Bound @Proc =
   fs = [f | f <- changed(u), finishes(f, ".axc")];

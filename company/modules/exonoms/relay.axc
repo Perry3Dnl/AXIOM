@@ -9,7 +9,8 @@
 #   NOTE TEXT     what the next request must still know         DONE       with a block of result lines
 #   BLOCKED REASON
 # A block starts with a line <<< and ends with a line >>>. What stands outside these lines is ignored.
-export Move = {k:Text, arg:Seq[N], old:Seq[Seq[N]], new:Seq[Seq[N]], shut:B}
+# both: the block had a line === (old and new lines).
+export Move = {k:Text, arg:Seq[N], old:Seq[Seq[N]], new:Seq[Seq[N]], shut:B, both:B}
 export Edit = {ok:B, out:Seq[Seq[N]], why:Seq[N]}
 
 tb(t:Text) = enc(Utf8, t)
@@ -72,13 +73,13 @@ step(ls:Seq[Seq[N]], s:Walk) : Walk =
   (w = ws[0];
    o = first([j | j <- 0..len(ls) - 1, j > s.i, j <= s.i + 2, len(trim(line(ls, j))) > 0], len(ls));
    not blocked(w.k) or o >= len(ls) or not opens(line(ls, o)) ? true ->
-     {i: s.i + 1, out: s.out ++ [{k: w.k, arg: w.arg, old: ([] : Seq[Seq[N]]), new: ([] : Seq[Seq[N]]), shut: w.k == "NOTE" or not blocked(w.k)}]} | false ->
+     {i: s.i + 1, out: s.out ++ [{k: w.k, arg: w.arg, old: ([] : Seq[Seq[N]]), new: ([] : Seq[Seq[N]]), shut: w.k == "NOTE" or not blocked(w.k), both: false}]} | false ->
    (f = fence(line(ls, o));
     e = first([j | j <- 0..len(ls) - 1, j > o, closes(ls[j], f) or (not f and forgot(ls, j))], len(ls));
     body = inner([rtrim(ls[j]) | j <- 0..len(ls) - 1, j > o, j < e]);
     m = w.k == "CHANGE" ? true -> first([j | j <- 0..len(body) - 1, parts(body[j])], len(body)) | false -> 0;
-    v = w.k == "CHANGE" ? true -> {k: w.k, arg: w.arg, old: slice(body, 0, m), new: slice(body, m + 1, len(body)), shut: e < len(ls) and m < len(body)} | false ->
-      {k: w.k, arg: w.arg, old: ([] : Seq[Seq[N]]), new: body, shut: e < len(ls)};
+    v = w.k == "CHANGE" ? true -> {k: w.k, arg: w.arg, old: slice(body, 0, m), new: slice(body, m + 1, len(body)), shut: e < len(ls), both: m < len(body)} | false ->
+      {k: w.k, arg: w.arg, old: ([] : Seq[Seq[N]]), new: body, shut: e < len(ls), both: false};
     {i: (closes(line(ls, e), f) ? true -> e + 1 | false -> e), out: s.out ++ [v]}))
 export moves(bs:Seq[N]) : Seq[Move] !Bound =
   ls = lines(bs);
@@ -137,10 +138,43 @@ put(fl:Seq[Seq[N]], p:Piece) : Seq[Seq[N]] =
    (ms = [i | i <- any, name(line(fl, i)) == tb("main")];
     len(ms) < 1 ? true -> lines(text(fl)) ++ p.ls | false ->
     (m = above(fl, first(ms, 0)); slice(fl, 0, m) ++ p.ls ++ slice(fl, m, len(fl)))))
-export define(fl:Seq[Seq[N]], bl:Seq[Seq[N]]) : Edit =
+# A block that is written further to the right than it should: moved to the beginning of the line when
+# definitions show up there.
+# A line that can only start a definition: a step "m = n + 1;" is none.
+sure(l:Seq[N]) : B = (n = name(l); len(n) > 0 and (begins(l, "export ") or begins(trim(after(l, len(n))), "(") or n == tb("main")))
+dedent(bl:Seq[Seq[N]]) : Seq[Seq[N]] =
+  ks = [i | i <- 0..len(bl) - 1, len(trim(bl[i])) > 0];
+  l = line(bl, first(ks, 0));
+  w = first([i | i <- 0..len(l) - 1, not isws(l[i])], 0);
+  out = [(len(x) >= w ? true -> after(x, w) | false -> []) | x <- bl];
+  w == 0 or len([1 | k <- ks, x <- [line(bl, k)], len([1 | i <- 0..w - 1, i < len(x), not isws(x[i])]) > 0]) > 0 or not sure(line(out, first(ks, 0))) ? true -> bl | false -> out
+# Is the whole block definitions, notes and empty lines, with a definition that is in the file already?
+swaps(fl:Seq[Seq[N]], bl:Seq[Seq[N]]) : B =
+  ls = [l | l <- bl, len(trim(l)) > 0, not note(l)];
+  ns = [name(l) | l <- fl, len(name(l)) > 0];
+  len(name(line(ls, 0))) > 0 and len([1 | p <- pieces(bl), n <- ns, n == p.name]) > 0
+export define(fl:Seq[Seq[N]], bl0:Seq[Seq[N]]) : Edit =
+  bl = dedent(bl0);
   ps = pieces(bl);
   len(ps) < 1 ? true -> {ok: false, out: fl, why: tb("the block holds no whole definition that starts at the beginning of a line")} | false ->
-  {ok: true, out: fold([l | l <- lines(text(fl)), true], ps, (f, p) -> put(lines(text(f)), p)), why: []}
+  {ok: true, out: fold([l | l <- lines(text(fl)), true], ps, (f, p) -> put(once(lines(text(f)), p.name), p)), why: []}
+# Only the first definition with this name stays: the new one takes its place.
+once(fl:Seq[Seq[N]], n:Seq[N]) : Seq[Seq[N]] =
+  ds = [i | i <- 0..len(fl) - 1, name(fl[i]) == n];
+  len(ds) < 2 ? true -> fl | false ->
+  (gone = [{a: d, z: stop(fl, d)} | d <- slice(ds, 1, len(ds))];
+   [fl[i] | i <- 0..len(fl) - 1, len([1 | g <- gone, i >= g.a, i < g.z]) == 0])
+# A change as models really write it: the new lines are often whole definitions, given without the old
+# lines, or with old lines that no longer stand there. Those take the place of the definitions with
+# their names, as DEF does, so that no request goes to a slip in form.
+export patch(fl:Seq[Seq[N]], ol:Seq[Seq[N]], nl:Seq[Seq[N]], both:B) : Edit =
+  bl = dedent(both ? true -> nl | false -> ol);
+  swap = swaps(fl, bl);
+  not both ? true -> (sure(line([l | l <- bl, len(trim(l)) > 0, not note(l)], 0)) ? true -> define(fl, bl) | false ->
+    {ok: false, out: fl, why: tb("its block has no line === between the old and the new lines; to give a whole definition, use DEF")}) | false ->
+  (e = change(fl, ol, nl);
+   twice = e.ok and len([1 | p <- pieces(bl), len([1 | l <- e.out, name(l) == p.name]) > 1]) > 0;
+   (not e.ok or twice) and swap ? true -> define(fl, bl) | false -> e)
 
 # ============================================================== header lines with module hashes
 # The checker prints the header lines a file should have. A model never writes a hash itself.
@@ -203,3 +237,13 @@ last0(ns:Seq[N]) : N = len(ns) < 1 ? true -> 0 | false -> ns[len(ns) - 1]
 # Does this text name w, as a word of its own?
 export mentions(bs:Seq[N], w:Seq[N]) : B =
   len(w) > 0 and len([i | i <- 0..len(bs) - len(w), at(bs, i) == at(w, 0), slice(bs, i, i + len(w)) == w, i == 0 or not letter(at(bs, (i > 0 ? true -> i - 1 | false -> 0))), not letter(at(bs, i + len(w)))]) > 0
+# A header whose hash is only a placeholder, such as t => axiom.test#<pin>: without it, so that the
+# checker says which hash belongs there.
+hex(ch:N) : B = (ch >= 48 and ch <= 57) or (ch >= 97 and ch <= 102)
+export unpinned(fl:Seq[Seq[N]]) : Seq[Seq[N]] =
+  [(not header(l) ? true -> l | false ->
+    (ps = [i | i <- 0..len(l) - 1, l[i] == 35];
+     p = first(ps, len(l));
+     e = first([i | i <- 0..len(l) - 1, i > p, isws(l[i])], len(l));
+     h = slice(l, p + 1, e);
+     p >= len(l) or (len(h) >= 16 and len([1 | x <- h, not hex(x)]) == 0) ? true -> l | false -> slice(l, 0, p) ++ after(l, e))) | l <- fl]
