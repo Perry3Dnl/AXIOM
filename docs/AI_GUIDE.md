@@ -1,8 +1,10 @@
 # Writing AXIOM: a guide for AI models
 
-The syntax on one page, for models that never saw it, is [ai/SHEET.md](ai/SHEET.md).
+Start with [the idea behind the language](ai/IDEA.md) and [the syntax on one page](ai/SHEET.md), and look
+things up with `axcheck --look WORD` (tool `axiom_look`); [ai/FEATURES.md](ai/FEATURES.md) lists everything
+that is built in. This guide is the longer text for who needs more.
 
-Read this once before writing AXIOM (EXONOMS) code. It is short on purpose. Every rule here was
+Read this once before writing larger AXIOM (EXONOMS) code. It is short on purpose. Every rule here was
 checked against the current compiler, and every example in [ai/examples](ai/examples) is compiled
 to native code and run by the tool server's own check (`tools/mcp/build/axiom-mcp ROOT --self-check`,
 an AXIOM program). The full reference is the

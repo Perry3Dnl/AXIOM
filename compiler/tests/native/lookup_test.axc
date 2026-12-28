@@ -1,0 +1,61 @@
+# axcheck --look (axiom.lookup) and the page it answers from, docs/ai/FEATURES.md. Every example on the
+# page runs and gives the result the page says; every form it shows passes the checker; and every
+# built-in function of the checker has an entry, so the page cannot fall behind the language.
+# Run from the repository root (axiom-test does).
+t => axiom.test#fffa9012b3381fdb >Out
+P = {exit:I, out:Text, err:Text}
+arm(qemu:B, prog:Seq[Text], input:Text) : P = run_process("/usr/bin/env", (qemu ? true -> ["qemu-aarch64"] | false -> []) ++ prog, input)
+asked(qemu:B, words:Seq[Text]) : Text = arm(qemu, ["tools/test/build/axcheck", "--look"] ++ words, "").out
+starts(l:Text, p:Text) : B = len(l) >= len(p) and slice(l, 0, len(p)) == p
+holds(l:Text, p:Text) : B = len([1 | i <- 0..len(l) - len(p), slice(l, i, i + len(p)) == p]) > 0
+firstof(l:Text) : Text = split(l ++ "\n", '\n')[0]
+second(l:Text) : Text = (p = split(l, '\n'); len(p) > 1 ? true -> p[1] | false -> "")
+# The code between the k-th pair of backticks of a line.
+code(l:Text, k:N) : Text = (p = split(l, '`'); i = 2 * k + 1; i < len(p) ? true -> p[i] | false -> "")
+# A program that prints a line for every example: its number, and whether it gave what the page says.
+program(gives:Seq[Text]) : Text =
+  join(["e" ++ enc(Dec, k) ++ "() = (" ++ code(gives[k], 0) ++ ") == (" ++ code(gives[k], 1) ++ ")\n" | k <- 0..len(gives) - 1], "") ++
+  "main = >Out " ++ join(["enc(BoolText, e" ++ enc(Dec, k) ++ "())" | k <- 0..len(gives) - 1], " ++ \"\\n\" ++ ") ++ "\n"
+# The names in the checker's own list of built-in functions.
+builtins(src:Text) : Seq[Text] =
+  ls = split(src, '\n');
+  hs = [i | i <- 0..len(ls) - 1, starts(ls[i], "builtins()")];
+  len(hs) < 1 ? true -> [] | false ->
+  (rows = slice(ls, hs[0], hs[0] + 4);
+   [p[i] | r <- rows, not starts(r, "isbuiltin"), p <- [split(r, '"')], i <- 1..len(p) - 1 by 2])
+main =
+  qemu = run_process("/usr/bin/uname", ["-m"], "").out != "aarch64\n";
+  work = split(run_process("/usr/bin/mktemp", ["-d"], "").out, '\n')[0];
+  page = split(@File["docs/ai/FEATURES.md"], '\n');
+  gives = [l | l <- page, starts(l, "- gives: ")];
+  writes = [code(l, 0) | l <- page, starts(l, "- write: ")];
+  heads = [l | l <- page, starts(l, "### ")];
+  >File[work ++ "/gives.axc"] program(gives);
+  >File[work ++ "/writes.axc"] join(writes, "\n") ++ "\n";
+  judged = arm(qemu, ["tools/test/build/axcheck", work ++ "/gives.axc"], "");
+  built = arm(qemu, ["tools/test/build/axs1"], work ++ "/gives.axc\n" ++ work ++ "/gives\n");
+  x = run_process("/usr/bin/chmod", ["+x", work ++ "/gives"], "");
+  ran = split(arm(qemu, [work ++ "/gives"], "").out, '\n');
+  forms = arm(qemu, ["tools/test/build/axcheck", work ++ "/writes.axc"], "");
+  names = builtins(@File["core/native/self/axcheck.axc"]);
+  z = run_process("/usr/bin/rm", ["-r", work], "");
+  one = asked(qemu, ["compiler/modules/axiom/stats.axc:mean_of"]);
+  t.report("lookup", [
+    t.eq_text("the examples pass the checker", judged.out, ""),
+    t.eq_int("every example ran", len(ran), len(gives)),
+    t.eq_text("the forms pass the checker", forms.out, ""),
+    t.is_true("the checker's list of built-in functions was found", len(names) > 40),
+    t.eq_texts("built-in functions without an entry", [n | n <- names, len([1 | h <- heads, holds(h ++ ",", " " ++ n ++ ",")]) < 1], ([] : Seq[Text])),
+    t.eq_text("a word of the language", second(asked(qemu, ["sort"])), "sort"),
+    t.eq_text("a word of another language", second(asked(qemu, ["switch"])), "choice"),
+    t.eq_text("a question in words", second(asked(qemu, ["how", "do", "I", "read", "a", "file"])), "@File, @Bytes"),
+    t.is_true("a function of a module", holds(asked(qemu, ["pad_left"]), "axiom.text  compiler/modules/axiom/text.axc:")),
+    t.is_true("a module gives its header line", holds(asked(qemu, ["axiom.stats"]), "  header stats => axiom.stats#")),
+    t.is_true("a file gives its definitions", holds(asked(qemu, ["compiler/modules/axiom/text.axc"]), "export pad_left(t:Text, width:N, c:Ch) : Text\n")),
+    t.is_true("--explain beside it changes nothing", arm(qemu, ["tools/test/build/axcheck", "--explain", "--look", "compiler/modules/axiom/stats.axc:mean_of"], "").out == one),
+    t.is_true("a definition is given whole", holds(one, "export mean_of(xs:Seq[I])") and holds(one, "sum(xs)")),
+    t.eq_text("an unknown name says so", firstof(asked(qemu, ["compiler/modules/axiom/stats.axc:nothing"])), "No definition nothing in compiler/modules/axiom/stats.axc."),
+    t.eq_text("an unknown file says so", slice(asked(qemu, ["nowhere/a.axc"]), 0, 22), "No file nowhere/a.axc "),
+    t.eq_text("nothing found says so", slice(asked(qemu, ["qqzzqq"]), 0, 14), "Nothing found."),
+    t.is_true("without a word: every feature and module", (all = asked(qemu, []); holds(all, "isqrt") and holds(all, "  axiom.stats  ")))] ++
+    [t.eq_text(code(gives[k], 0), ran[k], "true") | k <- 0..len(gives) - 1, k < len(ran)])

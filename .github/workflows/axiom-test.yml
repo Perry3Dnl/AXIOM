@@ -10,6 +10,7 @@ on:
       - 'core/physics/spatial/**'
       - 'ui/apps/quantum/**'
       - 'conformance/**'
+      - 'docs/ai/**'
       - 'core/native/self/axcheck.axc'
       - 'core/native/self/axs.axc'
       - 'web/wasm/**'

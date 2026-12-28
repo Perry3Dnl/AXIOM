@@ -8,7 +8,7 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 out="$root/tools/mcp/build"
 stale=no
 [ -x "$out/axiom-mcp" ] && [ -x "$out/axiom-test" ] && [ -x "$out/axs1" ] || stale=yes
-for f in tools/mcp/axiom_mcp.axc tools/test/axiom_test.axc core/native/self/axs.axc; do
+for f in tools/mcp/axiom_mcp.axc tools/test/axiom_test.axc core/native/self/axs.axc core/native/self/axcheck.axc compiler/modules/axiom/lookup.axc; do
   if [ "$stale" = no ] && [ "$root/$f" -nt "$out/axiom-mcp" ]; then stale=yes; fi
 done
 if [ "$stale" = yes ]; then sh "$root/tools/mcp/build.sh" >&2; fi

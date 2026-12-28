@@ -1,4 +1,4 @@
-# Public core capability boundary. Existing registered native calls; no new runtime.
+# axiom.app_state: the numbers an app keeps while it runs, 32 slots and one buffer. Existing registered native calls; no new runtime.
 # See docs/PUBLIC_CORE_CAPABILITIES.md and registry/registry.json for contracts.
 # 0 <= a0 <= 31; result is the current signed integer slot value.
 export read_slot(a0:I) : I !Range @AppState = native_get(a0)

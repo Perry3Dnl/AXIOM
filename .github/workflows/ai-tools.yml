@@ -8,6 +8,7 @@ on:
       - 'core/native/self/axs.axc'
       - 'tools/test/**'
       - 'compiler/modules/axiom/test.axc'
+      - 'compiler/modules/axiom/lookup.axc'
       - '.github/workflows/ai-tools.yml'
 permissions:
   contents: read

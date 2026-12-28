@@ -40,6 +40,7 @@ shared checker checks the server, and `axs1` compiles it. The same steps are in
 | `axiom_context` | what can be written at a line:column (`axcheck --at`): names, domains, facts, callables, unproven checks |
 | `axiom_modules` | every module full name (`axcheck --list-modules`) |
 | `axiom_interface` | a module's identity, exact pinned header line, uses, exports and preconditions (`axcheck --interface`) |
+| `axiom_look` | what to know before writing (`axcheck --look`): a feature by any word for it, what is in a file, one definition with what it uses, a module |
 | `axiom_guide`, `axiom_examples` | the guide and its examples |
 
 Resources: `axiom://guide`, `axiom://manual`, `axiom://native-gaps`, `axiom://examples/NAME`.
@@ -122,7 +123,7 @@ ends, `@In.line` is `!Empty`, and the server stops there (exit 1).
 
 `tools/mcp/build/axiom-mcp ROOT --self-check` is the check, and it is written in AXIOM. It runs
 every guide example through the same code as `axiom_run` and compares the output and exit code
-with the lines written in the example. Then it sends 14 protocol requests through the server's
+with the lines written in the example. Then it sends 16 protocol requests through the server's
 own handler, and 11 requests for the write, check, test and correct loop (fixtures in
 `tools/mcp/fixtures`). They cover:
 
