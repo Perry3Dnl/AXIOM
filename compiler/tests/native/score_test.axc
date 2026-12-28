@@ -21,6 +21,9 @@ main =
   copy = score(qemu, ["--of=testmods.fare.price"], "copy_test.axc");
   wrong = score(qemu, [], "wrong_test.axc");
   with = score(qemu, ["--mistakes=100"], "with_test.axc");
+  file = score(qemu, ["--of=tools/test/fixtures/testmods/fare.axc"], "good_test.axc");
+  part = score(qemu, ["--of=tools/test/fixtures/testmods/fare.axc:label"], "good_test.axc");
+  other = score(qemu, ["--of=tools/test/fixtures/testmods/outer.axc"], "good_test.axc");
   none = score(qemu, ["--of=testmods.fare.nothing"], "good_test.axc");
   t.report("score", [
     t.eq_text("a good test catches every mistake", value(good, "score"), "100"),
@@ -38,5 +41,9 @@ main =
     t.eq_texts("a #with file: only the border is missed", missed(with), [
       "missed tools/test/fixtures/score/tariff.axc:2 in tariff_zone: < became <=",
       "missed tools/test/fixtures/score/tariff.axc:2 in tariff_zone: 10 became 11"]),
+    t.eq_text("the path of its file names a module", value(file, "tested") ++ " " ++ value(file, "score"), "testmods.fare 100"),
+    t.eq_text("and a definition in it", value(part, "mistakes"), "4 of 6 possible, order 0"),
+    t.eq_text("code no test takes in gives a reason", value(other, "reason"), "no scored test takes in testmods.outer with a header line or #with"),
+    t.eq_int("and exits 1", other.exit, 1),
     t.eq_int("nothing to score is no score", none.exit, 1),
     t.eq_text("and says none", value(none, "score"), "none")])

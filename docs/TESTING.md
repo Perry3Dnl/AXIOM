@@ -94,7 +94,7 @@ nothing anyone can see (a larger safety limit of an `until`).
 
 | Option | Meaning |
 |---|---|
-| `--of=NAME` | what is tested: a module, `module.definition`, a `#with` file, or `file.axc:definition` (repeatable). Without it: every module and `#with` file the tests name, except `axiom.test` |
+| `--of=NAME` | what is tested: a module, the path of its file, `module.definition`, a `#with` file, or `file.axc:definition` (repeatable). Without it: every module and `#with` file the tests name, except `axiom.test` |
 | `--beside=PATH` | tests that exist already; `added:` then says how many mistakes only the scored tests catch. Tests that do not pass, or do not name the tested code, are left out |
 | `--mistakes=N` | how many mistakes to try (default 40), spread over the tested code |
 | `--seed=N` | another order, so other mistakes when there are more than N; the same seed gives the same result |
@@ -106,6 +106,7 @@ Several tests given together are scored as one suite. What does not earn points:
   `--of` when a test is meant for a part of a module.
 - A helper in the test that repeats the tested code, also under other names (20 tokens or more), only
   compares the code with itself: mistakes there count as missed (`copied:` lists them).
+- A test that takes in none of the tested code scores 0 with a `reason:` line and exit 1.
 - A test that fails on the code as it is, or passes once and then fails, scores 0 with a `reason:` line and
   exit 1. Either the test is wrong or it found a real fault; look before throwing it away.
 

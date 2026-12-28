@@ -31,7 +31,7 @@
 #   --axcheck=PATH the axcheck executable, the checker of every program (default
 #                  ROOT/tools/test/build/axcheck)
 #   --score        do not just run the tests, score them: see "how good is a test" below. With it:
-#   --of=NAME      what is tested: a module, module.definition, or a "#with" file (repeatable)
+#   --of=NAME      what is tested: a module, its file, module.definition, or a "#with" file (repeatable)
 #   --beside=PATH  tests that exist already: count the mistakes only the scored test catches
 #   --mistakes=N   how many mistakes to try (default 40); --seed=N another order of them
 #   --least=N      fail (exit 1) below this score
@@ -242,17 +242,26 @@ prepare(cfg:Cfg, base:Text, src:Text) : Tst =
 
 # ------------------------------------------------ what is tested
 # --of=NAME names a module, a definition in it (module.definition), a "#with" file, or a definition
-# in that (path.axc:definition). Without it: every module the tests name, except axiom.test, and
+# in that (path.axc:definition). The path of a module's file names that module. Without it: every module the tests name, except axiom.test, and
 # every "#with" file.
 Aim = {name:Seq[N], def:Seq[N], mod:B}
 lastat(bs:Seq[N], c:N) : I = fold(0 - 1, 0..len(bs) - 1, (a, i) -> (bs[i] == c ? true -> i | false -> a))
-aimof(cfg:Cfg, o:Seq[N]) : Aim =
+nodot(p:Seq[N]) : Seq[N] = startsw(p, tb("./")) ? true -> after(p, 2) | false -> p
+# The module a file is, by the longest module root above it, or [] when it is under none.
+modof(cfg:Cfg, file:Seq[N]) : Seq[N] =
+  rel = fold(ns(file), cfg.paths, (a, p) -> (r = nodot(tb(p ++ "/")); not startsw(file, r) or len(file) >= len(r) + len(a) ? true -> a | false -> ns(after(file, len(r)))));
+  rel == file ? true -> [] | false -> [(b == 47 ? true -> 46 | false -> b) | b <- slice(rel, 0, (len(rel) < 4 ? true -> 0 | false -> len(rel) - 4))]
+# A file that a test takes in with "#with" is that file; any other file is a module.
+fileaim(cfg:Cfg, ts:Seq[Tst], file:Seq[N], def:Seq[N]) : Aim =
+  m = modof(cfg, file);
+  len(m) < 1 or len([1 | t <- ts, inw([ns(p) | p <- t.w.with], file)]) > 0 ? true -> {name: file, def: def, mod: false} | false -> {name: m, def: def, mod: true}
+aimof(cfg:Cfg, ts:Seq[Tst], o:Seq[N]) : Aim =
   colon = lastat(o, 58); dot = lastat(o, 46);
-  endsw(o, tb(".axc")) ? true -> {name: o, def: [], mod: false} | false ->
-  (colon > 0 ? true -> {name: slice(o, 0, colon as N), def: after(o, (colon + 1) as N), mod: false} | false ->
+  endsw(o, tb(".axc")) ? true -> fileaim(cfg, ts, nodot(o), []) | false ->
+  (colon > 0 ? true -> fileaim(cfg, ts, nodot(slice(o, 0, colon as N)), after(o, (colon + 1) as N)) | false ->
    (len(modfile(cfg, o)) > 0 or dot < 1 ? true -> {name: o, def: [], mod: true} | false -> {name: slice(o, 0, dot as N), def: after(o, (dot + 1) as N), mod: true}))
 aims(cfg:Cfg, ts:Seq[Tst], given:Seq[Text]) : Seq[Aim] =
-  len(given) > 0 ? true -> [aimof(cfg, ns(tb(g))) | g <- given] | false ->
+  len(given) > 0 ? true -> [aimof(cfg, ts, ns(tb(g))) | g <- given] | false ->
   [{name: n, def: [], mod: true} | n <- uniq([m.name | t <- ts, m <- imports(t.bs)]), n != tb("axiom.test")] ++ [{name: n, def: [], mod: false} | n <- uniq([ns(p) | t <- ts, p <- t.w.with])]
 # Whether a module comes in through the modules this text names, at most d deep.
 brings(cfg:Cfg, d:N, bs:Seq[N], name:Seq[N]) : B =
@@ -263,15 +272,16 @@ reachof(cfg:Cfg, name:Seq[N], mod:B, bs:Seq[N], all:Seq[Seq[N]], t:Tst) : Seq[Se
   mod ? true -> (brings(cfg, 8, t.bs, name) ? true -> all | false -> mk.reached(bs, [n | m <- imports(t.bs), m.name == name, n <- mk.names_after(t.bs, m.alias)])) | false ->
   (not inw([ns(p) | p <- t.w.with], name) ? true -> [] | false ->
    mk.reached([b | p <- t.w.with, b <- ns(tb(@File[cfg.root ++ "/" ++ txt(p)])) ++ [10]], mk.names_after(t.bs, [])))
+uses(cfg:Cfg, t:Tst, x:Sub) : B = x.mod ? true -> brings(cfg, 8, t.bs, tb(x.name)) or inw([m.name | m <- imports(t.bs)], tb(x.name)) | false -> inw([ns(p) | p <- t.w.with], tb(x.name))
 subof(cfg:Cfg, ts:Seq[Tst], goals:Seq[Aim], name:Seq[N], mod:B) : Sub =
   file = (mod ? true -> modfile(cfg, name) | false -> cfg.root ++ "/" ++ txt(name));
-  >Out (len(file) > 0 and exists(file) ? true -> "" | false -> "axiom-test: nothing to score, no file for " ++ txt(name) ++ "\n");
+  >Out (len(file) > 0 and exists(file) ? true -> "" | false -> "reason: nothing to score, no file for " ++ txt(name) ++ "\n");
   need len(file) > 0 !Usage;
   bs = ns(tb(@File[file]));
   all = [d.name | d <- mk.definitions(bs)];
   defs = [a.def | a <- goals, a.name == name];
   want = (inw(defs, []) ? true -> all | false -> [d | d <- all, inw(defs, d)]);
-  >Out (len(want) > 0 ? true -> "" | false -> "axiom-test: nothing to score, " ++ txt(name) ++ " has no definition " ++ listed(defs) ++ "\n");
+  >Out (len(want) > 0 ? true -> "" | false -> "reason: nothing to score, " ++ txt(name) ++ " has no definition " ++ listed(defs) ++ "\n");
   need len(want) > 0 !Usage;
   {name: txt(name), file: file, mod: mod, bs: bs, want: want, reach: uniq([d | t <- ts, d <- reachof(cfg, name, mod, bs, all, t)]),
    copies: uniq([c | t <- ts, c <- mk.copied(bs, t.bs)])}
@@ -332,7 +342,9 @@ scoring(cfg:Cfg, args:Seq[Text]) : B =
    beside = [f | a <- opt(args, "--beside="), f <- expandpath(a), not inw([tb(x) | x <- cfg.files], tb(f))];
    old = [t | k <- 0..len(beside) - 1, len([1 | sub <- subs, b <- [ns(tb(@File[beside[k]]))], inw([m.name | m <- imports(b)], tb(sub.name)) or inw(wantof(b).with, tb(sub.name))]) > 0,
               t <- [prepare(cfg, cfg.work ++ "/o" ++ enc(Dec, k), beside[k])], t.ok];
-   cs = [{sub: j, m: m} | j <- 0..len(subs) - 1, m <- mk.mistakes(subs[j].bs), inw(subs[j].want, m.def)];
+   strange = [tb(x.name) | x <- subs, len([1 | t <- ts, uses(cfg, t, x)]) < 1];
+   len(strange) > 0 ? true -> (>Out line("reason", "no scored test takes in " ++ listed(strange) ++ " with a header line or #with") ++ line("score", "0"); false) | false ->
+   (cs = [{sub: j, m: m} | j <- 0..len(subs) - 1, m <- mk.mistakes(subs[j].bs), inw(subs[j].want, m.def)];
    most = digitsval(tb(optone(args, "--mistakes=", "40"))); seed = digitsval(tb(optone(args, "--seed=", "0"))); least = digitsval(tb(optone(args, "--least=", "0")));
    order = mk.spread(len(cs), seed);
    s = until(s -> s.i >= len(cs) or s.caught + s.missed >= most, s -> scorestep(cfg, ts, old, subs, cs, order, s), {i: 0, caught: 0, missed: 0, refused: 0, same: 0, added: 0}, len(cs) + 1);
@@ -346,7 +358,7 @@ scoring(cfg:Cfg, args:Seq[Text]) : B =
         line("not counted", enc(Dec, s.refused) ++ " refused by the checker or compiler, " ++ enc(Dec, s.same) ++ " without effect") ++
         (len(opt(args, "--beside=")) > 0 ? true -> line("added", enc(Dec, s.added) ++ " caught by none of the " ++ enc(Dec, len(old)) ++ " tests beside it") | false -> "") ++
         (n < 1 ? true -> line("reason", "no mistake could be tried in the tested code") | false -> "") ++ line("score", enc(Dec, score));
-   score >= least and n > 0)
+   score >= least and n > 0))
 
 # ============================================================== main
 Tally = {files:N, failed:N, checks:N}
