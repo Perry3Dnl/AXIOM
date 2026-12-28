@@ -49,3 +49,13 @@ draft settings of rules v1. A later change needs the owner's approval (governanc
      STOP AND CHECK or pause waits for the owner (`exco ownerwait`), shown on the dashboard as
      "Waits for you"; all other work goes on. A vote cannot raise the money limit, hand out keys or
      server access, or switch off STOP AND CHECK or pause.
+9. **Our own way first, the score decides.** Owner 2026-12-28: "you agree with me we trying to make
+   something work thats the best possible option with the resources we have right ? even if that
+   means we inventing a new model of thing that might not have a name yet right ?" and, to comparing
+   with known systems only to borrow what works and avoid their traps, "yes do that". So:
+   - The company works with little money, one server and mostly free models. A way of working that
+     fits that shortage is wanted, also when it has no name yet.
+   - Known agentic systems are looked at to borrow what works and to avoid their known traps, not
+     as the road to follow.
+   - Where the owner's way and the known way disagree, the owner's way is tried as an experiment
+     (one at a time, as in the experiment rule), and the owner's measure decides which stays.
