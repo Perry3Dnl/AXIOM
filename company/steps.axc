@@ -1,0 +1,28 @@
+# steps: the company's own steps, written by the company in EXONOMS (owner 12-28: the AIs change
+# their own way of working; the server's scripts move here part by part, out of bash).
+#
+# The server runs this program in every housekeeping pass, after each new AXIOM main, in a closed
+# container: no network, no keys, a copy of the records (read-only for it). It prints what it wants
+# done, one line each; the server checks every line and does it, or refuses it:
+#
+#   steps 1                         first line: the protocol version (required)
+#   exco<TAB>COMMAND<TAB>ARG...     one exco command, run as the manager. Allowed commands: item,
+#                                   decide, suggest, require, unblock. Arguments are --key=value
+#                                   or record ids. At most 30 a pass; a refused one is logged.
+#   replaces<TAB>NAME               the server skips its own bash step NAME this pass, because this
+#                                   program does that step now. Names: tests_scan, vote_scan.
+#   note<TAB>TEXT                   a line for the housekeeping log.
+#
+# What the owner keeps (never in this program, and the server never takes it from here): money
+# limits, keys, server access, STOP AND CHECK, the hidden measure, and how this program is built,
+# tested and rolled back. A main whose steps do not build, crash, or print no "steps 1" line is not
+# used: the server keeps the last steps that worked and makes a task to repair them.
+#
+# Usage: steps RECORDS-DIR NOW       (NOW as YYYY-MM-DDTHH:MMZ)
+# The server's bash steps it can replace are in company/server/ (for reading).
+
+main =
+  args = program_args();
+  need len(args) >= 2 !Usage;
+  >Out "steps 1\n";
+  >Out "note\tsteps: nothing of its own yet (records at " ++ args[0] ++ ")\n"
