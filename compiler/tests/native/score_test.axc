@@ -1,0 +1,42 @@
+# axiom-test --score on small tests of a small module (tools/test/fixtures/score): a good test, a
+# weak one, one that repeats the code it tests, a wrong one, and one of a "#with" file. It runs from
+# the repository root, like every program here.
+#timeout 240
+t => axiom.test#fffa9012b3381fdb >Out
+ScP = {exit:I, out:Text}
+sc_sh(args:Seq[Text]) : ScP =
+  (run_process("/usr/bin/env", args, "") ? r -> {exit: r.exit, out: r.out} | !Parse -> {exit: 0 - 2, out: ""})
+fx() = "tools/test/fixtures/score/"
+score(qemu:B, opts:Seq[Text], test:Text) : ScP =
+  sc_sh((qemu ? true -> ["qemu-aarch64"] | false -> ([] : Seq[Text])) ++ ["tools/test/build/axiom-test", "--score", "--path=tools/test/fixtures"] ++ opts ++ [fx() ++ test])
+starts(l:Text, p:Text) : B = len(l) >= len(p) and slice(l, 0, len(p)) == p
+value(r:ScP, key:Text) : Text = (vs = [slice(l, len(key) + 2, len(l)) | l <- split(r.out, '\n'), starts(l, key ++ ": ")]; len(vs) > 0 ? true -> vs[0] | false -> "none")
+missed(r:ScP) : Seq[Text] = [l | l <- split(r.out, '\n'), starts(l, "missed tools")]
+main =
+  u = sc_sh(["uname", "-m"]);
+  qemu = u.out != "aarch64\n";
+  good = score(qemu, ["--beside=tools/test/fixtures/score/weak_test.axc", "--least=100"], "good_test.axc");
+  again = score(qemu, ["--of=testmods.fare.label", "--beside=tools/test/fixtures/score/good_test.axc"], "good_test.axc");
+  weak = score(qemu, ["--least=60"], "weak_test.axc");
+  copy = score(qemu, ["--of=testmods.fare.price"], "copy_test.axc");
+  wrong = score(qemu, [], "wrong_test.axc");
+  with = score(qemu, ["--mistakes=100"], "with_test.axc");
+  none = score(qemu, ["--of=testmods.fare.nothing"], "good_test.axc");
+  t.report("score", [
+    t.eq_text("a good test catches every mistake", value(good, "score"), "100"),
+    t.eq_int("and passes --least=100", good.exit, 0),
+    t.eq_text("the weak test beside it catches none of them", value(good, "added"), "11 caught by none of the 1 tests beside it"),
+    t.eq_text("--of picks one definition", value(again, "mistakes"), "4 of 6 possible, order 0"),
+    t.eq_text("a test is not beside itself", value(again, "added"), "4 caught by none of the 0 tests beside it"),
+    t.eq_text("a weak test catches nothing", value(weak, "score"), "0"),
+    t.eq_text("it names what is never used", value(weak, "never used"), "label"),
+    t.eq_int("and is below --least=60", weak.exit, 1),
+    t.eq_text("repeated code is found", value(copy, "copied"), "price"),
+    t.eq_text("and earns nothing", value(copy, "caught"), "0"),
+    t.eq_text("a test that fails on the right code scores 0", value(wrong, "score"), "0"),
+    t.eq_int("and exits 1", wrong.exit, 1),
+    t.eq_texts("a #with file: only the border is missed", missed(with), [
+      "missed tools/test/fixtures/score/tariff.axc:2 in tariff_zone: < became <=",
+      "missed tools/test/fixtures/score/tariff.axc:2 in tariff_zone: 10 became 11"]),
+    t.eq_int("nothing to score is no score", none.exit, 1),
+    t.eq_text("and says none", value(none, "score"), "none")])

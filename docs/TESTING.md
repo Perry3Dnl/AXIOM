@@ -64,6 +64,55 @@ must refuse, run through axcheck, the checker written in AXIOM (`--axcheck=PATH`
 `tools/test/build/axcheck`). Its `#> ` lines are the expected messages without the leading
 `path: `, and `#exit 1` says it is refused.
 
+### How good is a test: `--score`
+
+A test that passes says little by itself: it may check almost nothing. `axiom-test --score` measures a
+test with a program, not with an opinion. It makes one small mistake at a time in a copy of the tested
+code (`<` becomes `<=`, `+` becomes `-`, `10` becomes `11`, a text changes, a `need` check is left out),
+runs the test against that copy, and counts how often the test notices.
+
+    tools/test/build/axiom-test --score compiler/tests/axiom/structured_test.axc
+    tools/test/build/axiom-test --score --path=company/modules --mistakes=20 company/tests/records_test.axc
+
+It prints every mistake the test missed, with its place and line, then the result:
+
+```text
+missed company/modules/exonoms/company.axc:87 in okid: <= became <
+    len(bs) > 0 and len(bs) <= 32 and ...
+tests: company/tests/records_test.axc
+tested: exonoms.company
+mistakes: 20 of 623 possible, order 0
+caught: 16
+missed: 4
+not counted: 9 refused by the checker or compiler, 0 without effect
+score: 80
+```
+
+The score is caught of 100 mistakes that count. To raise it, add a check that tells the right code from
+the mistake, usually a value on each side of a border. 100 is not always possible: a few mistakes change
+nothing anyone can see (a larger safety limit of an `until`).
+
+| Option | Meaning |
+|---|---|
+| `--of=NAME` | what is tested: a module, `module.definition`, a `#with` file, or `file.axc:definition` (repeatable). Without it: every module and `#with` file the tests name, except `axiom.test` |
+| `--beside=PATH` | tests that exist already; `added:` then says how many mistakes only the scored tests catch. Tests that do not pass, or do not name the tested code, are left out |
+| `--mistakes=N` | how many mistakes to try (default 40), spread over the tested code |
+| `--seed=N` | another order, so other mistakes when there are more than N; the same seed gives the same result |
+| `--least=N` | exit 1 below this score |
+
+Several tests given together are scored as one suite. What does not earn points:
+
+- A definition the test never uses counts as missed (`never used:` lists them). Name the target with
+  `--of` when a test is meant for a part of a module.
+- A helper in the test that repeats the tested code, also under other names (20 tokens or more), only
+  compares the code with itself: mistakes there count as missed (`copied:` lists them).
+- A test that fails on the code as it is, or passes once and then fails, scores 0 with a `reason:` line and
+  exit 1. Either the test is wrong or it found a real fault; look before throwing it away.
+
+Only code that is compiled into the test can be scored: modules and `#with` files. A test that starts an
+already built program is not. The mistakes come from `axiom.test.mistakes`; each takes one checker run,
+one compilation and one test run, so 40 take about a minute for a small module under qemu.
+
 Where tests live: `tools/test/tests` (the framework's own tests, with fixture modules in
 `tools/test/fixtures`) and `compiler/tests/axiom` (tests of the `axiom.*` modules). Expected values
 come from plain definitions written out in the test, never from the module's own helpers

@@ -1,0 +1,40 @@
+# Tests for axiom.test.mistakes: the mistakes made in a small source, written out by hand.
+t => axiom.test#fffa9012b3381fdb >Out
+m => axiom.test.mistakes#23ff0804ea93465e
+
+b(s:Text) : Seq[N] = [(c as N) | c <- enc(Utf8, s)]
+txt(bs:Seq[N]) : Text = dec(Utf8, [(c as U8) | c <- bs])
+names(ws:Seq[Seq[N]]) : Seq[Text] = [txt(w) | w <- ws]
+all(s:Text) : Seq[Text] = [txt(m.with_mistake(b(s), x)) | x <- m.mistakes(b(s))]
+defs(s:Text) : Seq[Text] = [(d.out ? true -> "export " | false -> "") ++ txt(d.name) | d <- m.definitions(b(s))]
+src() = "x => a.b#12ab\n# f(1) = 2\nP = {x:N}\nexport f(n:N) : N = g(n) + 1\ng(n:N) : N = n\nh = f(2)\nk = g(3)\n"
+long() = "sumsq(xs:Seq[I]) : I = fold(0, xs, (a, x) -> a + x * x + 1 - 1)\n"
+
+swapped() = [
+  "a + b * c // d % e / g < h <= i > j >= k == l != m or n and false", "a - b + c // d % e / g < h <= i > j >= k == l != m or n and false",
+  "a - b * c % d % e / g < h <= i > j >= k == l != m or n and false", "a - b * c // d // e / g < h <= i > j >= k == l != m or n and false",
+  "a - b * c // d % e * g < h <= i > j >= k == l != m or n and false", "a - b * c // d % e / g <= h <= i > j >= k == l != m or n and false",
+  "a - b * c // d % e / g < h < i > j >= k == l != m or n and false", "a - b * c // d % e / g < h <= i >= j >= k == l != m or n and false",
+  "a - b * c // d % e / g < h <= i > j > k == l != m or n and false", "a - b * c // d % e / g < h <= i > j >= k != l != m or n and false",
+  "a - b * c // d % e / g < h <= i > j >= k == l == m or n and false", "a - b * c // d % e / g < h <= i > j >= k == l != m and n and false",
+  "a - b * c // d % e / g < h <= i > j >= k == l != m or n or false", "a - b * c // d % e / g < h <= i > j >= k == l != m or n and true"]
+
+main = t.report("axiom.test.mistakes", [
+  t.eq_texts("definitions: no header, comment or type", defs(src()), ["export f", "g", "h", "k"]),
+  t.eq_texts("one mistake at a time", all("f(a:I) : B = a + 1 < 10\n"), ["f(a:I) : B = a - 1 < 10\n", "f(a:I) : B = a + 2 < 10\n", "f(a:I) : B = a + 1 <= 10\n", "f(a:I) : B = a + 1 < 11\n"]),
+  t.eq_texts("and, or, not and Booleans", all("f(a:B) = not a and true"), ["f(a:B) =  a and true", "f(a:B) = not a or true", "f(a:B) = not a and false"]),
+  t.eq_texts("text, not its escapes or a comment", all("f = \"a\\\"b\" # 1 + 1"), ["f = \"a\\\"b?\" # 1 + 1"]),
+  t.eq_texts("every sign that is swapped", all("f = a - b * c // d % e / g < h <= i > j >= k == l != m or n and false"),
+             [txt(b("f = " ++ s)) | s <- swapped()]),
+  t.eq_texts("a check left out", all("f(n:N) = (need n > 0 !Range; n)"), ["f(n:N) = (need n >= 0 !Range; n)", "f(n:N) = (need n > 1 !Range; n)", "f(n:N) = (need true !Range; n)"]),
+  t.eq_texts("an effect is no comparison", all("f = >Out x"), []),
+  t.eq_texts("arrows, ranges and ++ stay", all("f(xs:Seq[I]) = [x | x <- xs ++ xs, y <- a..b]"), []),
+  t.eq_texts("reached through other definitions", names(m.reached(b(src()), [b("h")])), ["f", "g", "h"]),
+  t.eq_texts("not reached", names(m.reached(b(src()), [b("k")])), ["g", "k"]),
+  t.eq_texts("names after an alias", names(m.names_after(b("main = q.one(q.two) + r.three + one"), b("q"))), ["one", "two"]),
+  t.eq_ints("spread takes every number once", sort(x -> x, [(x : I) | x <- m.spread(10, 7)]), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]),
+  t.is_true("another seed, another order", m.spread(10, 1) != m.spread(10, 2)),
+  t.eq_int("line number", m.line_number(b("a\nb\n  c"), 6), 3),
+  t.eq_text("line text", txt(m.line_text(b("a\nb\n  cd\ne"), 7)), "cd"),
+  t.eq_texts("a copy under other names", names(m.copied(b(long()), b("mine(ys:Seq[I]) : I = fold(0, ys, (s, y) -> s + y * y + 1 - 1)\n"))), ["sumsq"]),
+  t.eq_texts("another way to the same is no copy", names(m.copied(b(long()), b("mine(ys:Seq[I]) : I = sum([y * y | y <- ys])\n"))), [])])
