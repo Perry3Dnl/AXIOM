@@ -3524,7 +3524,7 @@ ifacemain(av:Seq[Text], cwd:Seq[N], target:Seq[N]) =
 lookmain(av:Seq[Text], cwd:Seq[N]) =
   pwd0 = pwdof();
   based = len(cwd) > 0 ? true -> absp(pwd0, cwd) | false -> pwd0;
-  asked = [a | a <- av, a != "--look", len(optof(a, "--cwd=")) < 1];
+  asked = [a | a <- av, a != "--look", argkind(a) != 1];
   mr = uproot(based);
   len(mr) < 1 ? true -> (>Out "axcheck: --look needs the EXONOMS repository: run it inside the repository, or give --cwd=FOLDER\n"; need false !Rejected; 0) | false ->
   (target = (len(asked) == 1 ? true -> tb(asked[0]) | false -> ([] : Seq[N]));

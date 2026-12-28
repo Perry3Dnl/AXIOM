@@ -52,6 +52,7 @@ main =
     t.is_true("a function of a module", holds(asked(qemu, ["pad_left"]), "axiom.text  compiler/modules/axiom/text.axc:")),
     t.is_true("a module gives its header line", holds(asked(qemu, ["axiom.stats"]), "  header stats => axiom.stats#")),
     t.is_true("a file gives its definitions", holds(asked(qemu, ["compiler/modules/axiom/text.axc"]), "export pad_left(t:Text, width:N, c:Ch) : Text\n")),
+    t.is_true("--explain beside it changes nothing", arm(qemu, ["tools/test/build/axcheck", "--explain", "--look", "compiler/modules/axiom/stats.axc:mean_of"], "").out == one),
     t.is_true("a definition is given whole", holds(one, "export mean_of(xs:Seq[I])") and holds(one, "sum(xs)")),
     t.eq_text("an unknown name says so", firstof(asked(qemu, ["compiler/modules/axiom/stats.axc:nothing"])), "No definition nothing in compiler/modules/axiom/stats.axc."),
     t.eq_text("an unknown file says so", slice(asked(qemu, ["nowhere/a.axc"]), 0, 22), "No file nowhere/a.axc "),
