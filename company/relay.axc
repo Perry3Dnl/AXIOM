@@ -27,7 +27,7 @@
 # It prints "status PHASE" lines and at the end: spent CENTS, tokens N, requests N, looks N, changes N,
 # failed N, issue WORD, detail TEXT, exit N. The result is dir/out/result.txt, as every worker writes it.
 c => exonoms.company#ddc54318ba5b95c0
-r => exonoms.relay#52c4138f60e823c2
+r => exonoms.relay#3b17629918aeaed5
 
 tb(t:Text) = enc(Utf8, t)
 txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
@@ -142,10 +142,13 @@ write(u:Run, f:Seq[N], bs:Seq[N]) : B !Io !Deny !Parse !Range @Proc =
   d = tool(u, 30, ["bash", "-c", "rm -rf /work/more; mkdir -p \"$(dirname \"$1\")\" && cat > \"$1\"", "write", txt(f)], txt(bs));
   d.exit == 0
 oops(m:Made, v:r.Move, why:Seq[N]) : Made = {files: m.files, bad: m.bad ++ tb(v.k ++ " ") ++ v.arg ++ tb(" was not done: ") ++ why ++ [10]}
+# A model that wants another check easily breaks the ones all tests stand on.
+testing() : Seq[N] = tb("compiler/modules/axiom/test.axc")
 edit(u:Run, m:Made, v:r.Move) : Made !Io !Deny !Parse !Range @Proc =
   f = clean(upto(v.arg, 58));
   len(f) < 1 ? true -> oops(m, v, tb("give a path inside the working copy, such as core/x.axc")) | false ->
-  (not v.shut ? true -> oops(m, v, tb("its block has no <<< or no >>>" ++ "; it may have been cut off, give a shorter one")) | false ->
+  (f == testing() and not r.contains(load(u, "in/brief.md"), tb("axiom.test")) and not r.contains(load(u, "in/brief.md"), testing()) ? true -> oops(m, v, tb("the checks every test uses stay as they are; the task is not about them. Use the ones that are there")) | false ->
+   (not v.shut ? true -> oops(m, v, tb("its block has no <<< or no >>>" ++ "; it may have been cut off, give a shorter one")) | false ->
    (len([1 | e <- other(), finishes(f, e)]) > 0 and v.k != "CHANGE" ? true -> oops(m, v, tb("code is written only in EXONOMS (.axc)")) | false ->
     (old = r.lines(text(u, f));
      none = len(old) < 2;
@@ -154,7 +157,7 @@ edit(u:Run, m:Made, v:r.Move) : Made !Io !Deny !Parse !Range @Proc =
         (none ? true -> {ok: false, out: old, why: tb("there is no such file")} | false -> r.patch(old, v.old, v.new, v.both)));
      not e.ok ? true -> oops(m, v, e.why) | false ->
      (w = write(u, f, r.text(finishes(f, ".axc") ? true -> r.unpinned(e.out) | false -> e.out));
-      w ? true -> {files: [x | x <- m.files, x != f] ++ [f], bad: m.bad} | false -> oops(m, v, tb("the file could not be written"))))))
+      w ? true -> {files: [x | x <- m.files, x != f] ++ [f], bad: m.bad} | false -> oops(m, v, tb("the file could not be written")))))))
 changed(u:Run) : Seq[Seq[N]] !Io !Deny !Parse !Range @Proc =
   a = tool(u, 60, ["git", "add", "-A", "-N", "--", ".", ":(exclude,glob)**/*.orig", ":(exclude,glob)**/*.rej"], "");
   rows(tb(tool(u, 60, ["git", "diff", "--name-only", "HEAD", "--", ".", ":(exclude,glob)**/*.orig", ":(exclude,glob)**/*.rej"], "").out))
@@ -235,14 +238,12 @@ another(u:Run, f:Seq[N], m:More) : More !Io !Deny !Parse !Range @Proc =
    n = p.exit == 0 ? true -> 0 | false -> r.errorline(s, copy);
    gone = m.gone ++ [x.name];
    n == 0 ? true -> {ls: x.out, gone: gone, says: m.says, n: 0, end: true} | false ->
-   (len([1 | g <- gone, r.mentions(s, g)]) > 0 ? true -> {ls: x.out, gone: gone, says: m.says, n: n, end: false} | false ->
+   (len([1 | g <- gone, r.mentions(s, g)]) > 0 or r.contains(s, tb("is not used; remove the line")) ? true -> {ls: x.out, gone: gone, says: m.says, n: n, end: false} | false ->
    {ls: x.out, gone: gone, says: m.says ++ tb("and also:\n") ++ cutend([b | l <- r.lines(s), len(l) > 0, b <- (begins(l, "/work/more/") ? true -> slice(l, 11, len(l)) | false -> l) ++ [10]], 1200) ++ lineof(u, f, n), n: n, end: false}))
-# How a failure that the signature does not name is caught where it arises.
-catching(says:Seq[N]) : Seq[N] = r.contains(says, tb("can fail with")) ? true -> tb("Add the failure to the signature only when the task allows it. Otherwise catch it where it arises, for example (xs[i] ? !_ -> 0 | v -> v) for a list item, or change the test so that it cannot happen.\n") | false -> []
 allerrors(u:Run, k:Check) : Seq[N] !Io !Deny !Parse !Range !Bound @Proc =
   n = r.errorline(k.says, k.file);
-  n == 0 ? true -> k.says ++ catching(k.says) | false ->
-  until(m -> m.end, m -> another(u, k.file, m), {ls: r.lines(text(u, k.file)), gone: ([] : Seq[Seq[N]]), says: middle(k.says, 1800) ++ lineof(u, k.file, n), n: n, end: false}, 9).says ++ catching(k.says)
+  n == 0 ? true -> k.says ++ r.mend(k.says) | false ->
+  until(m -> m.end, m -> another(u, k.file, m), {ls: r.lines(text(u, k.file)), gone: ([] : Seq[Seq[N]]), says: middle(k.says, 1800) ++ lineof(u, k.file, n), n: n, end: false}, 9).says ++ r.mend(k.says)
 Judged = {ok:B, n:N, tests:N, says:Seq[N], first:Seq[N]}
 judge(u:Run) : Judged !Io !Deny !Parse !Range !Oob !Bound @Proc =
   fs = [f | f <- changed(u), finishes(f, ".axc")];
@@ -314,7 +315,7 @@ how(u:Run) : Text =
 State = {n:N, views:Seq[View], notes:Seq[Seq[N]], past:Seq[Seq[N]], last:Seq[N], tokens:N, nanos:N, looks:N, changes:N, failed:N, idle:N, stuck:N, first:Seq[N], ok:B, checked:N, tests:N, issue:Text, detail:Text, end:Text, result:Seq[Seq[N]], reason:Seq[N]}
 example() : Seq[N] = tb("\n# How a test looks\n```\n# axiom.stats: the mean of whole numbers.\nt => axiom.test >Out\nstats => axiom.stats\nmain = t.report(\"stats\", [\n" ++
   "  t.eq_int(\"two numbers\", stats.mean_of([2, 4]) as I, 3),\n  t.is_true(\"a fraction\", stats.mean_of([1, 2]) == 3 / 2),\n  t.eq_text(\"empty\", (stats.mean_of([]) ? !Empty -> \"refused\" | v -> \"a value\"), \"refused\")])\n```\n" ++
-  "Also in axiom.test: eq_bool, eq_ints, eq_texts, is_false. A test is one file with one main, such as compiler/tests/axiom/stats_test.axc.\n")
+  "Also in axiom.test: eq_bool, eq_ints, eq_texts, is_false, and nothing more: there is no eq_q, so compare two fractions with is_true and ==. A test is one file with one main, such as compiler/tests/axiom/stats_test.axc.\n")
 # Said again at the end of every request, because what stands last is followed best.
 shape() : Text = "\nYour answer is read by a program: only these lines count, everything else in it is lost. Write no headings and no explanation. An answer looks like this:\n\nLOOK axiom.text\nDEF path/file.axc\n<<<\nname(x:N) : N = x + 1\n>>>\nNEW path/name_test.axc\n<<<\nthe whole test\n>>>\nDONE\n<<<\nevidence: 1: what shows it\nreflection: one sentence\nwasted: nothing\npr_title: a short title\n>>>\n"
 head(t:Text) : Seq[N] = tb("\n# " ++ t ++ "\n")

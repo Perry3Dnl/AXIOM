@@ -59,6 +59,15 @@ fence(l:Seq[N]) : B = begins(trim(l), "```")
 opens(l:Seq[N]) : B = begins(trim(l), "<<<") or fence(l)
 closes(l:Seq[N], fenced:B) : B = fenced ? true -> fence(l) | false -> (t = trim(l); begins(t, ">>>") or t == tb(">>"))
 parts(l:Seq[N]) : B = (t = trim(l); len(t) >= 3 and len([1 | c <- t, c != 61]) == 0)
+dashes(l:Seq[N]) : B = (t = trim(l); len(t) >= 3 and len([1 | c <- t, c != 45]) == 0)
+# A change written as a diff, "- old" and "+ new" lines: made into old lines, ===, new lines.
+undiff(ls:Seq[Seq[N]]) : Seq[Seq[N]] =
+  full = [l | l <- ls, len(trim(l)) > 0];
+  out = [l | l <- full, at(l, 0) == 45];
+  into = [l | l <- full, at(l, 0) == 43];
+  w = len([1 | l <- full, len(l) > 1, at(l, 1) != 32]) == 0 ? true -> 2 | false -> 1;
+  len(out) < 1 or len(into) < 1 or len([1 | l <- full, not (at(l, 0) == 45 or at(l, 0) == 43 or at(l, 0) == 32)]) > 0 ? true -> ls | false ->
+  [(len(l) >= w ? true -> after(l, w) | false -> []) | l <- full, at(l, 0) != 43] ++ [tb("===")] ++ [(len(l) >= w ? true -> after(l, w) | false -> []) | l <- full, at(l, 0) != 45]
 # A block written as <<<, ```, ..., ```, >>>: without the inner marks.
 last(ls:Seq[Seq[N]]) : Seq[N] = len(ls) < 1 ? true -> [] | false -> ls[len(ls) - 1]
 inner(ls:Seq[Seq[N]]) : Seq[Seq[N]] =
@@ -76,8 +85,9 @@ step(ls:Seq[Seq[N]], s:Walk) : Walk =
      {i: s.i + 1, out: s.out ++ [{k: w.k, arg: w.arg, old: ([] : Seq[Seq[N]]), new: ([] : Seq[Seq[N]]), shut: w.k == "NOTE" or not blocked(w.k), both: false}]} | false ->
    (f = fence(line(ls, o));
     e = first([j | j <- 0..len(ls) - 1, j > o, closes(ls[j], f) or (not f and forgot(ls, j))], len(ls));
-    body = inner([rtrim(ls[j]) | j <- 0..len(ls) - 1, j > o, j < e]);
-    m = w.k == "CHANGE" ? true -> first([j | j <- 0..len(body) - 1, parts(body[j])], len(body)) | false -> 0;
+    body0 = inner([rtrim(ls[j]) | j <- 0..len(ls) - 1, j > o, j < e]);
+    body = w.k == "CHANGE" ? true -> undiff(body0) | false -> body0;
+    m = w.k == "CHANGE" ? true -> first([j | j <- 0..len(body) - 1, parts(body[j])], first([j | j <- 0..len(body) - 1, dashes(body[j])], len(body))) | false -> 0;
     v = w.k == "CHANGE" ? true -> {k: w.k, arg: w.arg, old: slice(body, 0, m), new: slice(body, m + 1, len(body)), shut: e < len(ls), both: m < len(body)} | false ->
       {k: w.k, arg: w.arg, old: ([] : Seq[Seq[N]]), new: body, shut: e < len(ls), both: false};
     {i: (closes(line(ls, e), f) ? true -> e + 1 | false -> e), out: s.out ++ [v]}))
@@ -168,11 +178,12 @@ once(fl:Seq[Seq[N]], n:Seq[N]) : Seq[Seq[N]] =
 # lines, or with old lines that no longer stand there. Those take the place of the definitions with
 # their names, as DEF does, so that no request goes to a slip in form.
 export patch(fl:Seq[Seq[N]], ol:Seq[Seq[N]], nl:Seq[Seq[N]], both:B) : Edit =
-  bl = dedent(both ? true -> nl | false -> ol);
+  bare2 = len([1 | l <- nl, len(trim(l)) > 0]) == 0;
+  bl = dedent(both and not bare2 ? true -> nl | false -> ol);
   swap = swaps(fl, bl);
   not both ? true -> (sure(line([l | l <- bl, len(trim(l)) > 0, not note(l)], 0)) ? true -> define(fl, bl) | false ->
     {ok: false, out: fl, why: tb("its block has no line === between the old and the new lines; to give a whole definition, use DEF")}) | false ->
-  (e = change(fl, ol, nl);
+  (e = change(fl, ol, nl);  # no new lines, and the old ones are not there: they were the new ones
    twice = e.ok and len([1 | p <- pieces(bl), len([1 | l <- e.out, name(l) == p.name]) > 1]) > 0;
    (not e.ok or twice) and swap ? true -> define(fl, bl) | false -> e)
 
@@ -214,6 +225,16 @@ export wait(headers:Seq[N]) : N =
   ls = [low(l) | l <- lines(headers)];
   vs = [fold(0, [c - 48 | c <- after(l, 12), c >= 48, c <= 57], (a, d) -> a * 10 + (d as N)) | l <- ls, begins(l, "retry-after:"), len(l) < 24];
   first(vs, 0)
+
+# ============================================================== how an error is mended
+# What the checker says, and how it is written instead: for errors a model met more than once in one
+# session because the words alone did not tell it what to write.
+Mend = {says:Text, how:Text}
+mends() : Seq[Mend] = [
+  {says: "can fail with", how: "Add the failure to the signature only when the task allows it. Otherwise catch it where it arises, for example (xs[i] ? !_ -> 0 | v -> v) for a list item, or test first so that it cannot happen."},
+  {says: "index must be an integer, got Q", how: "a / b gives an exact fraction (Q). For a place in a list use whole division: xs[n // 2]."},
+  {says: "not proven >= 0", how: "A difference can be below 0. Show that it is not with a choice on the same name: m > 0 ? true -> xs[m - 1] | false -> 0."}]
+export mend(says:Seq[N]) : Seq[N] = [b | m <- mends(), contains(says, tb(m.says)), b <- tb(m.how ++ "\n")]
 
 # ============================================================== more than one error for each request
 # The line number the checker gives for file f ("f: line 12:3: ..."), or 0.
