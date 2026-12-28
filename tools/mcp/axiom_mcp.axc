@@ -349,6 +349,11 @@ interface(cfg:Cfg, name:Seq[N]) : T =
   not okname(name) ? true -> {json: obj([fld("error", qt("name must be a module or namespace full name, like axiom.stats"))]), err: true} | false ->
   (r = sh(arm(cfg, [rp(cfg, "/tools/mcp/build/axcheck"), "--interface", "--modules=" ++ rp(cfg, "/compiler/modules"), txt(name)]), "");
    r.exit == 0 ? true -> {json: obj([fld("interface", q(trimend(r.out)))]), err: false} | false -> {json: obj([fld("error", q(trimend(r.out ++ r.err)))]), err: true})
+# What a model asks before it writes (axcheck --look): a word, a file, FILE:NAME or a module; nothing gives the start page.
+lookup(cfg:Cfg, about:Seq[N]) : T =
+  startsw(about, tb("--")) ? true -> {json: obj([fld("error", qt("about is words, a file, FILE:NAME or a module"))]), err: true} | false ->
+  (r = sh(arm(cfg, [rp(cfg, "/tools/mcp/build/axcheck"), "--cwd=" ++ rp(cfg, ""), "--look"] ++ (len(about) > 0 ? true -> [txt(about)] | false -> [])), "");
+   {json: obj([fld("found", q(trimend(r.out ++ r.err)))]), err: r.exit != 0})
 guide(cfg:Cfg) = tb(@File[rp(cfg, "/docs/AI_GUIDE.md")])
 exnames(cfg:Cfg) = [n | n <- @Dir[rp(cfg, "/docs/ai/examples")], endsw(tb(n), tb(".axc"))]
 exsrc(cfg:Cfg, n:Text) = tb(@File[rp(cfg, "/docs/ai/examples/" ++ n)])
@@ -365,8 +370,9 @@ calltool(cfg:Cfg, bs:Seq[N], name:Seq[N], args:I) : T =
   (name == tb("axiom_test") ? true -> withsrc(cfg, bs, args, 3) | false ->
   (name == tb("axiom_modules") ? true -> modules(cfg) | false ->
   (name == tb("axiom_interface") ? true -> interface(cfg, jstr(bs, getpos(bs, a, "name"))) | false ->
+  (name == tb("axiom_look") ? true -> lookup(cfg, jstr(bs, getpos(bs, a, "about"))) | false ->
   (name == tb("axiom_guide") ? true -> {json: obj([fld("guide", q(guide(cfg)))]), err: false} | false ->
-  (name == tb("axiom_examples") ? true -> examples(cfg) | false -> {json: [], err: true})))))))
+  (name == tb("axiom_examples") ? true -> examples(cfg) | false -> {json: [], err: true}))))))))
 
 srcprops() = "\"source\": {\"type\": \"string\", \"description\": \"AXIOM program text (.axc notation)\"}, \"path\": {\"type\": \"string\", \"description\": \"or: a .axc file, relative to the repository root or absolute\"}"
 toollist() = "[
@@ -376,9 +382,10 @@ toollist() = "[
  {\"name\": \"axiom_context\", \"description\": \"What can be written at a position (line and col from 1): names in scope with their domains, linear facts known there, callable definitions with failures and effects, and checks the checker could not prove. Works on programs that do not compile yet.\", \"inputSchema\": {\"type\": \"object\", \"properties\": {" ++ srcprops() ++ ", \"line\": {\"type\": \"integer\", \"minimum\": 1}, \"col\": {\"type\": \"integer\", \"minimum\": 1}, \"include_catalog\": {\"type\": \"boolean\", \"description\": \"also list every builtin, app call and form (large)\"}}, \"required\": [\"line\", \"col\"]}},
  {\"name\": \"axiom_modules\", \"description\": \"List every module that can be used (full names such as axiom.stats).\", \"inputSchema\": {\"type\": \"object\", \"properties\": {}}},
  {\"name\": \"axiom_interface\", \"description\": \"Exports of a module (or a whole namespace) with their checked signatures, preconditions and the exact pinned header line to put at the top of a program, e.g. stats => axiom.stats#45fc4585c10e206f.\", \"inputSchema\": {\"type\": \"object\", \"properties\": {\"name\": {\"type\": \"string\", \"description\": \"full name, e.g. axiom.stats\"}}, \"required\": [\"name\"]}},
+ {\"name\": \"axiom_look\", \"description\": \"Look something up before writing or reading code. about is a word or a few words (a feature, a function, also words from other languages such as while or try catch), a file (what is in it, with line numbers), FILE:NAME or FILE:LINE (one definition, with what it uses and what uses it) or a module. Without about: every feature and module, one line each. Use this instead of reading whole files.\", \"inputSchema\": {\"type\": \"object\", \"properties\": {\"about\": {\"type\": \"string\", \"description\": \"e.g. sort, read a file, company/exco.axc, company/exco.axc:gate, axiom.stats\"}}}},
  {\"name\": \"axiom_guide\", \"description\": \"The compact AXIOM writing guide for models (same as resource axiom://guide).\", \"inputSchema\": {\"type\": \"object\", \"properties\": {}}},
  {\"name\": \"axiom_examples\", \"description\": \"Small AXIOM programs with their expected output, each checked by running it natively.\", \"inputSchema\": {\"type\": \"object\", \"properties\": {}}}]"
-instructions() = "Tools for writing AXIOM (EXONOMS) programs. Read the resource axiom://guide first: it is short and lists the syntax, the rules the checker enforces and the common errors with their fixes. Then write a program, call axiom_check until it passes, and axiom_run to see its output. Write tests with the module axiom.test and run them with axiom_test; correct the program until they pass. Programs run as native code only; when a feature has no native realization yet, axiom_run says so, and the program has to be written with features that do. Use axiom_interface to get the exact pinned header line for a module."
+instructions() = "Tools for writing AXIOM (EXONOMS) programs. Read the resource axiom://guide first: it is short and lists the syntax, the rules the checker enforces and the common errors with their fixes. Unsure how something is written, or where it is? Ask axiom_look instead of reading files. Then write a program, call axiom_check until it passes, and axiom_run to see its output. Write tests with the module axiom.test and run them with axiom_test; correct the program until they pass. Programs run as native code only; when a feature has no native realization yet, axiom_run says so, and the program has to be written with features that do. Use axiom_interface to get the exact pinned header line for a module."
 
 # Resources: the guide, the manual, the native gaps and every example.
 Res = {uri:Text, name:Text, file:Text, mime:Text}
@@ -473,7 +480,11 @@ selfcheck(cfg:Cfg) =
   m = "\"_meta\": {\"io.modelcontextprotocol/protocolVersion\": \"2026-07-28\"}";
   p = proto(cfg, "discover lists 2026-07-28", "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"server/discover\", \"params\": {" ++ m ++ "}}", ["\"2026-07-28\"", "\"id\": 1,", "resultType"]) +
       proto(cfg, "tools/list names every tool", "{\"jsonrpc\": \"2.0\", \"id\": 2, \"method\": \"tools/list\", \"params\": {" ++ m ++ "}}",
-            ["axiom_check", "axiom_run", "axiom_context", "axiom_modules", "axiom_interface", "axiom_guide", "axiom_examples"]) +
+            ["axiom_check", "axiom_run", "axiom_context", "axiom_modules", "axiom_interface", "axiom_guide", "axiom_examples", "axiom_look"]) +
+      proto(cfg, "look finds a feature by a word of another language", "{\"jsonrpc\": \"2.0\", \"id\": 12, \"method\": \"tools/call\", \"params\": {\"name\": \"axiom_look\", \"arguments\": {\"about\": \"while\"}}}",
+            ["`until(stop, step, start, most)`", "\"isError\": false"]) +
+      proto(cfg, "look shows one definition", "{\"jsonrpc\": \"2.0\", \"id\": 13, \"method\": \"tools/call\", \"params\": {\"name\": \"axiom_look\", \"arguments\": {\"about\": \"compiler/modules/axiom/stats.axc:mean_of\"}}}",
+            ["export mean_of(xs:Seq[I])"]) +
       proto(cfg, "check reports the error and a hint", "{\"jsonrpc\": \"2.0\", \"id\": 3, \"method\": \"tools/call\", \"params\": {\"name\": \"axiom_check\", \"arguments\": {\"source\": \"main = >Out 5\\n\"}}}",
             ["\"ok\":false", "\"line\":1", "enc(Dec, n)", "\"isError\": false"]) +
       proto(cfg, "run prints 42 natively", "{\"jsonrpc\": \"2.0\", \"id\": \"r4\", \"method\": \"tools/call\", \"params\": {\"name\": \"axiom_run\", \"arguments\": {\"source\": \"main = >Out enc(Dec, 6 * 7) ++ \\\"\\\\n\\\"\\n\"}}}",

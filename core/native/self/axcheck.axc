@@ -3,6 +3,7 @@
 #   axcheck [--path=DIR]... [--modules=DIR] [--cwd=DIR] source.axc
 #   axcheck --interface [--path=DIR]... module.axc | NAME   (axc.py --interface: check a module alone, list its exports)
 #   axcheck --list-modules [--path=DIR]... [--cwd=DIR]
+#   axcheck --look [WORD... | FILE | FILE:NAME | MODULE]   (what a model needs before writing: axiom.lookup)
 #
 # It reads a program and either accepts it (exit 0) or prints the first error, in the same words and
 # at the same line:column as compiler/axc.py, and ends with exit code 1. Warnings are printed as
@@ -35,6 +36,7 @@
 # The analysis follows axc.py step by step, including the order it creates fresh atoms in, so the
 # facts and the counterexamples in messages come out the same.
 gpk => axiom.gpu.kernel#ccc4be9cbc19f849
+lkp => axiom.lookup#7d8d53aa662a31dd @File
 
 # ============================================================== bytes and text
 tb(t:Text) = enc(Utf8, t)
@@ -3435,6 +3437,7 @@ usage() : Text =
   "usage: axcheck [--path=DIR]... [--modules=DIR] [--cwd=DIR] [--hints=FILE] [--explain] source.axc\n" ++
   "       axcheck --modules\n" ++
   "       axcheck --list-modules [--path=DIR]... [--cwd=DIR]\n" ++
+  "       axcheck --look [WORD... | FILE.axc | FILE.axc:NAME | MODULE] (how something is written, where it is)\n" ++
   "       axcheck --interface [--path=DIR]... module.axc | NAME (a module or a whole namespace)\n" ++
   "       axcheck --at=LINE:COL [--path=DIR]... [--modules=DIR] [--registry=FILE] source.axc (JSON: what can be written there)\n"
 
@@ -3516,8 +3519,22 @@ ifacemain(av:Seq[Text], cwd:Seq[N], target:Seq[N]) =
                                  | false -> (len(good) > 0 and good[0] < j ? true -> [10] | false -> ([] : Seq[N])) ++ [c | w <- r.ck.g.warns, not ishint(w), c <- r.m.n ++ tb(": warning: ") ++ w ++ [10]] ++
                                             ifacemod(r.m.n, not isf, r.ck))]);
    len(bad) > 0 ? true -> (need false !Rejected; 0) | false -> 0)
+# --look: the module axiom.lookup answers from the repository around the current folder (or --cwd); the
+# full name of a module is answered as --interface does.
+lookmain(av:Seq[Text], cwd:Seq[N]) =
+  pwd0 = pwdof();
+  based = len(cwd) > 0 ? true -> absp(pwd0, cwd) | false -> pwd0;
+  asked = [a | a <- av, a != "--look", len(optof(a, "--cwd=")) < 1];
+  mr = uproot(based);
+  len(mr) < 1 ? true -> (>Out "axcheck: --look needs the EXONOMS repository: run it inside the repository, or give --cwd=FOLDER\n"; need false !Rejected; 0) | false ->
+  (target = (len(asked) == 1 ? true -> tb(asked[0]) | false -> ([] : Seq[N]));
+   len([m | m <- allmods(mr), m.n == target]) > 0 ? true -> ifacemain([a | a <- av, a != "--look"], based, target) | false ->
+   (>Out lkp.look(txt(dirp(dirp(mr[0]))), asked); 0))
 main =
   av = program_args();
+  len([a | a <- av, a == "--look"]) > 0 ? true -> lookmain(av, opt(av, "--cwd=")) | false ->
+  checkmain(av)
+checkmain(av:Seq[Text]) =
   bad = [a | a <- av, argkind(a) == 3];
   len(bad) > 0 ? true ->
     (>Out usage() ++ "axcheck: unknown option: " ++ bad[0] ++ "\n"; need false !Rejected; 0)

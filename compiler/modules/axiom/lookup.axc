@@ -1,0 +1,220 @@
+# axiom.lookup: finds what someone needs to know before writing EXONOMS code: a feature of the language, a
+# module, a function in some file, one definition with what it uses. It is behind `axcheck --look`.
+#
+# Everything is read from the sources at the moment of asking, so there is no index that can fall
+# behind: the features from docs/ai/FEATURES.md, the rest from the .axc files under the root.
+# A definition begins at the beginning of a line; the comment lines right above it say what it does.
+
+# ============================================================== bytes
+u8(t:Text) : Seq[N] = enc(Utf8, t)
+say(bs:Seq[N]) : Text = dec(Utf8, [(b as U8) | b <- bs]) ? !_ -> "?" | t -> t
+dig(n:N) : Seq[N] = u8(enc(Dec, n))
+byteat(bs:Seq[N], i:N) : N = i < len(bs) ? true -> bs[i] | false -> 10
+begins(bs:Seq[N], p:Seq[N]) : B = len(p) <= len(bs) and slice(bs, 0, len(p)) == p
+finishes(bs:Seq[N], p:Seq[N]) : B = len(p) <= len(bs) and slice(bs, len(bs) - len(p), len(bs)) == p
+low(bs:Seq[N]) : Seq[N] = [(b >= 65 and b <= 90 ? true -> b + 32 | false -> b) | b <- bs]
+inword(b:N) : B = (b >= 97 and b <= 122) or (b >= 65 and b <= 90) or (b >= 48 and b <= 57) or b == 95
+isnum(bs:Seq[N]) : B = len(bs) > 0 and len([1 | b <- bs, b < 48 or b > 57]) < 1
+numof(bs:Seq[N]) : N = fold(0, bs, (a, b) -> a * 10 + (b >= 48 ? true -> b - 48 | false -> 0))
+# The pieces between the bytes c.
+cut(bs:Seq[N], c:N) : Seq[Seq[N]] =
+  ps = [i | i <- 0..len(bs) - 1, bs[i] == c];
+  ends = ps ++ [len(bs)];
+  starts = [0] ++ [p + 1 | p <- ps];
+  [slice(bs, starts[k], ends[k]) | k <- 0..len(ends) - 1, k < len(starts)]
+trimmed(bs:Seq[N]) : Seq[N] =
+  ks = [i | i <- 0..len(bs) - 1, bs[i] != 32 and bs[i] != 13 and bs[i] != 9];
+  len(ks) < 1 ? true -> [] | false -> slice(bs, ks[0], ks[len(ks) - 1] + 1)
+clipped(bs:Seq[N], n:N) : Seq[N] = len(bs) <= n ? true -> bs | false -> slice(bs, 0, until(i -> i < 1 or byteat(bs, i) < 128 or byteat(bs, i) >= 192, i -> (i > 0 ? true -> i - 1 | false -> 0), n, n + 1)) ++ u8(" ...")
+# Does a word that begins with w stand in bs (both in small letters)?
+mentions(bs:Seq[N], w:Seq[N]) : B =
+  len(w) > 0 and len([1 | i <- 0..len(bs) - len(w), bs[i] == w[0], (i < 1 ? true -> true | false -> not inword(bs[i - 1])), slice(bs, i, i + len(w)) == w]) > 0
+# The same, but the word stands whole (a plural s may follow).
+whole(bs:Seq[N], w:Seq[N]) : B =
+  len(w) > 0 and len([1 | i <- 0..len(bs) - len(w), bs[i] == w[0], (i < 1 ? true -> true | false -> not inword(bs[i - 1])), slice(bs, i, i + len(w)) == w,
+    j <- [i + len(w)], not inword(byteat(bs, j)) or (byteat(bs, j) == 115 and not inword(byteat(bs, j + 1)))]) > 0
+hasin(bs:Seq[N], w:Seq[N]) : B = len(w) > 0 and len([1 | i <- 0..len(bs) - len(w), bs[i] == w[0], slice(bs, i, i + len(w)) == w]) > 0
+member(xs:Seq[Seq[N]], x:Seq[N]) : B = len([1 | y <- xs, y == x]) > 0
+linesof(ls:Seq[Seq[N]]) : Seq[N] = [b | l <- ls, b <- l ++ [10]]
+
+# ============================================================== files
+folder(p:Text) : Seq[Text] = @Dir[p]
+# Folders that hold no sources to look in: results of builds, and programs that are wrong on purpose.
+passed(n:Seq[N]) : B = begins(n, u8(".")) or member([u8(x) | x <- ["build/", "checks/", "fixtures/", "node_modules/", "bin/", "obj/"]], n)
+# Every file under the folder `at` (relative to root, ending in "/" or empty) whose name ends in `kind`.
+under(d:N, root:Text, at:Seq[N], kind:Text) : Seq[Seq[N]] =
+  need d >= 1 !Bound;
+  names = [u8(n) | n <- folder(root ++ "/" ++ say(at))];
+  [at ++ n | n <- names, finishes(n, u8(kind))] ++
+  [f | n <- names, finishes(n, u8("/")), not passed(n), f <- under(d - 1, root, at ++ n, kind)]
+contents(root:Text, f:Seq[N]) : Seq[N] = [(b as N) | b <- @Bytes[root ++ "/" ++ say(f)]]
+
+# ============================================================== definitions of a source
+# One definition: its name, its lines (counted from 0), the first line of the comment above it.
+Entry = {name:Seq[N], from:N, to:N, above:N, open:B}
+nameend(l:Seq[N], i:N) : N = until(j -> not inword(byteat(l, j)), j -> j + 1, i, len(l) + 1)
+isopen(l:Seq[N]) : B = begins(l, u8("export "))
+# The name that a line defines, or [].
+defname(l:Seq[N]) : Seq[N] =
+  i = (isopen(l) ? true -> 7 | false -> 0);
+  c = byteat(l, i);
+  not inword(c) or (c >= 48 and c <= 57) ? true -> [] | false ->
+  (e = nameend(l, i); j = until(j -> byteat(l, j) != 32, j -> j + 1, e, len(l) + 1);
+   byteat(l, j) == 40 or (byteat(l, j) == 61 and byteat(l, j + 1) != 62 and byteat(l, j + 1) != 61) ? true -> slice(l, i, e) | false -> [])
+isnote(l:Seq[N]) : B = byteat(l, 0) == 35
+# A line that divides a file into parts: "# ====== title" or "# ------ title".
+ispart(l:Seq[N]) : B = begins(l, u8("# ===")) or begins(l, u8("# ---"))
+title(l:Seq[N]) : Seq[N] = (ks = [i | i <- 0..len(l) - 1, not (l[i] == 35 or l[i] == 61 or l[i] == 45 or l[i] == 32)]; len(ks) < 1 ? true -> [] | false -> trimmed(slice(l, ks[0], len(l))))
+# (The comment a file begins with is about the file, not about its first definition.)
+entries(ls:Seq[Seq[N]]) : Seq[Entry] =
+  ds = [{k: k, n: n} | k <- 0..len(ls) - 1, n <- [defname(ls[k])], len(n) > 0];
+  tops = [until(k -> k < 1 or k > len(ls) or not isnote(ls[k - 1]) or ispart(ls[k - 1]), k -> (k > 0 ? true -> k - 1 | false -> 0), d.k, d.k + 1) | d <- ds];
+  [{name: ds[j].n, from: ds[j].k, above: (tops[j] < 1 ? true -> ds[j].k | false -> tops[j]), open: isopen(ls[ds[j].k]),
+    to: lastline(ls, ds[j].k, (j + 1 < len(ds) ? true -> tops[j + 1] | false -> len(ls)))} | j <- 0..len(ds) - 1, j < len(tops)]
+# The last line of a definition: empty lines and comments that belong to what follows are not in it.
+lastline(ls:Seq[Seq[N]], from:N, next:N) : N =
+  r = until(k -> k <= from + 1 or k > len(ls) or not (len(trimmed(ls[k - 1])) < 1 or isnote(ls[k - 1])), k -> (k > 0 ? true -> k - 1 | false -> 0), next, next + 1);
+  r > 0 ? true -> r - 1 | false -> 0
+# A definition's first line without its body: name, parameters, result, failures, effects.
+signature(l:Seq[N]) : Seq[N] =
+  bare = (isopen(l) ? true -> slice(l, 7, len(l)) | false -> l);
+  cuts = [i | i <- 0..len(bare) - 2, bare[i] == 32, bare[i + 1] == 61, byteat(bare, i + 2) == 32 or i + 2 >= len(bare)];
+  paren = len([1 | i <- 0..nameend(bare, 0), i < len(bare), bare[i] == 40]) > 0;
+  clipped((paren and len(cuts) > 0 ? true -> slice(bare, 0, cuts[0]) | false -> bare), 170)
+# The first sentence of the comment in lines a to b - 1.
+note(ls:Seq[Seq[N]], a:N, b:N) : Seq[N] =
+  all = trimmed([x | l <- slice(ls, a, b), x <- slice(l, 1, len(l)) ++ [32]]);
+  one = [x | i <- 0..len(all) - 1, x <- (all[i] == 32 and i > 0 and all[i - 1] == 32 ? true -> [] | false -> [all[i]])];
+  stops = [i | i <- 0..len(one) - 2, one[i] == 46, one[i + 1] == 32];
+  clipped((len(stops) > 0 ? true -> slice(one, 0, stops[0] + 1) | false -> one), 150)
+place(e:Entry) : Seq[N] = dig(e.from + 1) ++ (e.to > e.from ? true -> u8("-") ++ dig(e.to + 1) | false -> [])
+
+# ============================================================== features
+# A section of docs/ai/FEATURES.md: what stands behind "### ", its names, its other names, its lines.
+Feature = {head:Seq[N], names:Seq[Seq[N]], also:Seq[Seq[N]], body:Seq[Seq[N]], part:Seq[N]}
+features(bs:Seq[N]) : Seq[Feature] =
+  ls = cut(bs, 10);
+  hs = [k | k <- 0..len(ls) - 1, begins(ls[k], u8("### "))];
+  marks = [k | k <- 0..len(ls) - 1, begins(ls[k], u8("##"))] ++ [len(ls)];
+  parts = [k | k <- 0..len(ls) - 1, begins(ls[k], u8("## "))];
+  [(e = sum([m | m <- slice([m | m <- marks, m > h], 0, 1)]);
+    ps = [p | p <- parts, p < h];
+    body = [l | k <- h + 1..e - 1, l <- [ls[k]], len(trimmed(l)) > 0];
+    head = slice(ls[h], 4, len(ls[h]));
+    {head: head, names: [low(trimmed(w)) | w <- cut(head, 44)] ++ [low(w) | w <- cut(head, 32)],
+     also: [low(trimmed(w)) | l <- body, begins(l, u8("- also: ")), w <- cut(slice(l, 8, len(l)), 44)],
+     body: body, part: (len(ps) > 0 ? true -> slice(ls[ps[len(ps) - 1]], 3, len(ls[ps[len(ps) - 1]])) | false -> [])}) | h <- hs, h < len(ls)]
+# How well an entry fits one word: its own name, another name for it, a word in its text.
+fits(f:Feature, w:Seq[N]) : N =
+  member(f.names, w) ? true -> 100 | false -> (member(f.also, w) ? true -> 60 | false ->
+  (len([1 | l <- f.body, mentions(low(l), w)]) > 0 ? true -> 8 | false -> 0))
+showfeature(f:Feature) : Seq[N] = linesof([f.head] ++ [u8("  ") ++ l | l <- f.body, not begins(l, u8("- also: "))])
+
+# ============================================================== searching
+Hit = {score:N, open:B, file:Seq[N], line:Seq[N]}
+# Words that say nothing about what is looked for, unless there is nothing else.
+small() : Seq[Seq[N]] = [u8(w) | w <- ["a", "an", "the", "how", "do", "does", "i", "to", "of", "is", "what", "with", "from", "and", "my", "can", "it"]]
+wordsof(args:Seq[Text]) : Seq[Seq[N]] =
+  all = [w | a <- args, w <- cut(low(u8(a)), 32), len(w) > 0];
+  real = [w | w <- all, not member(small(), w)];
+  len(real) > 0 ? true -> real | false -> all
+# How well a definition fits one word: its name, a part of its name, a word of its comment.
+points(e:Entry, ls:Seq[Seq[N]], w:Seq[N]) : N =
+  n = low(e.name);
+  n == w ? true -> 60 | false ->
+  ((mentions([(b == 95 ? true -> 32 | false -> b) | b <- n], w) ? true -> 16 | false -> (len(w) > 2 and hasin(n, w) ? true -> 6 | false -> 0)) +
+   (c = low([b | l <- slice(ls, e.above, e.from), b <- l ++ [32]]); whole(c, w) ? true -> 10 | false -> (mentions(c, w) ? true -> 4 | false -> 0)))
+istest(f:Seq[N]) : B = hasin(f, u8("test")) or hasin(f, u8("example")) or begins(f, u8("benchmarks/")) or begins(f, u8("challenges/"))
+ismodule(f:Seq[N]) : B = hasin(f, u8("modules/"))
+hitsin(root:Text, f:Seq[N], ws:Seq[Seq[N]]) : Seq[Hit] =
+  bs = contents(root, f);
+  small1 = low(bs);
+  len([1 | w <- ws, hasin(small1, w)]) < 1 ? true -> [] | false ->
+  (ls = cut(bs, 10);
+   [{score: s * (e.open and ismodule(f) ? true -> 3 | false -> (istest(f) ? true -> 1 | false -> 2)), open: e.open and ismodule(f), file: f,
+     line: f ++ u8(":") ++ place(e) ++ u8("  ") ++ clipped(signature(ls[e.from]), 110) ++ (n = note(ls, e.above, e.from); len(n) > 0 ? true -> u8("  # ") ++ clipped(n, 100) | false -> [])}
+    | e <- entries(ls), s <- [sum([points(e, ls, w) | w <- ws])], s > 0, e.from < len(ls)])
+# The n best, at most three of one file, and none that fits less than half as well as the best.
+best(hs:Seq[Hit], n:N) : Seq[Hit] =
+  top = fold(0, hs, (m, h) -> (h.score > m ? true -> h.score | false -> m));
+  all = slice(sort(h -> 0 - h.score, [h | h <- hs, 2 * h.score >= top]), 0, 200);
+  slice([all[i] | i <- 0..len(all) - 1, len([1 | j <- 0..i - 1, j < len(all), all[j].file == all[i].file]) < 3], 0, n)
+
+# The name of a module by its file: compiler/modules/axiom/text.axc is axiom.text.
+modname(f:Seq[N]) : Seq[N] =
+  at = [i | i <- 0..len(f) - 9, slice(f, i, i + 8) == u8("modules/")];
+  len(at) < 1 ? true -> [] | false -> [(b == 47 ? true -> 46 | false -> b) | b <- slice(f, at[0] + 8, len(f) - 4)]
+# What a module is for: the first sentence of the comment it begins with, below its header lines.
+purpose(ls:Seq[Seq[N]]) : Seq[N] =
+  ks = [k | k <- 0..len(ls) - 1, k < 12, isnote(ls[k])];
+  len(ks) < 1 ? true -> [] | false -> (e = until(k -> k >= len(ls) or not isnote(ls[k]) or len(trimmed(ls[k])) < 2, k -> k + 1, ks[0], len(ls) + 1); note(ls, ks[0], e))
+modules(root:Text) : Seq[N] =
+  linesof([u8("  ") ++ n ++ u8("  ") ++ (begins(p, n ++ u8(": ")) ? true -> slice(p, len(n) + 2, len(p)) | false -> p)
+    | f <- under(20, root, [], ".axc"), n <- [modname(f)], len(n) > 0, not istest(f), p <- [purpose(cut(contents(root, f), 10))]])
+
+start(root:Text) : Seq[N] =
+  fs = features(contents(root, u8("docs/ai/FEATURES.md")));
+  parts = [f.part | f <- fs];
+  first = [k | k <- 0..len(fs) - 1, k < 1 or parts[k - 1] != parts[k]];
+  u8("Look something up:\n  --look WORD...     a feature or a function; words from other languages work too\n  --look FILE        what is in a file, with line numbers\n  --look FILE:NAME   one definition, with what it uses and what uses it (or FILE:LINE)\n  --look MODULE      a module's header line and functions\nThe idea of the language: docs/ai/IDEA.md. Its syntax on one page: docs/ai/SHEET.md.\n\nFEATURES\n") ++
+  linesof([u8("  ") ++ parts[k] ++ u8(": ") ++ [b | j <- 0..len(fs) - 1, parts[j] == parts[k], b <- (j > k ? true -> u8(" | ") | false -> []) ++ fs[j].head] | k <- first]) ++
+  u8("\nMODULES\n") ++ modules(root)
+
+search(root:Text, ws:Seq[Seq[N]]) : Seq[N] =
+  fs = features(contents(root, u8("docs/ai/FEATURES.md")));
+  scored = [{score: sum([fits(f, w) | w <- ws]), f: f} | f <- fs];
+  top = fold(0, scored, (m, x) -> (x.score > m ? true -> x.score | false -> m));
+  shown = slice(sort(x -> 0 - x.score, [x | x <- scored, x.score > 0, 2 * x.score >= top]), 0, 4);
+  hs = [h | f <- under(20, root, [], ".axc"), h <- hitsin(root, f, ws)];
+  mods = best([h | h <- hs, h.open], 6);
+  rest = best([h | h <- hs, not h.open], 8);
+  len(shown) < 1 and len(hs) < 1 ? true -> u8("Nothing found. Try one other word, or --look alone for everything there is.\n") | false ->
+  (len(shown) > 0 ? true -> u8("IN THE LANGUAGE\n") ++ [b | x <- shown, b <- showfeature(x.f)] | false -> []) ++
+  (len(mods) > 0 ? true -> u8("IN MODULES (--look MODULE gives the header line to copy)\n") ++ linesof([u8("  ") ++ modname(h.file) ++ u8("  ") ++ h.line | h <- mods]) | false -> []) ++
+  (len(rest) > 0 ? true -> u8("IN PROGRAMS (--look FILE:NAME shows one)\n") ++ linesof([u8("  ") ++ h.line | h <- rest]) | false -> []) ++
+  (n = len(hs); len(mods) + len(rest) < n ? true -> u8("  and ") ++ dig((n - len(mods) - len(rest)) as N) ++ u8(" more; another word finds fewer\n") | false -> [])
+
+# ============================================================== a file, a definition
+# What is in a file: its parts, and per definition the lines, the signature and what it is for. A long
+# file gets only names and line numbers under each part.
+outline(f:Seq[N], ls:Seq[Seq[N]]) : Seq[N] =
+  es = entries(ls);
+  long = len(es) > 120;
+  parts = [k | k <- 0..len(ls) - 1, ispart(ls[k]), len(title(ls[k])) > 0];
+  cuts = [0] ++ parts ++ [len(ls)];
+  f ++ u8(": ") ++ dig(len(ls)) ++ u8(" lines, ") ++ dig(len(es)) ++ u8(" definitions. ") ++ purpose(ls) ++ [10] ++
+  [b | j <- 0..len(cuts) - 2, a <- [cuts[j]], z <- [cuts[j + 1]], mine <- [[e | e <- es, e.from >= a, e.from < z]], len(mine) > 0,
+       b <- (j > 0 and a < len(ls) ? true -> u8("## ") ++ title(ls[a]) ++ u8(" (line ") ++ dig(a + 1) ++ u8(")\n") | false -> []) ++
+            (long ? true -> u8("  ") ++ [c | i <- 0..len(mine) - 1, e <- [mine[i]], c <- (i > 0 ? true -> u8(", ") | false -> []) ++ e.name ++ u8(" ") ++ dig(e.from + 1)] ++ [10]
+             | false -> linesof([u8("  ") ++ place(e) ++ u8("  ") ++ (e.open ? true -> u8("export ") | false -> []) ++ signature(ls[e.from]) ++
+                                 (n = note(ls, e.above, e.from); len(n) > 0 ? true -> u8("  # ") ++ n | false -> []) | e <- mine, e.from < len(ls)]))]
+# The words in lines a to b that are names, without what stands behind a point or in a comment line.
+wordsin(ls:Seq[Seq[N]], a:N, b:N) : Seq[Seq[N]] =
+  [slice(l, i, nameend(l, i)) | l <- slice(ls, a, b + 1), not isnote(trimmed(l)), i <- 0..len(l) - 1,
+   inword(l[i]), i < 1 or (not inword(l[i - 1]) and l[i - 1] != 46)]
+showone(f:Seq[N], ls:Seq[Seq[N]], e:Entry, es:Seq[Entry]) : Seq[N] =
+  ws = wordsin(ls, e.from, e.to);
+  uses = [x | x <- es, x.name != e.name, member(ws, x.name)];
+  users = [x | x <- es, x.name != e.name, member(wordsin(ls, x.from, x.to), e.name)];
+  f ++ u8(":") ++ place(e) ++ [10] ++ linesof(slice(ls, e.above, e.to + 1)) ++
+  (len(uses) > 0 ? true -> u8("IT USES\n") ++ linesof([u8("  ") ++ place(x) ++ u8("  ") ++ signature(ls[x.from]) | x <- uses, x.from < len(ls)]) | false -> []) ++
+  (len(users) > 0 ? true -> u8("USED BY\n") ++ linesof([u8("  ") ++ place(x) ++ u8("  ") ++ x.name | x <- users]) | false -> [])
+definition(f:Seq[N], ls:Seq[Seq[N]], w:Seq[N]) : Seq[N] =
+  es = entries(ls);
+  n = numof(w);
+  hit = (isnum(w) ? true -> [e | e <- es, e.above < n, n <= e.to + 1] | false -> [e | e <- es, e.name == w]);
+  len(hit) > 0 ? true -> [b | e <- slice(hit, 0, 3), b <- showone(f, ls, e, es)] | false ->
+  (near = [e | e <- es, hasin(low(e.name), low(w)) or hasin(low(w), low(e.name))];
+   u8("No definition ") ++ w ++ u8(" in ") ++ f ++ u8(".\n") ++ linesof([u8("  ") ++ place(e) ++ u8("  ") ++ e.name | e <- slice(near, 0, 12)]))
+
+# Answers a question. root is the folder of the repository; args are the words behind --look.
+export look(root:Text, args:Seq[Text]) : Text !Io !Deny !Parse !Bound !Oob @File =
+  a = (len(args) == 1 ? true -> u8(args[0]) | false -> []);
+  plain = (begins(a, u8("./")) ? true -> slice(a, 2, len(a)) | false -> (begins(a, u8(root ++ "/")) ? true -> slice(a, len(u8(root)) + 1, len(a)) | false -> a));
+  ends = [i | i <- 0..len(plain) - 4, slice(plain, i, i + 4) == u8(".axc")];
+  len(args) < 1 ? true -> say(start(root)) | false ->
+  (len(ends) < 1 ? true -> say(search(root, wordsof(args))) | false ->
+   (f = slice(plain, 0, ends[0] + 4); w = slice(plain, ends[0] + 5, len(plain));
+    bs = (contents(root, f) ? !_ -> [] | v -> v);
+    len(bs) < 1 ? true -> "No file " ++ say(f) ++ " under " ++ root ++ "\n" | false ->
+    (ls = cut(bs, 10); say(len(w) > 0 ? true -> definition(f, ls, w) | false -> outline(f, ls)))))

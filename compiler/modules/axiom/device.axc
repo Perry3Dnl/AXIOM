@@ -1,4 +1,4 @@
-# Public core capability boundary. Existing registered native calls; no new runtime.
+# axiom.device: sensors, screen, files and location of a phone or computer. Existing registered native calls; no new runtime.
 # See docs/PUBLIC_CORE_CAPABILITIES.md and registry/registry.json for contracts.
 # Kinds, selectors, units, limits and result/status meanings are specified by core/native/device/INTERFACE.md.
 export sensor_enable(a0:I, a1:I) : I !Range @Sensor = device_sensor_on(a0, a1)

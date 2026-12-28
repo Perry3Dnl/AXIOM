@@ -3206,7 +3206,7 @@
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
           "evidence": [
-            "Machine-readable source-context and generated registry exist.",
+            "Machine-readable source-context and generated registry exist. axcheck --look (axiom.lookup) finds a feature, module, file outline or single definition from the live sources; docs/ai/FEATURES.md has an entry for every built-in function, and compiler/tests/native/lookup_test.axc runs its examples and checks that none is missing.",
             "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/docs/FUNCTION_CONTRACTS.md",
             "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/registry/REGISTRY.md"
           ]

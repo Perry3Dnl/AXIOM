@@ -31,8 +31,12 @@ compiler, backend, library, application and test. Read this before development.
 
 ## Writing AXIOM
 
-Models writing AXIOM programs start with [docs/AI_GUIDE.md](docs/AI_GUIDE.md) (syntax, checker
-rules, common errors, verified examples). [tools/mcp](tools/mcp/README.md) serves the checker,
+Models do not have to read the whole language or whole files first. Read [the idea](docs/ai/IDEA.md) and
+[the syntax on one page](docs/ai/SHEET.md), and look up the rest: `axcheck --look WORD` (a feature or a
+function, also by its name in another language), `--look FILE.axc` (what is in a file),
+`--look FILE.axc:NAME` (one definition, with what it uses and what uses it) and `--look` alone (every
+feature and module). [docs/AI_GUIDE.md](docs/AI_GUIDE.md) has the checker rules, common errors and
+verified examples. [tools/mcp](tools/mcp/README.md) serves the checker,
 native compile-and-run and context queries to AI clients over MCP.
 
 ## Built-in namespace

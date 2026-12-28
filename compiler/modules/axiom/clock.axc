@@ -1,4 +1,4 @@
-# Public core capability boundary. Existing registered native calls; no new runtime.
+# axiom.clock: the time of the computer, for measuring how long something takes. Existing registered native calls; no new runtime.
 # See docs/PUBLIC_CORE_CAPABILITIES.md and registry/registry.json for contracts.
 # No inputs; returns monotonic clock milliseconds, not a pure constant.
 export milliseconds() : I !Range @Clock = native_ms()
