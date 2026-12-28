@@ -1204,23 +1204,32 @@ cmd_idea(cfg:Cfg) =
    record(cfg, tb("idea"), id, one(cfg, "title"));
    say(id ++ tb(" is put to the vote")))
 aspects() : Seq[Seq[N]] = [tb("fit"), tb("use"), tb("cost"), tb("risk"), tb("simpler")]
-# vote lines: "ASPECT VERDICT FAMILY WHO TIME [park=NEED]: reason"
+# vote lines: "ASPECT VERDICT FAMILY WHO TIME rating=N [park=NEED]: reason"
 votes(s:Seq[c.Field]) : Seq[Seq[N]] = c.getall(s, "vote")
 # The head of a vote line ends at its first ": " (the time inside it has colons without a space).
 vsep(v:Seq[N]) : N = (j = [i | i <- 0..len(v) - 2, v[i] == 58, v[i + 1] == 32]; len(j) < 1 ? true -> len(v) | false -> j[0])
 vword(v:Seq[N], k:N) : Seq[N] = (ws = c.cut(slice(v, 0, vsep(v)), 32); len(ws) > k ? true -> ws[k] | false -> [])
-votesneeded(cfg:Cfg) : N = (n = c.digits(c.get(state(cfg).ctl, "votes_needed")); n >= 3 and n <= 5 ? true -> n | false -> 3)
-parkof(v:Seq[N]) : Seq[N] = (p = vword(v, 5); startsw(p, tb("park=")) ? true -> slice(p, 5, len(p)) | false -> [])
+vrating(v:Seq[N]) : N = (p = vword(v, 5); startsw(p, tb("rating=")) ? true -> c.digits(slice(p, 7, len(p))) | false -> 0)
+parkof(v:Seq[N]) : Seq[N] = (p = vword(v, 6); startsw(p, tb("park=")) ? true -> slice(p, 5, len(p)) | false -> [])
 vreason(v:Seq[N]) : Seq[N] = (j = vsep(v); j >= len(v) ? true -> [] | false -> c.oneline(slice(v, j + 2, len(v))))
-# vote S-.. --aspect=fit|use|cost|risk|simpler --verdict=for|against --reason= [--park=money|key|server|stop]
-# One vote per model family on an idea, each on an aspect no one has taken, never by the idea's own
-# family. The voter has not seen the other votes (the worker gets the idea without them). At
-# votes_needed votes (control.txt, 3 to 5, default 3) the majority decides; a tie keeps the idea out.
+# Starting values the company may tune in control.txt (owner 12-28: a choice the owner would make
+# needs 10 approving votes, each counted only when its investigation is rated high enough).
+VoteRule = {approve:N, reject:N, least:N, families:N}
+voterule(cfg:Cfg) : VoteRule =
+  st = state(cfg);
+  {approve: ctlnum(st, "votes_approve", 10), reject: ctlnum(st, "votes_reject", 6), least: ctlnum(st, "vote_rating_least", 60), families: ctlnum(st, "vote_families_least", 3)}
+counted(cfg:Cfg, vs:Seq[Seq[N]]) : Seq[Seq[N]] = (r = voterule(cfg); [v | v <- vs, vrating(v) >= r.least])
+# vote S-.. --aspect=fit|use|cost|risk|simpler --verdict=for|against --reason= --rating=0..100 [--park=money|key|server|stop]
+# One vote per model family and aspect, never by the idea's own family. The voter has not seen the
+# other votes. The rating is the company's, by plain code, of how well the vote was investigated
+# (did it read the code involved, run a trial, name a downside); a vote counts from
+# vote_rating_least (60). votes_approve (10) counted votes for, from at least vote_families_least (3)
+# model families, accept it; votes_reject (6) counted votes against reject it, also against the owner.
 cmd_vote(cfg:Cfg) =
   id = id1(cfg);
   sid = startsw(id, tb("S-")) and exists(cfg, id);
   s = (sid ? true -> load(cfg, id) | false -> ([] : Seq[c.Field]));
-  asp = one(cfg, "aspect"); ver = one(cfg, "verdict"); park = one(cfg, "park"); fam = family(cfg.who);
+  asp = one(cfg, "aspect"); ver = one(cfg, "verdict"); park = one(cfg, "park"); fam = family(cfg.who); rt = one(cfg, "rating");
   vs = votes(s);
   why = reasons([chk(startsw(cfg.who, tb("worker-")), "a vote comes from a worker session (--by=worker-...)"),
                  chk(sid, "vote names an existing suggestion"),
@@ -1228,22 +1237,28 @@ cmd_vote(cfg:Cfg) =
                  chk(member(aspects(), asp), "--aspect= is fit, use, cost, risk or simpler"),
                  chk(ver == tb("for") or ver == tb("against"), "--verdict= is for or against"),
                  chk(len(one(cfg, "reason")) > 0, "--reason= (a reason that can be checked, best a small trial or an example)"),
+                 chk(len(rt) > 0 and alldigits(rt) and c.digits(rt) <= 100, "--rating= is the investigation rating, 0 to 100"),
                  chk(len(park) < 1 or member([tb("money"), tb("key"), tb("server"), tb("stop")], park), "--park= is money, key, server or stop"),
                  chk(family(c.get(s, "by")) != fam, "a model family does not vote on its own idea"),
-                 chk(len([v | v <- vs, vword(v, 2) == fam]) < 1, "this model family has voted on it already"),
-                 chk(len([v | v <- vs, vword(v, 0) == asp]) < 1, "this aspect has its vote already: take another")]);
+                 chk(len([v | v <- vs, vword(v, 2) == fam, vword(v, 0) == asp]) < 1, "this model family has voted on this aspect already: take another")]);
   len(why) > 0 ? true -> refuse(why) | false ->
-  (vline = asp ++ [32] ++ ver ++ [32] ++ fam ++ [32] ++ cfg.who ++ [32] ++ cfg.now ++ (len(park) > 0 ? true -> tb(" park=") ++ park | false -> []) ++ tb(": ") ++ c.oneline(one(cfg, "reason"));
+  (vline = asp ++ [32] ++ ver ++ [32] ++ fam ++ [32] ++ cfg.who ++ [32] ++ cfg.now ++ tb(" rating=") ++ c.num(c.digits(rt)) ++ (len(park) > 0 ? true -> tb(" park=") ++ park | false -> []) ++ tb(": ") ++ c.oneline(one(cfg, "reason"));
    s2 = c.addf(s, "vote", vline);
-   vall = votes(s2);
-   record(cfg, tb("vote"), id, asp ++ [32] ++ ver);
-   len(vall) < votesneeded(cfg) ? true -> (save(cfg, s2); say(id ++ tb(" vote ") ++ c.num(len(vall)) ++ tb(" of ") ++ c.num(votesneeded(cfg)))) | false ->
-   tally(cfg, id, s2, vall))
-tally(cfg:Cfg, id:Seq[N], s:Seq[c.Field], vall:Seq[Seq[N]]) =
-  fors = [v | v <- vall, vword(v, 1) == tb("for")];
-  against = [v | v <- vall, vword(v, 1) == tb("against")];
-  parks = [p | v <- vall, p <- [parkof(v)], len(p) > 0];
-  won = len(fors) > len(against);
+   cv = counted(cfg, votes(s2));
+   r = voterule(cfg);
+   nf = len([v | v <- cv, vword(v, 1) == tb("for")]); na = len(cv) - nf;
+   fams = len(uniq([vword(v, 2) | v <- cv, vword(v, 1) == tb("for")]));
+   record(cfg, tb("vote"), id, asp ++ [32] ++ ver ++ tb(" rating ") ++ c.num(c.digits(rt)));
+   na >= r.reject ? true -> tally(cfg, id, s2, cv, false) | false ->
+   (nf >= r.approve and fams >= r.families ? true -> tally(cfg, id, s2, cv, true) | false ->
+    (save(cfg, s2);
+     say(id ++ tb(" vote saved (") ++ (c.digits(rt) >= r.least ? true -> tb("counted") | false -> tb("not counted: investigation rated ") ++ c.num(c.digits(rt)) ++ tb("%, below ") ++ c.num(r.least) ++ tb("%")) ++
+         tb("); counted: ") ++ c.num(nf) ++ tb(" for of ") ++ c.num(r.approve) ++ tb(", ") ++ c.num(na) ++ tb(" against of ") ++ c.num(r.reject)))))
+uniq(xs:Seq[Seq[N]]) : Seq[Seq[N]] = [xs[i] | i <- 0..len(xs) - 1, len([j | j <- 0..i - 1, xs[j] == xs[i]]) < 1]
+tally(cfg:Cfg, id:Seq[N], s:Seq[c.Field], cv:Seq[Seq[N]], won:B) =
+  fors = [v | v <- cv, vword(v, 1) == tb("for")];
+  against = [v | v <- cv, vword(v, 1) == tb("against")];
+  parks = [p | v <- cv, p <- [parkof(v)], len(p) > 0];
   vsum = c.num(len(fors)) ++ tb(" for, ") ++ c.num(len(against)) ++ tb(" against");
   why = joins([vword(v, 0) ++ tb(": ") ++ vreason(v) | v <- (won ? true -> fors | false -> against)]);
   not won ? true ->
@@ -1861,7 +1876,7 @@ cmd_dashboard(cfg:Cfg) =
         el("details", "objective-form", el("summary", "", ht("New objective")) ++
           form("objective", [], field("title", "Title") ++ area("outcome", "Outcome") ++ area("accept", "Acceptance evidence (optional)") ++ area("constraint", "Constraints (optional)"), "Create objective"))) ++
       el("section", "panel", el("h2", "", ht("Your ideas · the AIs vote")) ++
-        el("p", "muted", ht("Give an idea: AIs of different model families each weigh one aspect (fits EXONOMS, use to AIs that write it, cost, risk, a simpler way) without seeing the other votes, and the majority decides, also against you. Only an idea that needs more money, a key, server access or switching off STOP AND CHECK waits for you.")) ++
+        el("p", "muted", ht("Give an idea: AIs of different model families each weigh one aspect (fits EXONOMS, use to AIs that write it, cost, risk, a simpler way) without seeing the other votes. A vote counts only when its investigation is rated 60% or more (read the code, ran a trial, named a downside). 10 counted votes for, from 3 or more model families, accept it; 6 against reject it, also against you. Only an idea that needs more money, a key, server access or switching off STOP AND CHECK waits for you.")) ++
         el("ul", "suggestion-list", [x | i <- [x | x <- ss, c.get(x, "by") == tb("owner")], x <- dashsug(i)]) ++
         form("idea", [], field("title", "Title") ++ area("text", "Idea"), "Give the idea")) ++
       el("section", "panel", el("h2", "", ht("Suggestion board · ") ++ c.num(len(sopen)) ++ ht(" open")) ++
@@ -2214,7 +2229,7 @@ usage() = >Out "usage: exco COMMAND [ID] [--key=value ...]   options for all: --
   "  require W- [W-] --environment=host [--reason=] [--off=yes]   no worker can make this change: it waits for the host\n" ++
   "  ownerwait W- --need=money|key|server|rules --reason= [--off=yes]  a blocked item only the owner can move on\n" ++
   "  idea --title= --text= --by=owner  the owner's idea, put to the vote of the AIs\n" ++
-  "  vote S- --aspect=fit|use|cost|risk|simpler --verdict=for|against --reason= [--park=money|key|server|stop]  one family's vote\n" ++
+  "  vote S- --aspect=fit|use|cost|risk|simpler --verdict=for|against --reason= --rating=0..100 [--park=money|key|server|stop]  one vote\n" ++
   "  priority W- --level=0..100 [--reason=]  order of work: 100 right away, 0 left-over work\n" ++
   "  objective --title= --outcome= [--constraint=] [--accept=] [--question=]\n" ++
   "  item --objective=O- --title= --intent= --accept=... [--depends=W-] [--cost=N] [--scope=] [--requires=] [--part-of=W-] [--distinct=] [--recur=N] [--recur-minutes=N] [--report]\n" ++

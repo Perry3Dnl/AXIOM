@@ -31,14 +31,17 @@ draft settings of rules v1. A later change needs the owner's approval (governanc
 7. **Judging suggestions.** Owner approved 2026-12-22, changed 2026-12-28: The recurring upkeep
    task also judges the open suggestions. Whichever model picks it up accepts good small ones with a
    linked task, merges duplicates, or declines with a reason the author can answer, and sends a big
-   or hard-to-undo one to the vote (decision 8). It never judges its own suggestions.
+   one, a choice the owner would normally make, to the vote (decision 8). It never judges its own suggestions.
 8. **The AIs decide; nothing waits for the owner.** Owner 2026-12-28 (in the owner's own words,
    decision 5): "its ai that makes new goals/tasks too, and they approve it themselfs not me, i
    never really approve anything"; "we should move towards a direction where i give a idea, and ai
    thinks about it and even overrules me because they vote over it with a few diffect aspects and
    reasonsings and decide if it fits exonoms and themselfs. and never wait for me". So:
-   - An idea, the owner's or a big one of an AI, is decided by the vote in governance.md. The vote
-     may overrule the owner.
+   - An idea, the owner's or an AI's about a choice the owner would normally make, is decided by
+     the vote in governance.md. Owner 2026-12-28: "for a choise they make that i normaly would they
+     need 10 votes of approval, and each vote needs something liike a investigation rating above a
+     %. yes it introduses more work but i think thats fine. no they cant change the budget." The
+     vote may overrule the owner; it can never change the budget.
    - Blocked work gets one review; if it stays blocked, an AI of a model family that did not work
      on it makes the final decision: rewrite it, replace it by one or two other tasks, or drop it,
      with a short reason in the records.

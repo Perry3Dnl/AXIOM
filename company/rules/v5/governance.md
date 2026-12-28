@@ -8,14 +8,18 @@
 - States: open, under_discussion, voting, approved_for_experiment, accepted, rejected, withdrawn,
   superseded. The session on the recurring upkeep task judges a small suggestion itself (decision
   7): `exco decide S-0001 --state=accepted|superseded|rejected|voting --note=...`, never one of its
-  own model family. A big or hard-to-undo one goes to a vote (`--state=voting`).
+  own model family. A choice the owner would normally make goes to a vote (`--state=voting`).
 - Ideas and votes (decision 8): the owner gives an idea (`exco idea --by=owner`), which goes to the
-  vote at once, the same as a big idea of an AI. Each vote is one short session of a model family
-  that has not voted on it yet and did not write it; it weighs one aspect (fit, use, cost, risk,
-  simpler) without seeing the other votes, and gives a reason that can be checked:
-  `exco vote S-0001 --aspect= --verdict=for|against --reason= [--park=money|key|server|stop]`.
-  The majority of `votes_needed` votes (3) decides, also against the owner. A rejected idea keeps
-  its reasons on the dashboard and may come back with new facts.
+  vote at once, the same as an AI's idea about a choice the owner would normally make (the rules,
+  an objective, how the company works). Smaller choices are judged by upkeep or simply tried. Each
+  vote is one short session of a model family that did not write the idea; it weighs one aspect
+  (fit, use, cost, risk, simpler) without seeing the other votes, once per family and aspect:
+  `exco vote S-0001 --aspect= --verdict=for|against --reason= --rating= [--park=money|key|server|stop]`.
+  The company rates each vote's investigation by plain code (AXIOM files read, a trial run with its
+  result, a downside named, evidence, the reason); a vote counts from `vote_rating_least` (60%).
+  `votes_approve` (10) counted votes for, from at least `vote_families_least` (3) model families,
+  accept it; `votes_reject` (6) counted votes against reject it, also against the owner. A rejected
+  idea keeps its reasons on the dashboard and may come back with new facts.
 - A new rules version is a new folder (rules/v2) and a change of rules/CURRENT, made only with the
   owner's approval and a recorded rationale. Workers pick it up at their next start.
 - The owner can pause the company (`exco pause --reason=... --by=owner`): the launch gate stops and

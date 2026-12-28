@@ -734,17 +734,29 @@ advisescenario(cfg:Cfg) : Seq[t.Check] =
   id0 = x(cfg, ["idea", "--by=gpt", "--title=t", "--text=x"]);
   id1 = x(cfg, ["idea", "--by=owner", "--title=Keep one test per module", "--text=Every module gets one test file."]);
   isn = "S-000" ++ enc(Dec, 3);
-  v1 = x(cfg, ["vote", isn, "--by=worker-deepseek-123456789", "--aspect=fit", "--verdict=for", "--reason=It matches the test runner."]);
-  v2 = x(cfg, ["vote", isn, "--by=worker-deepseek-223456789", "--aspect=use", "--verdict=for", "--reason=again"]);
-  v3 = x(cfg, ["vote", isn, "--by=worker-free1-123456789", "--aspect=fit", "--verdict=against", "--reason=taken"]);
-  v4 = x(cfg, ["vote", isn, "--by=worker-free1-123456789", "--aspect=cost", "--verdict=against", "--reason=Three new files per module cost more than they find."]);
-  v5 = x(cfg, ["vote", isn, "--by=worker-free2-123456789", "--aspect=risk", "--verdict=against", "--reason=Tests for generated modules break on every change."]);
+  v1 = x(cfg, ["vote", isn, "--by=worker-deepseek-123456789", "--aspect=fit", "--verdict=for", "--rating=80", "--reason=It matches the test runner."]);
+  v2 = x(cfg, ["vote", isn, "--by=worker-deepseek-223456789", "--aspect=fit", "--verdict=for", "--rating=80", "--reason=again"]);
+  v3 = x(cfg, ["vote", isn, "--by=worker-free1-123456789", "--aspect=cost", "--verdict=against", "--rating=30", "--reason=A guess."]);
+  v3b = x(cfg, ["vote", isn, "--by=worker-free1-123456789", "--aspect=use", "--verdict=against", "--rating=200", "--reason=x"]);
+  va1 = x(cfg, ["vote", isn, "--by=worker-free2-123456781", "--aspect=fit", "--verdict=against", "--rating=70", "--reason=Three new files per module cost more than they find."]);
+  va2 = x(cfg, ["vote", isn, "--by=worker-free2-123456782", "--aspect=use", "--verdict=against", "--rating=70", "--reason=Three new files per module cost more than they find."]);
+  va3 = x(cfg, ["vote", isn, "--by=worker-free2-123456783", "--aspect=cost", "--verdict=against", "--rating=70", "--reason=Three new files per module cost more than they find."]);
+  va4 = x(cfg, ["vote", isn, "--by=worker-inferaft-123456784", "--aspect=fit", "--verdict=against", "--rating=70", "--reason=Three new files per module cost more than they find."]);
+  va5 = x(cfg, ["vote", isn, "--by=worker-inferaft-123456785", "--aspect=use", "--verdict=against", "--rating=70", "--reason=Three new files per module cost more than they find."]);
+  va6 = x(cfg, ["vote", isn, "--by=worker-inferaft-123456786", "--aspect=cost", "--verdict=against", "--rating=70", "--reason=Three new files per module cost more than they find."]);
   ivf = file(cfg, "records/suggestions/" ++ isn ++ ".txt");
   id2 = x(cfg, ["idea", "--by=owner", "--title=Pay for a bigger model", "--text=Use a bigger model for checks."]);
   isk = "S-000" ++ enc(Dec, 4);
-  w1v = x(cfg, ["vote", isk, "--by=worker-deepseek-123456789", "--aspect=use", "--verdict=for", "--reason=Checks found more defects in the exam."]);
-  w2v = x(cfg, ["vote", isk, "--by=worker-free1-123456789", "--aspect=cost", "--verdict=for", "--park=money", "--reason=It needs a higher money limit."]);
-  w3v = x(cfg, ["vote", isk, "--by=worker-free2-123456789", "--aspect=risk", "--verdict=for", "--reason=Easy to undo."]);
+  w1v = x(cfg, ["vote", isk, "--by=worker-deepseek-123456781", "--aspect=fit", "--verdict=for", "--rating=75", "--reason=Checks found more defects in the exam."]);
+  w2v = x(cfg, ["vote", isk, "--by=worker-deepseek-123456782", "--aspect=use", "--verdict=for", "--rating=75", "--park=money", "--reason=Checks found more defects in the exam."]);
+  w3v = x(cfg, ["vote", isk, "--by=worker-deepseek-123456783", "--aspect=cost", "--verdict=for", "--rating=75", "--reason=Checks found more defects in the exam."]);
+  w4v = x(cfg, ["vote", isk, "--by=worker-deepseek-123456784", "--aspect=risk", "--verdict=for", "--rating=75", "--reason=Checks found more defects in the exam."]);
+  w5v = x(cfg, ["vote", isk, "--by=worker-free1-123456785", "--aspect=fit", "--verdict=for", "--rating=75", "--reason=Checks found more defects in the exam."]);
+  w6v = x(cfg, ["vote", isk, "--by=worker-free1-123456786", "--aspect=use", "--verdict=for", "--rating=75", "--reason=Checks found more defects in the exam."]);
+  w7v = x(cfg, ["vote", isk, "--by=worker-free1-123456787", "--aspect=cost", "--verdict=for", "--rating=75", "--reason=Checks found more defects in the exam."]);
+  w8v = x(cfg, ["vote", isk, "--by=worker-free2-123456788", "--aspect=fit", "--verdict=for", "--rating=75", "--reason=Checks found more defects in the exam."]);
+  w9v = x(cfg, ["vote", isk, "--by=worker-free2-123456789", "--aspect=use", "--verdict=for", "--rating=75", "--reason=Checks found more defects in the exam."]);
+  w10v = x(cfg, ["vote", isk, "--by=worker-free2-123456780", "--aspect=cost", "--verdict=for", "--rating=75", "--reason=Checks found more defects in the exam."]);
   ikf = file(cfg, "records/suggestions/" ++ isk ++ ".txt");
   [ok("a blocked item can be advised about", w1, "W-0001\n"),
    refused("open work gets no advice", a0, "advice is for a blocked item"),
@@ -767,12 +779,13 @@ advisescenario(cfg:Cfg) : Seq[t.Check] =
    t.is_true("the dashboard counts it", contains(owd.out, "Waits for you")),
    t.is_true("only the owner gives an idea", id0.exit != 0),
    ok("the owner's idea goes to the vote", id1, isn ++ " is put to the vote\n"),
-   ok("a first vote", v1, isn ++ " vote 1 of 3\n"),
-   refused("one vote per model family", v2, "this model family has voted on it already"),
-   refused("one vote per aspect", v3, "this aspect has its vote already: take another"),
-   ok("a second vote", v4, isn ++ " vote 2 of 3\n"),
-   ok("the majority overrules the owner", v5, isn ++ " is rejected by the vote (1 for, 2 against)\n"),
-   ok("an accepted idea that needs money waits for the owner", w3v, isk ++ " is accepted by the vote and waits for the owner (money)\n"),
+   ok("a first vote", v1, isn ++ " vote saved (counted); counted: 1 for of 10, 0 against of 6\n"),
+   refused("one vote per model family and aspect", v2, "this model family has voted on this aspect already: take another"),
+   ok("a poorly investigated vote does not count", v3, isn ++ " vote saved (not counted: investigation rated 30%, below 60%); counted: 1 for of 10, 0 against of 6\n"),
+   refused("the rating is 0 to 100", v3b, "--rating= is the investigation rating, 0 to 100"),
+   ok("six counted votes against overrule the owner", va6, isn ++ " is rejected by the vote (1 for, 6 against)\n"),
+   ok("nine votes for are not enough", w9v, isk ++ " vote saved (counted); counted: 9 for of 10, 0 against of 6\n"),
+   ok("an accepted idea that needs money waits for the owner", w10v, isk ++ " is accepted by the vote and waits for the owner (money)\n"),
    t.is_true("it is marked for the owner", contains(ikf, "waits_owner: money\n") and contains(ikf, "state: under_discussion\n")),
    t.is_true("the answer says why", contains(ivf, "state: rejected\n") and contains(ivf, "cost: Three new files per module cost more than they find.")),
    ok("a suggestion to judge", sg, "S-0001\n"),
