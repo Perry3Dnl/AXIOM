@@ -1557,7 +1557,7 @@ mgmtfull(st:St) : B =
   len(os) >= ctlnum(st, "management_floor", 20) and len([i | i <- os, mgmtwork(st, i)]) * 100 > len(os) * ctlnum(st, "management_percent", 25)
 mgmtexempt(cfg:Cfg, fs:Seq[c.Field]) : B =
   cfg.who == tb("owner") or c.get(fs, "report") == tb("yes") or len(c.get(fs, "recurs")) > 0 or
-    len([x | x <- c.getall(fs, "scope"), startsw(x, tb("stop-check:")) or startsw(x, tb("diagnose-")) or startsw(x, tb("vote-for:"))]) > 0
+    len([x | x <- c.getall(fs, "scope"), startsw(x, tb("stop-check:")) or startsw(x, tb("diagnose-")) or startsw(x, tb("vote-for:")) or startsw(x, tb("tune-for:"))]) > 0
 mgmtwhy(st:St) : Seq[N] =
   os = openwork(st);
   tb("no new management item while more than ") ++ c.num(ctlnum(st, "management_percent", 25)) ++ tb(" per cent of the open work is management (owner 12-28): ") ++
