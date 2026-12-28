@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-25",
+  "updated": "2026-12-28",
   "scope": "Objective inventory with initial evidence reconciliation. Verified means the stated recorded scope has evidence; it does not imply complete platform coverage. Implemented denotes existing partial or unverified capability. Remaining planned/research statuses may still await audit. Counts are not estimates of total effort or project completion.",
   "groups": [
     {
@@ -371,10 +371,14 @@
         {
           "id": "compiler.003",
           "title": "Register allocation",
-          "status": "planned",
+          "status": "in development",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "2026-12-26: first steps in the self-hosted compiler (core/native/self/axs.axc): neighbouring instructions pass values in registers instead of memory, operands load straight into registers, and comparisons branch on the flags. Missing: a register allocator across whole functions.",
+            "https://github.com/Perry3Dnl/AXIOM/pull/577",
+            "https://github.com/Perry3Dnl/AXIOM/pull/581"
+          ]
         },
         {
           "id": "compiler.004",
@@ -406,7 +410,9 @@
           "dependencies": [],
           "evidence": [
             "Self-hosted supported subset includes records and collection folds.",
-            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/core/native/self/README.md"
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/core/native/self/README.md",
+            "2026-12-26: an until loop whose record state is only read by field keeps each field in its own slot and builds the record once, after the loop.",
+            "https://github.com/Perry3Dnl/AXIOM/pull/582"
           ]
         },
         {
@@ -435,10 +441,15 @@
         {
           "id": "compiler.009",
           "title": "Portable optimization passes",
-          "status": "planned",
+          "status": "in development",
           "acceptance": "Document the semantic contract; demonstrate implementation with independent correctness evidence and applicable target/resource checks.",
           "dependencies": [],
-          "evidence": []
+          "evidence": [
+            "2026-12-26: the self-hosted compiler keeps record loop state and short-lived records in slots instead of building them, appends without a temporary list, and turns true/false matches into one jump. Measured on ARM64, N-Queens 14: 576 to 390 ms for the record step, 649 to 572 ms and 572 to 510 ms for the next two. Missing: general passes that cover every target.",
+            "https://github.com/Perry3Dnl/AXIOM/pull/582",
+            "https://github.com/Perry3Dnl/AXIOM/pull/586",
+            "https://github.com/Perry3Dnl/AXIOM/pull/587"
+          ]
         },
         {
           "id": "compiler.010",
@@ -2353,7 +2364,11 @@
           "evidence": [
             "SPIR-V generation for supported loop shapes independently checked; real-device calibration separate.",
             "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/README.md",
-            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/core/gpu/README.md"
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/core/gpu/README.md",
+            "2026-12-26: the SPIR-V writer and kernel lowering are written in EXONOMS (axiom.gpu.spirv, axiom.gpu.kernel); the Python versions are deleted. Tests: core/gpu/tests.",
+            "https://github.com/Perry3Dnl/AXIOM/pull/566",
+            "https://github.com/Perry3Dnl/AXIOM/pull/567",
+            "https://github.com/Perry3Dnl/AXIOM/pull/574"
           ]
         },
         {
@@ -2388,7 +2403,10 @@
           "dependencies": [],
           "evidence": [
             "ARM64 host and software-driver/emulator checks exist; complete x64 and physical-device matrix pending.",
-            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/README.md"
+            "https://github.com/Perry3Dnl/AXIOM/blob/2fb9d79d0840c3cedd8c68f656779a8be76bffd9/README.md",
+            "2026-12-26: the self-hosted compiler sends suitable loops to the GPU through Vulkan by itself and falls back to the CPU loop; checked with a software Vulkan driver on Linux (core/gpu/tests, ui/apps/gpu/app_test.axc). Physical devices are pending.",
+            "https://github.com/Perry3Dnl/AXIOM/pull/571",
+            "https://github.com/Perry3Dnl/AXIOM/pull/573"
           ]
         }
       ]
@@ -2945,7 +2963,10 @@
           "dependencies": [],
           "evidence": [
             "The checker written in EXONOMS (axcheck) gates checked compilation, the test runner and the AI tool server. It gave the same verdicts and messages as the older checker on 505 of 505 compared programs; a rule it cannot judge is refused. Measurements and remaining work: docs/NO_PYTHON.md.",
-            "https://github.com/Perry3Dnl/AXIOM/blob/main/docs/NO_PYTHON.md"
+            "https://github.com/Perry3Dnl/AXIOM/blob/main/docs/NO_PYTHON.md",
+            "2026-12-26: module lists, interfaces and context queries also come from axcheck; the AI tool server starts no Python.",
+            "https://github.com/Perry3Dnl/AXIOM/pull/555",
+            "https://github.com/Perry3Dnl/AXIOM/pull/556"
           ]
         },
         {
@@ -2992,7 +3013,15 @@
             "https://github.com/Perry3Dnl/AXIOM/pull/481",
             "https://github.com/Perry3Dnl/AXIOM/pull/479",
             "https://github.com/Perry3Dnl/AXIOM/pull/534",
-            "https://github.com/Perry3Dnl/AXIOM/pull/538"
+            "https://github.com/Perry3Dnl/AXIOM/pull/538",
+            "2026-12-26: the UI test, Buoyancy Lab, Quantum, Device and Lifecycle Android apps are built by the self-hosted compiler; the Python GPU path and the two old Java Android apps are deleted.",
+            "https://github.com/Perry3Dnl/AXIOM/pull/559",
+            "https://github.com/Perry3Dnl/AXIOM/pull/561",
+            "https://github.com/Perry3Dnl/AXIOM/pull/563",
+            "https://github.com/Perry3Dnl/AXIOM/pull/564",
+            "https://github.com/Perry3Dnl/AXIOM/pull/565",
+            "https://github.com/Perry3Dnl/AXIOM/pull/572",
+            "https://github.com/Perry3Dnl/AXIOM/pull/574"
           ]
         }
       ]
