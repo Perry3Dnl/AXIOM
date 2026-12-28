@@ -25,6 +25,7 @@ an AXIOM program). The full reference is the
    (`t.report("suite", [t.eq_int("name", got, want), ...])`). Tool `axiom_test` (or
    `tools/test/build/axiom-test`) compiles and runs tests natively ([TESTING.md](TESTING.md)) and
    lists each failed check with what it got and expected. Correct the program until they pass.
+   Then see how good the test is: `axiom-test --score TEST` lists the mistakes in the code it would not notice.
 
 The tool server is [tools/mcp](../tools/mcp/README.md). Without it, the same commands work in a shell.
 

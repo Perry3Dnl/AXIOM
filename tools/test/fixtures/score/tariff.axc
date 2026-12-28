@@ -1,0 +1,3 @@
+# Definitions that are no module, for a test that takes them in with "#with" (compiler/tests/native/score_test.axc).
+tariff_zone(km:N) : N = km < 10 ? true -> 1 | false -> 2
+tariff_price(km:N) : N = tariff_zone(km) * 4

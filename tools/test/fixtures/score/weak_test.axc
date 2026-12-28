@@ -1,0 +1,7 @@
+# A weak test of testmods.fare: it passes, but it would also pass on a price that is wrong.
+t => axiom.test#fffa9012b3381fdb >Out
+f => testmods.fare#c07ab47abd3d3328
+
+main = t.report("fare, weak", [
+  t.is_true("a ride costs something", f.price(30, 10) > 0),
+  t.eq_int("the same ride costs the same", f.price(8, 4), f.price(8, 4))])

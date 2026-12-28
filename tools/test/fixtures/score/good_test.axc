@@ -1,0 +1,11 @@
+# A good test of testmods.fare: both sides of every border, every result spelled out.
+t => axiom.test#fffa9012b3381fdb >Out
+f => testmods.fare#c07ab47abd3d3328
+
+main = t.report("fare, good", [
+  t.eq_int("adult", f.price(30, 10), 23),
+  t.eq_int("no longer a child at 12", f.price(12, 10), 23),
+  t.eq_int("child", f.price(11, 10), 11),
+  t.eq_int("a ride of nothing", f.price(30, 0), 3),
+  t.eq_text("label at 11", f.label(11), "child"),
+  t.eq_text("label at 12", f.label(12), "adult")])

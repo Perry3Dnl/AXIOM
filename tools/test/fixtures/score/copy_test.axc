@@ -1,0 +1,13 @@
+# A test that repeats the code it tests under other names, and so only compares it with itself.
+t => axiom.test#fffa9012b3381fdb >Out
+f => testmods.fare#c07ab47abd3d3328
+
+mine(years:N, dist:N) : N =
+  all = 3 + 2 * dist;
+  years < 12 ? true -> small(all) | false -> all
+small(k:N) : N = k // 2
+
+main = t.report("fare, copied", [
+  t.eq_int("adult", f.price(30, 10), mine(30, 10)),
+  t.eq_int("border", f.price(12, 10), mine(12, 10)),
+  t.eq_int("child", f.price(11, 10), mine(11, 10))])

@@ -1,0 +1,4 @@
+# A test of tariff.axc that misses its border.
+#with tools/test/fixtures/score/tariff.axc
+t => axiom.test#fffa9012b3381fdb >Out
+main = t.report("tariff", [t.eq_int("near", tariff_price(5), 4), t.eq_int("far", tariff_price(20), 8)])

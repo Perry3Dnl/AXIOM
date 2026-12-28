@@ -1,0 +1,5 @@
+# A test that expects something the code does not do.
+t => axiom.test#fffa9012b3381fdb >Out
+f => testmods.fare#c07ab47abd3d3328
+
+main = t.report("fare, wrong", [t.eq_int("adult", f.price(30, 10), 24)])

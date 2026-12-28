@@ -30,9 +30,16 @@
 #                  "path: ") and its exit code ("#exit 1" for a program it must refuse)
 #   --axcheck=PATH the axcheck executable, the checker of every program (default
 #                  ROOT/tools/test/build/axcheck)
+#   --score        do not just run the tests, score them: see "how good is a test" below. With it:
+#   --of=NAME      what is tested: a module, its file, module.definition, or a "#with" file (repeatable)
+#   --beside=PATH  tests that exist already: count the mistakes only the scored test catches
+#   --mistakes=N   how many mistakes to try (default 40); --seed=N another order of them
+#   --least=N      fail (exit 1) below this score
 # On a machine that is not ARM64, axs and the programs run under qemu-aarch64.
 #
 # Written for the subset axs compiles: text is handled as bytes (Seq[N]).
+
+mk => axiom.test.mistakes#23ff0804ea93465e
 
 # ============================================================== bytes
 tb(t:Text) = enc(Utf8, t)
@@ -57,7 +64,7 @@ alldigits(bs:Seq[N]) = len(bs) > 0 and len([c | c <- bs, c < 48 or c > 57]) < 1
 indent(bs:Seq[N]) = [x | l <- lines(bs), x <- tb("    ") ++ l ++ [10]]
 
 # ============================================================== options
-Cfg = {root:Text, absroot:Text, axs:Text, paths:Seq[Text], wasm:B, secs:N, verbose:B, qemu:B, work:Text, files:Seq[Text], checker:B, axcheck:Text, cwd:Text}
+Cfg = {root:Text, absroot:Text, axs:Text, paths:Seq[Text], wasm:B, secs:N, verbose:B, qemu:B, work:Text, files:Seq[Text], checker:B, axcheck:Text, cwd:Text, from:Text, to:Text}
 opt(args:Seq[Text], key:Text) : Seq[Text] = [txt(after(tb(a), len(tb(key)))) | a <- args, startsw(tb(a), tb(key))]
 optone(args:Seq[Text], key:Text, dflt:Text) : Text = (v = opt(args, key); len(v) < 1 ? true -> dflt | false -> v[len(v) - 1])
 isopt(a:Text) = startsw(tb(a), tb("--"))
@@ -172,7 +179,7 @@ runit(cfg:Cfg, w:Want, exe:Text, fdir:Text) : Res =
 hdrline(l:Seq[N]) : B = (sp = spacepos(l); len(sp) > 0 and len(l) > 0 and l[0] != 35 and startsw(after(l, sp[0] + 1), tb("=> ")))
 combined(cfg:Cfg, w:Want, src:Text, out:Text) : Text =
   len(w.with) < 1 ? true -> src | false ->
-  (ws = [lines(tb(@File[cfg.root ++ "/" ++ txt(p)])) | p <- w.with];
+  (ws = [lines(tb(@File[(f == cfg.from ? true -> cfg.to | false -> f)])) | p <- w.with, f <- [cfg.root ++ "/" ++ txt(p)]];
    >File[out] txt([x | ls <- ws, l <- ls, hdrline(l), x <- l ++ [10]] ++ tb(@File[src]) ++ [x | ls <- ws, l <- ls, not hdrline(l), x <- [10] ++ l]);
    out)
 runone(cfg:Cfg, k:N, src:Text) : Res =
@@ -191,6 +198,168 @@ runone(cfg:Cfg, k:N, src:Text) : Res =
       | false -> fail("axs must refuse it, with: " ++ txt(rs[0]), a.out ++ a.err)) | false ->
    (a.exit != 0 ? true -> fail("axs did not compile it", a.out ++ a.err) | false -> runit(cfg, w, exe, base ++ ".d"))))
 
+# ============================================================== how good is a test (--score)
+# The score of a test is how many small mistakes in the code it tests it catches, of 100. One
+# mistake at a time (axiom.test.mistakes) goes into a copy of the tested file; the checker says
+# whether that still is a program, the test is compiled against the copy and run, and a test that
+# then fails has caught the mistake. docs/TESTING.md, "How good is a test", explains the result.
+
+# A tested file: its full module name (or its path, for a "#with" file), where it is, its text, the
+# definitions that count, and those a test run reaches.
+Sub = {name:Text, file:Text, mod:B, bs:Seq[N], want:Seq[Seq[N]], reach:Seq[Seq[N]], copies:Seq[Seq[N]]}
+# A test of the suite, compiled against the right code: its text, what it expects, its hints and program.
+Tst = {src:Text, bs:Seq[N], w:Want, hints:Text, exe:Text, ok:B, why:Seq[N], secs:N}
+ns(bs:Seq[N]) : Seq[N] = [(b as N) | b <- bs]
+inw(ws:Seq[Seq[N]], x:Seq[N]) : B = len([1 | y <- ws, y == x]) > 0
+uniq(ws:Seq[Seq[N]]) : Seq[Seq[N]] = [ws[i] | i <- 0..len(ws) - 1, len([1 | j <- 0..i - 1, ws[j] == ws[i]]) < 1]
+listed(ws:Seq[Seq[N]]) : Text = txt([b | i <- 0..len(ws) - 1, b <- (i > 0 ? true -> tb(", ") | false -> []) ++ ws[i]])
+seconds() : N = digitsval(trimend(sh(["date", "+%s"], "").out))
+# The header lines of a test: the alias and the full name of each module.
+Imp = {alias:Seq[N], name:Seq[N]}
+imports(bs:Seq[N]) : Seq[Imp] =
+  [{alias: slice(l, 0, spacepos(l)[0]), name: slice(l, spacepos(l)[0] + 4, h[0])} | l <- lines(bs), hdrline(l), h <- [[i | i <- 0..len(l) - 1, l[i] == 35]], len(h) > 0, spacepos(l)[0] + 4 < h[0]]
+modpath(name:Seq[N]) : Text = txt([(b == 46 ? true -> 47 | false -> b) | b <- name]) ++ ".axc"
+modfile(cfg:Cfg, name:Seq[N]) : Text = (hits = [f | p <- cfg.paths, f <- [p ++ "/" ++ modpath(name)], exists(f)]; len(hits) < 1 ? true -> "" | false -> hits[0])
+# Copies of the settings: with the mistaken copies' folder as the first module root, and with one
+# "#with" file read from elsewhere.
+withroot(cfg:Cfg, dir:Text, from:Text, to:Text, secs:N) : Cfg =
+  {root: cfg.root, absroot: cfg.absroot, axs: cfg.axs, paths: [dir] ++ cfg.paths, wasm: false, secs: secs, verbose: false, qemu: cfg.qemu, work: cfg.work,
+   files: cfg.files, checker: false, axcheck: cfg.axcheck, cwd: cfg.cwd, from: from, to: to}
+compile(cfg:Cfg, w:Want, hints:Text, prog:Text, exe:Text) : P =
+  sh(arm(cfg, [cfg.axs]), fold("", pathopts(cfg), (s, p) -> s ++ p ++ "\n") ++ (w.dyn ? true -> "--dynamic\n" | false -> "") ++ "--hints=" ++ hints ++ "\n" ++ prog ++ "\n" ++ exe ++ "\n")
+# One test against the right code: it must pass the checker, compile, and pass twice.
+prepare(cfg:Cfg, base:Text, src:Text) : Tst =
+  bs = ns(tb(@File[src])); w = wantof(bs);
+  prog = combined(cfg, w, src, base ++ ".axc"); hints = base ++ ".hints"; exe = base ++ ".exe";
+  c = sh(arm(cfg, [cfg.axcheck] ++ checkopts(cfg) ++ ["--hints=" ++ hints, prog]), "");
+  a = (c.exit == 0 ? true -> compile(cfg, w, hints, prog, exe) | false -> c);
+  t0 = seconds();
+  r1 = (a.exit == 0 ? true -> runit(cfg, w, exe, base ++ ".d1") | false -> fail("the checker or axs refused it", a.out ++ a.err));
+  t1 = seconds();
+  r2 = (r1.ok ? true -> runit(cfg, w, exe, base ++ ".d2") | false -> r1);
+  {src: src, bs: bs, w: w, hints: hints, exe: exe, ok: r1.ok and r2.ok,
+   why: (r1.ok and not r2.ok ? true -> tb("  it passed once and then failed\n") | false -> []) ++ r2.show, secs: (t1 > t0 ? true -> (t1 - t0) as N | false -> 0)}
+
+# ------------------------------------------------ what is tested
+# --of=NAME names a module, a definition in it (module.definition), a "#with" file, or a definition
+# in that (path.axc:definition). The path of a module's file names that module. Without it: every module the tests name, except axiom.test, and
+# every "#with" file.
+Aim = {name:Seq[N], def:Seq[N], mod:B}
+lastat(bs:Seq[N], c:N) : I = fold(0 - 1, 0..len(bs) - 1, (a, i) -> (bs[i] == c ? true -> i | false -> a))
+nodot(p:Seq[N]) : Seq[N] = startsw(p, tb("./")) ? true -> after(p, 2) | false -> p
+# The module a file is, by the longest module root above it, or [] when it is under none.
+modof(cfg:Cfg, file:Seq[N]) : Seq[N] =
+  rel = fold(ns(file), cfg.paths, (a, p) -> (r = nodot(tb(p ++ "/")); not startsw(file, r) or len(file) >= len(r) + len(a) ? true -> a | false -> ns(after(file, len(r)))));
+  rel == file ? true -> [] | false -> [(b == 47 ? true -> 46 | false -> b) | b <- slice(rel, 0, (len(rel) < 4 ? true -> 0 | false -> len(rel) - 4))]
+# A file that a test takes in with "#with" is that file; any other file is a module.
+fileaim(cfg:Cfg, ts:Seq[Tst], file:Seq[N], def:Seq[N]) : Aim =
+  m = modof(cfg, file);
+  len(m) < 1 or len([1 | t <- ts, inw([ns(p) | p <- t.w.with], file)]) > 0 ? true -> {name: file, def: def, mod: false} | false -> {name: m, def: def, mod: true}
+aimof(cfg:Cfg, ts:Seq[Tst], o:Seq[N]) : Aim =
+  colon = lastat(o, 58); dot = lastat(o, 46);
+  endsw(o, tb(".axc")) ? true -> fileaim(cfg, ts, nodot(o), []) | false ->
+  (colon > 0 ? true -> fileaim(cfg, ts, nodot(slice(o, 0, colon as N)), after(o, (colon + 1) as N)) | false ->
+   (len(modfile(cfg, o)) > 0 or dot < 1 ? true -> {name: o, def: [], mod: true} | false -> {name: slice(o, 0, dot as N), def: after(o, (dot + 1) as N), mod: true}))
+aims(cfg:Cfg, ts:Seq[Tst], given:Seq[Text]) : Seq[Aim] =
+  len(given) > 0 ? true -> [aimof(cfg, ts, ns(tb(g))) | g <- given] | false ->
+  [{name: n, def: [], mod: true} | n <- uniq([m.name | t <- ts, m <- imports(t.bs)]), n != tb("axiom.test")] ++ [{name: n, def: [], mod: false} | n <- uniq([ns(p) | t <- ts, p <- t.w.with])]
+# Whether a module comes in through the modules this text names, at most d deep.
+brings(cfg:Cfg, d:N, bs:Seq[N], name:Seq[N]) : B =
+  d ? 0 -> true | k -> len([1 | m <- imports(bs), m.name != tb("axiom.test"), f <- [modfile(cfg, m.name)], len(f) > 0, b <- [ns(tb(@File[f]))], len([1 | x <- imports(b), x.name == name]) > 0 or brings(cfg, k - 1, b, name)]) > 0
+# The definitions of a module that a test reaches: from the names it uses (all of them when another
+# module it uses brings this one in). For a "#with" file: from the names in the test, through all its files.
+reachof(cfg:Cfg, name:Seq[N], mod:B, bs:Seq[N], all:Seq[Seq[N]], t:Tst) : Seq[Seq[N]] =
+  mod ? true -> (brings(cfg, 8, t.bs, name) ? true -> all | false -> mk.reached(bs, [n | m <- imports(t.bs), m.name == name, n <- mk.names_after(t.bs, m.alias)])) | false ->
+  (not inw([ns(p) | p <- t.w.with], name) ? true -> [] | false ->
+   mk.reached([b | p <- t.w.with, b <- ns(tb(@File[cfg.root ++ "/" ++ txt(p)])) ++ [10]], mk.names_after(t.bs, [])))
+uses(cfg:Cfg, t:Tst, x:Sub) : B = x.mod ? true -> brings(cfg, 8, t.bs, tb(x.name)) or inw([m.name | m <- imports(t.bs)], tb(x.name)) | false -> inw([ns(p) | p <- t.w.with], tb(x.name))
+subof(cfg:Cfg, ts:Seq[Tst], goals:Seq[Aim], name:Seq[N], mod:B) : Sub =
+  file = (mod ? true -> modfile(cfg, name) | false -> cfg.root ++ "/" ++ txt(name));
+  >Out (len(file) > 0 and exists(file) ? true -> "" | false -> "reason: nothing to score, no file for " ++ txt(name) ++ "\n");
+  need len(file) > 0 !Usage;
+  bs = ns(tb(@File[file]));
+  all = [d.name | d <- mk.definitions(bs)];
+  defs = [a.def | a <- goals, a.name == name];
+  want = (inw(defs, []) ? true -> all | false -> [d | d <- all, inw(defs, d)]);
+  >Out (len(want) > 0 ? true -> "" | false -> "reason: nothing to score, " ++ txt(name) ++ " has no definition " ++ listed(defs) ++ "\n");
+  need len(want) > 0 !Usage;
+  {name: txt(name), file: file, mod: mod, bs: bs, want: want, reach: uniq([d | t <- ts, d <- reachof(cfg, name, mod, bs, all, t)]),
+   copies: uniq([c | t <- ts, c <- mk.copied(bs, t.bs)])}
+
+# ------------------------------------------------ one mistake
+# What came of a test against a mistaken copy: 0 no program (the checker or axs refuses it), 1 the
+# same program as before, 2 not noticed, 3 caught.
+tryone(cfg:Cfg, k:N, t:Tst, sub:Sub, dir:Text) : N =
+  base = cfg.work ++ "/m" ++ enc(Dec, k);
+  c = withroot(cfg, dir, (sub.mod ? true -> "" | false -> sub.file), dir ++ "/with.axc", (t.secs * 4 + 5 < cfg.secs ? true -> t.secs * 4 + 5 | false -> cfg.secs));
+  prog = combined(c, t.w, t.src, base ++ ".axc");
+  exe = base ++ ".exe";
+  a = compile(c, t.w, t.hints, prog, exe);
+  a.exit != 0 ? true -> 0 | false ->
+  (sh(["cmp", "-s", exe, t.exe], "").exit == 0 ? true -> 1 | false ->
+   (r = runit(c, t.w, exe, base ++ ".d");
+    z = sh(["rm", "-rf", exe, base ++ ".d"], "");
+    r.ok ? true -> 2 | false -> 3))
+# The best of several tests: caught as soon as one catches it.
+tryall(cfg:Cfg, k:N, ts:Seq[Tst], sub:Sub, dir:Text) : N =
+  fold(0 as N, ts, (a, t) -> (a == 3 ? true -> 3 | false -> (b = tryone(cfg, k, t, sub, dir); b > a ? true -> b | false -> a)))
+# Puts the mistaken copy in its place under dir; false when the checker already refuses it.
+place(cfg:Cfg, ts:Seq[Tst], sub:Sub, m:mk.Mistake, dir:Text) : B =
+  rel = (sub.mod ? true -> modpath(tb(sub.name)) | false -> "with.axc");
+  cut = lastat(tb(dir ++ "/" ++ rel), 47);
+  md = sh(["mkdir", "-p", txt(slice(tb(dir ++ "/" ++ rel), 0, cut as N))], "");
+  >File[dir ++ "/" ++ rel] txt(mk.with_mistake(sub.bs, m));
+  not sub.mod ? true ->
+    len([1 | t <- [u | u <- ts, inw([ns(p) | p <- u.w.with], tb(sub.name))], sh(arm(cfg, [cfg.axcheck] ++ checkopts(cfg) ++ [combined(withroot(cfg, dir, sub.file, dir ++ "/with.axc", cfg.secs), t.w, t.src, dir ++ "/whole.axc")]), "").exit != 0]) == 0
+  | false -> sh(arm(cfg, [cfg.axcheck, "--interface"] ++ checkopts(cfg) ++ [dir ++ "/" ++ rel]), "").exit == 0
+
+Cand = {sub:N, m:mk.Mistake}
+Sc = {i:N, caught:N, missed:N, refused:N, same:N, added:N}
+showmiss(sub:Sub, m:mk.Mistake, why:Text) : Text =
+  old = [(b == 10 ? true -> 32 | false -> b) | b <- trimend(slice(sub.bs, m.s, m.e))]; new = trimend(m.new);
+  "missed " ++ txt(startsw(tb(sub.file), tb("./")) ? true -> after(tb(sub.file), 2) | false -> tb(sub.file)) ++ ":" ++ enc(Dec, mk.line_number(sub.bs, m.s)) ++ " in " ++ txt(m.def) ++ ": " ++ txt(old) ++ (len(new) < 1 ? true -> " left out" | false -> " became " ++ txt(new)) ++ why ++ "\n" ++
+  "    " ++ txt(mk.line_text(sub.bs, m.s)) ++ "\n"
+scorestep(cfg:Cfg, ts:Seq[Tst], old:Seq[Tst], subs:Seq[Sub], cs:Seq[Cand], order:Seq[N], s:Sc) : Sc =
+  c = cs[order[s.i]]; sub = subs[c.sub]; dir = cfg.work ++ "/mistake";
+  valid = place(cfg, ts, sub, c.m, dir);
+  reach = inw(sub.reach, c.m.def); copy = inw(sub.copies, c.m.def);
+  got = (not valid ? true -> 0 | false -> (not reach ? true -> 2 | false -> tryall(cfg, s.i, ts, sub, dir)));
+  hit = got == 3 and not copy;
+  new = hit and tryall(cfg, s.i, old, sub, dir) < 3;
+  >Out (got == 2 or (got == 3 and copy) ? true -> showmiss(sub, c.m, (not reach ? true -> " (the test never uses this definition)" | false -> (got == 3 ? true -> " (the test repeats this definition's code, so it only compares the code with itself)" | false -> ""))) | false -> "");
+  {i: s.i + 1, caught: s.caught + (hit ? true -> 1 | false -> 0), missed: s.missed + (got > 1 and not hit ? true -> 1 | false -> 0),
+   refused: s.refused + (got == 0 ? true -> 1 | false -> 0), same: s.same + (got == 1 ? true -> 1 | false -> 0), added: s.added + (new ? true -> 1 | false -> 0)}
+line(key:Text, v:Text) : Text = key ++ ": " ++ v ++ "\n"
+# The whole --score run: prints the missed mistakes and then the result, one "key: value" a line.
+scoring(cfg:Cfg, args:Seq[Text]) : B =
+  ts = [prepare(cfg, cfg.work ++ "/s" ++ enc(Dec, k), cfg.files[k]) | k <- 0..len(cfg.files) - 1];
+  bad = [t | t <- ts, not t.ok];
+  >Out fold("", bad, (a, t) -> a ++ "FAIL " ++ t.src ++ "\n" ++ txt(t.why));
+  len(bad) > 0 ? true ->
+    (>Out line("reason", "the test does not pass on the code as it is: the test is wrong, or it found a real fault") ++ line("score", "0"); false) | false ->
+  (goals = aims(cfg, ts, opt(args, "--of="));
+   subs = [subof(cfg, ts, goals, a.name, a.mod) | j <- 0..len(goals) - 1, a <- [goals[j]], len([1 | i <- 0..j - 1, goals[i].name == a.name]) < 1];
+   beside = [f | a <- opt(args, "--beside="), f <- expandpath(a), not inw([tb(x) | x <- cfg.files], tb(f))];
+   old = [t | k <- 0..len(beside) - 1, len([1 | sub <- subs, b <- [ns(tb(@File[beside[k]]))], inw([m.name | m <- imports(b)], tb(sub.name)) or inw(wantof(b).with, tb(sub.name))]) > 0,
+              t <- [prepare(cfg, cfg.work ++ "/o" ++ enc(Dec, k), beside[k])], t.ok];
+   strange = [tb(x.name) | x <- subs, len([1 | t <- ts, uses(cfg, t, x)]) < 1];
+   len(strange) > 0 ? true -> (>Out line("reason", "no scored test takes in " ++ listed(strange) ++ " with a header line or #with") ++ line("score", "0"); false) | false ->
+   (cs = [{sub: j, m: m} | j <- 0..len(subs) - 1, m <- mk.mistakes(subs[j].bs), inw(subs[j].want, m.def)];
+   most = digitsval(tb(optone(args, "--mistakes=", "40"))); seed = digitsval(tb(optone(args, "--seed=", "0"))); least = digitsval(tb(optone(args, "--least=", "0")));
+   order = mk.spread(len(cs), seed);
+   s = until(s -> s.i >= len(cs) or s.caught + s.missed >= most, s -> scorestep(cfg, ts, old, subs, cs, order, s), {i: 0, caught: 0, missed: 0, refused: 0, same: 0, added: 0}, len(cs) + 1);
+   n = s.caught + s.missed;
+   score = (n < 1 ? true -> 0 | false -> s.caught * 100 // n);
+   unused = [d | x <- subs, d <- x.want, not inw(x.reach, d)];
+   copies = [d | x <- subs, d <- x.copies, inw(x.want, d)];
+   >Out line("tests", listed([tb(f) | f <- cfg.files])) ++ line("tested", listed([tb(x.name) | x <- subs])) ++
+        (len(unused) > 0 ? true -> line("never used", listed(unused)) | false -> "") ++ (len(copies) > 0 ? true -> line("copied", listed(copies)) | false -> "") ++
+        line("mistakes", enc(Dec, n) ++ " of " ++ enc(Dec, len(cs)) ++ " possible, order " ++ enc(Dec, seed)) ++ line("caught", enc(Dec, s.caught)) ++ line("missed", enc(Dec, s.missed)) ++
+        line("not counted", enc(Dec, s.refused) ++ " refused by the checker or compiler, " ++ enc(Dec, s.same) ++ " without effect") ++
+        (len(opt(args, "--beside=")) > 0 ? true -> line("added", enc(Dec, s.added) ++ " caught by none of the " ++ enc(Dec, len(old)) ++ " tests beside it") | false -> "") ++
+        (n < 1 ? true -> line("reason", "no mistake could be tried in the tested code") | false -> "") ++ line("score", enc(Dec, score));
+   score >= least and n > 0))
+
 # ============================================================== main
 Tally = {files:N, failed:N, checks:N}
 step(cfg:Cfg, s:Tally, src:Text) : Tally =
@@ -199,12 +368,20 @@ step(cfg:Cfg, s:Tally, src:Text) : Tally =
        (r.checks > 0 ? true -> "  (" ++ enc(Dec, r.checks) ++ " checks" ++ (r.failed > 0 ? true -> ", " ++ enc(Dec, r.failed) ++ " failed" ++ (r.ok ? true -> " as expected" | false -> "") | false -> "") ++ ")" | false -> "") ++ "\n" ++ txt(r.show);
   {files: s.files + 1, failed: s.failed + (r.ok ? true -> 0 | false -> 1), checks: s.checks + r.checks}
 
+runall(cfg:Cfg) =
+  s = fold({files: 0, failed: 0, checks: 0}, cfg.files, (s, f) -> step(cfg, s, f));
+  rm = sh(["rm", "-rf", cfg.work], "");
+  >Out "axiom-test: " ++ enc(Dec, s.files - s.failed) ++ " of " ++ enc(Dec, s.files) ++ " programs passed, " ++ enc(Dec, s.checks) ++ " checks" ++
+       (cfg.checker ? true -> " (checker cases, axcheck)" | false -> (cfg.wasm ? true -> " (WebAssembly)" | false -> " (native ARM64)")) ++ "\n";
+  need s.failed == 0 and rm.exit == 0 !Failed;
+  >Out ""
+
 main =
   args = program_args();
   root = optone(args, "--root=", ".");
   uname = sh(["uname", "-m"], "");
-  mk = sh(["mktemp", "-d"], "");
-  need mk.exit == 0 !Io;
+  tmp = sh(["mktemp", "-d"], "");
+  need tmp.exit == 0 !Io;
   here = sh(["pwd"], "");
   secs = optone(args, "--timeout=", "60");
   need alldigits(tb(secs)) !Usage;
@@ -212,15 +389,10 @@ main =
   cfg = {root: root, absroot: (startsw(tb(root), [47]) ? true -> root | false -> hd ++ "/" ++ root), axs: optone(args, "--axs=", root ++ "/tools/test/build/axs1"),
          paths: opt(args, "--path=") ++ [root ++ "/compiler/modules"], wasm: len([a | a <- args, a == "--wasm"]) > 0,
          secs: digitsval(tb(secs)), verbose: len([a | a <- args, a == "--verbose"]) > 0,
-         qemu: trimend(uname.out) != tb("aarch64"), work: txt(trimend(mk.out)),
+         qemu: trimend(uname.out) != tb("aarch64"), work: txt(trimend(tmp.out)),
          files: [f | a <- args, not isopt(a), f <- expandpath(a)], checker: len([a | a <- args, a == "--checker"]) > 0,
          axcheck: optone(args, "--axcheck=", root ++ "/tools/test/build/axcheck"),
-         cwd: (here.exit == 0 ? true -> txt(trimend(here.out)) | false -> "")};
-  >Out (len(cfg.files) > 0 ? true -> "" | false -> "usage: axiom-test [--root=DIR] [--axs=PATH] [--path=DIR] [--wasm] [--timeout=S] [--verbose] [--checker] [--axcheck=PATH] PATH...\n");
+         cwd: (here.exit == 0 ? true -> txt(trimend(here.out)) | false -> ""), from: "", to: ""};
+  >Out (len(cfg.files) > 0 ? true -> "" | false -> "usage: axiom-test [--root=DIR] [--axs=PATH] [--path=DIR] [--wasm] [--timeout=S] [--verbose] [--checker] [--axcheck=PATH] PATH...\n       axiom-test --score [--of=NAME] [--beside=PATH] [--mistakes=N] [--seed=N] [--least=N] PATH...\n");
   need len(cfg.files) > 0 !Usage;
-  s = fold({files: 0, failed: 0, checks: 0}, cfg.files, (s, f) -> step(cfg, s, f));
-  rm = sh(["rm", "-rf", cfg.work], "");
-  >Out "axiom-test: " ++ enc(Dec, s.files - s.failed) ++ " of " ++ enc(Dec, s.files) ++ " programs passed, " ++ enc(Dec, s.checks) ++ " checks" ++
-       (cfg.checker ? true -> " (checker cases, axcheck)" | false -> (cfg.wasm ? true -> " (WebAssembly)" | false -> " (native ARM64)")) ++ "\n";
-  need s.failed == 0 and rm.exit == 0 !Failed;
-  >Out ""
+  len([a | a <- args, a == "--score"]) > 0 ? true -> (good = scoring(cfg, args); gone = sh(["rm", "-rf", cfg.work], ""); need good and gone.exit == 0 !Failed; >Out "") | false -> runall(cfg)

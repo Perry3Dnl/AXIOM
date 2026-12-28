@@ -1,0 +1,142 @@
+# axiom.test.mistakes: small deliberate mistakes in EXONOMS source text, for scoring tests
+# (docs/TESTING.md, "How good is a test"). A good test notices when the code it tests is wrong, so
+# axiom-test --score makes one of these mistakes at a time and counts how many the test catches.
+#
+# Everything here works on text (bytes): it finds the definitions of a source, lists the mistakes
+# that can be made in their bodies, and puts one in. It runs nothing and reads no file. Whether a
+# mistake still is a valid program is for the shared checker to say.
+#
+#   m => axiom.test.mistakes#<pin>
+#   ms = m.mistakes(src); wrong = m.with_mistake(src, ms[0])
+
+# A definition: its name, whether it is exported, and the tokens of its body, from..to - 1.
+export Def = {name:Seq[N], out:B, from:N, to:N}
+# A mistake: bytes s..e - 1 of the source become new; it is in the body of definition def.
+export Mistake = {s:N, e:N, new:Seq[N], def:Seq[N]}
+# A token: k 0 end, 1 name, 2 number, 3 text or character, 4 symbol, 5 pin; s..e - 1 its bytes.
+export Tok = {k:N, s:N, e:N}
+
+tb(t:Text) : Seq[N] = [(b as N) | b <- enc(Utf8, t)]
+at(bs:Seq[N], i:I) : N = i >= 0 and i < len(bs) ? true -> bs[i] | false -> 0
+isdig(c:N) : B = c >= 48 and c <= 57
+isup(c:N) : B = c >= 65 and c <= 90
+isalpha(c:N) : B = isup(c) or (c >= 97 and c <= 122) or c == 95
+isalnum(c:N) : B = isalpha(c) or isdig(c)
+ishex(c:N) : B = isdig(c) or (c >= 97 and c <= 102)
+isws(c:N) : B = c == 32 or c == 10 or c == 13 or c == 9
+
+# ============================================================== tokens
+lineend(bs:Seq[N], j:N) : N = until(i -> i >= len(bs) or at(bs, i) == 10, i -> i + 1, j, len(bs) + 2)
+nameend(bs:Seq[N], j:N) : N = until(i -> not isalnum(at(bs, i)), i -> i + 1, j, len(bs) + 2)
+digend(bs:Seq[N], j:N) : N = until(i -> not isdig(at(bs, i)), i -> i + 1, j, len(bs) + 2)
+hexend(bs:Seq[N], j:N) : N = until(i -> not ishex(at(bs, i)), i -> i + 1, j, len(bs) + 2)
+# '#' right after a name and before hex digits is a module pin, otherwise it starts a comment.
+ispin(bs:Seq[N], j:N) : B = j >= 1 and isalnum(at(bs, j - 1)) and ishex(at(bs, j + 1)) and not isalnum(at(bs, hexend(bs, j + 1)))
+skip(bs:Seq[N], j:N) : N =
+  until(i -> i >= len(bs) or not (isws(at(bs, i)) or (at(bs, i) == 35 and not ispin(bs, i))),
+        i -> (at(bs, i) == 35 ? true -> lineend(bs, i) | false -> i + 1), j, len(bs) + 2)
+quoteend(bs:Seq[N], j:N, q:N) : N =
+  until(i -> i >= len(bs) or at(bs, i) == q, i -> (at(bs, i) == 92 ? true -> i + 2 | false -> i + 1), j + 1, len(bs) + 2) + 1
+pairs() : Seq[Text] = ["->", "<-", "..", "//", "++", "==", "!=", "<=", ">="]
+tok(bs:Seq[N], j0:N) : Tok =
+  j = skip(bs, j0); c = at(bs, j);
+  j >= len(bs) ? true -> {k: 0, s: len(bs), e: len(bs)} | false ->
+  (isalpha(c) ? true -> {k: 1, s: j, e: nameend(bs, j)} | false ->
+   (isdig(c) ? true -> {k: 2, s: j, e: digend(bs, j)} | false ->
+    (c == 34 or c == 39 ? true -> {k: 3, s: j, e: quoteend(bs, j, c)} | false ->
+     (c == 35 ? true -> {k: 5, s: j, e: hexend(bs, j + 1)} | false ->
+      (c >= 128 ? true -> {k: 4, s: j, e: until(i -> at(bs, i) < 128, i -> i + 1, j, len(bs) + 2)} | false ->
+       {k: 4, s: j, e: j + (len([1 | p <- pairs(), tb(p) == [c, at(bs, j + 1)]]) > 0 ? true -> 2 | false -> 1)})))))
+export tokens(bs:Seq[N]) : Seq[Tok] !Bound !Oob !Range =
+  ts = grow(ts -> len(ts) > 0 and ts[(len(ts) - 1) as N].k == 0, ts -> tok(bs, ts[(len(ts) - 1) as N].e), [{k: 9, s: 0, e: 0}], len(bs) + 2);
+  slice(ts, 1, len(ts))
+# The bytes of token i, [] past the end.
+word(bs:Seq[N], ts:Seq[Tok], i:I) : Seq[N] = i < len(ts) and i >= 0 ? true -> [at(bs, j) | j <- ts[i].s..ts[i].e - 1] | false -> []
+isw(bs:Seq[N], ts:Seq[Tok], i:I, t:Text) : B = word(bs, ts, i) == tb(t)
+kind(ts:Seq[Tok], i:I) : N = i >= 0 and i < len(ts) ? true -> ts[i].k | false -> 0
+
+# ============================================================== definitions
+opens(w:Seq[N]) : B = w == [40] or w == [91] or w == [123]
+closes(w:Seq[N]) : B = w == [41] or w == [93] or w == [125]
+# The token after the '=' that begins the body of the definition whose name is token i (a header
+# line, alias => name#pin, and a type, whose name begins with a capital, have none: 0).
+bodyat(bs:Seq[N], ts:Seq[Tok], i:N, end:N) : N =
+  r = until(s -> s.j >= end or s.hit, s -> (w = word(bs, ts, s.j);
+        s.d == 0 and w == [61] ? true -> {j: s.j, d: 0, hit: true} | false ->
+        {j: s.j + 1, d: (opens(w) ? true -> s.d + 1 | false -> (closes(w) ? true -> s.d - 1 | false -> s.d)), hit: false}), {j: i + 1, d: 0 as I, hit: false}, len(ts) + 2);
+  not r.hit or isw(bs, ts, r.j + 1, ">") or isup(at(word(bs, ts, i), 0)) ? true -> 0 | false -> r.j + 1
+export definitions(bs:Seq[N]) : Seq[Def] !Bound !Oob !Range =
+  ts = tokens(bs);
+  tops = [i | i <- 0..len(ts) - 1, ts[i].k == 0 or (ts[i].k == 1 and (ts[i].s == 0 or at(bs, ts[i].s - 1) == 10))];
+  [{name: word(bs, ts, n), out: n > i, from: b, to: end} |
+     k <- 0..len(tops) - 2, i <- [tops[k]], end <- [tops[k + 1]],
+     n <- [(isw(bs, ts, i, "export") ? true -> i + 1 | false -> i)], b <- [bodyat(bs, ts, n, end)], b > 0]
+
+# ============================================================== mistakes
+# What a token becomes, or [] when no mistake is made there.
+swaps() : Seq[Seq[Text]] =
+  [["+", "-"], ["-", "+"], ["*", "+"], ["//", "%"], ["%", "//"], ["/", "*"], ["<", "<="], ["<=", "<"], [">", ">="], [">=", ">"],
+   ["==", "!="], ["!=", "=="], ["and", "or"], ["or", "and"], ["true", "false"], ["false", "true"], ["not", ""]]
+digits(bs:Seq[N]) : N = fold(0 as N, bs, (n, c) -> n * 10 + (c >= 48 ? true -> c - 48 | false -> 0))
+changed(bs:Seq[N], ts:Seq[Tok], i:N) : Seq[Seq[N]] =
+  w = word(bs, ts, i); k = kind(ts, i);
+  effect = w == [62] and i < len(ts) and isup(at(bs, ts[i].e));
+  k == 2 ? true -> [tb(enc(Dec, digits(w) + 1))] | false ->
+  (k == 3 and at(w, 0) == 34 ? true -> [[at(w, j) | j <- 0..len(w) - 2] ++ [63, 34]] | false ->
+   (effect or (k != 4 and k != 1) ? true -> [] | false -> [tb(p[1]) | p <- swaps(), tb(p[0]) == w]))
+# "need c !F" checks nothing when c becomes true: from the token after need up to the '!'.
+unchecked(bs:Seq[N], ts:Seq[Tok], i:N, end:N) : N =
+  until(j -> j >= end or (isw(bs, ts, j, "!") and isup(at(word(bs, ts, j + 1), 0))) or isw(bs, ts, j, ";"), j -> j + 1, i, len(ts) + 2)
+# The tokens of a body.
+inside(d:Def) : Seq[N] = [d.from + k | k <- 0..d.to - d.from - 1]
+indef(bs:Seq[N], ts:Seq[Tok], d:Def) : Seq[Mistake] =
+  [{s: ts[i].s, e: ts[i].e, new: w, def: d.name} | i <- inside(d), i < len(ts), w <- changed(bs, ts, i)] ++
+  [{s: ts[i + 1].s, e: ts[j].s, new: tb("true "), def: d.name} |
+     i <- inside(d), i + 1 < len(ts), isw(bs, ts, i, "need"), j <- [unchecked(bs, ts, i + 1, d.to)], j < d.to, j < len(ts), j > i + 1]
+# Every mistake that can be made in the bodies of the source's definitions, by place.
+export mistakes(bs:Seq[N]) : Seq[Mistake] !Bound !Oob !Range =
+  ts = tokens(bs);
+  [m | d <- definitions(bs), m <- indef(bs, ts, d)]
+export with_mistake(bs:Seq[N], m:Mistake) : Seq[N] =
+  [at(bs, i) | i <- 0..m.s - 1] ++ m.new ++ [at(bs, i) | i <- m.e..len(bs) - 1]
+
+# ============================================================== picking and reporting
+gcd(a:N, b:N) : N = b ? 0 -> a | m -> gcd(m, a % m)
+# The numbers 0..n - 1 in an order that spreads over the whole range; another seed, another order.
+export spread(n:N, seed:N) : Seq[N] !Bound =
+  n < 3 ? true -> [i | i <- 0..n - 1] | false ->
+  (step = until(s -> gcd(s, n) == 1, s -> s + 1, n * 618 // 1000 + 1, n + 2);
+   [(seed * 7919 + i * step) % n | i <- 0..n - 1])
+# The line number of byte p, counted from 1, and the text of that line without its indentation.
+export line_number(bs:Seq[N], p:N) : N = 1 + len([1 | i <- 0..p - 1, at(bs, i) == 10])
+export line_text(bs:Seq[N], p:N) : Seq[N] !Bound =
+  st = fold(0 as N, 0..p - 1, (a, i) -> (at(bs, i) == 10 ? true -> i + 1 | false -> a));
+  a = until(i -> not isws(at(bs, i)) or i >= p, i -> i + 1, st, len(bs) + 2);
+  [at(bs, i) | i <- a..lineend(bs, p) - 1]
+
+# ============================================================== what a test reaches, and copies
+hasw(ws:Seq[Seq[N]], w:Seq[N]) : B = len([1 | x <- ws, x == w]) > 0
+# The names in a text that follow prefix and a dot (prefix [] : every name).
+export names_after(bs:Seq[N], prefix:Seq[N]) : Seq[Seq[N]] !Bound !Oob !Range =
+  ts = tokens(bs);
+  len(prefix) == 0 ? true -> [word(bs, ts, i) | i <- 0..len(ts) - 1, kind(ts, i) == 1] | false ->
+  [word(bs, ts, i + 2) | i <- 0..len(ts) - 3, word(bs, ts, i) == prefix, isw(bs, ts, i + 1, "."), kind(ts, i + 2) == 1]
+# The definitions reached from these names, directly or through other definitions of the source.
+export reached(bs:Seq[N], names:Seq[Seq[N]]) : Seq[Seq[N]] !Bound !Oob !Range =
+  ts = tokens(bs); ds = definitions(bs);
+  uses = [[j | j <- 0..len(ds) - 1, hasw(ws, ds[j].name)] | d <- ds, ws <- [[word(bs, ts, i) | i <- inside(d), kind(ts, i) == 1]]];
+  start = [j | j <- 0..len(ds) - 1, hasw(names, ds[j].name)];
+  far = until(s -> len(s.new) == 0, s -> (all = s.all ++ s.new;
+          {all: all, new: [j | j <- 0..len(ds) - 1, len([1 | x <- all, x == j]) == 0, len([1 | x <- s.new, y <- uses[x], y == j]) > 0]}),
+        {all: ([] : Seq[I]), new: [(j : I) | j <- start]}, len(ds) + 2);
+  [ds[j].name | j <- 0..len(ds) - 1, len([1 | x <- far.all, x == j]) > 0]
+# A body with every name that is not a word of the language written the same, so that renaming hides no copy.
+shape(bs:Seq[N], ts:Seq[Tok], d:Def) : Seq[Seq[N]] =
+  [(kind(ts, i) == 1 and not hasw([tb("need"), tb("and"), tb("or"), tb("not"), tb("true"), tb("false"), tb("fold"), tb("until"), tb("sum"), tb("len"), tb("slice"), tb("scan"), tb("grow"), tb("sort")], w) ? true -> [120] | false -> w)
+     | i <- inside(d), w <- [word(bs, ts, i)]]
+# The definitions of bs whose body a test's own helper repeats (bodies of 20 tokens or more): such a
+# test compares the code with itself, so a mistake it catches there proves little.
+export copied(bs:Seq[N], test:Seq[N]) : Seq[Seq[N]] !Bound !Oob !Range =
+  ts = tokens(bs); us = tokens(test);
+  own = [shape(test, us, d) | d <- definitions(test)];
+  [d.name | d <- definitions(bs), d.to >= d.from + 20, h <- [shape(bs, ts, d)], len([1 | o <- own, o == h]) > 0]

@@ -1,0 +1,7 @@
+# A small module to score tests on (compiler/tests/native/score_test.axc).
+half(n:N) : N = n // 2
+# What a ride of km kilometres costs: 3 to start, 2 for each kilometre, half of it below 12 years.
+export price(age:N, km:N) : N =
+  full = 3 + 2 * km;
+  age < 12 ? true -> half(full) | false -> full
+export label(age:N) : Text = age < 12 ? true -> "child" | false -> "adult"
