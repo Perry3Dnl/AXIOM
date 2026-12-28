@@ -65,7 +65,7 @@ A different mathematical method (EAM) against the same Blood programs, which do 
 - axs, the compiler written in EXONOMS, does not yet optimize as the older Python-written ARM64 compiler does.
   `RESULTS.json` (2026-12-15, another worker with the same processor; its C times for these rows are within
   about 6% of these) has the older compiler's EXONOMS at 225 ms (10^8, bytes), 759 ms (10^8, bits), 1,834 ms
-  (16 queens) and 1,685 ms (matrix 1024). Blood is ahead of those too, by about 1.2 to 7 times.
+  (16 queens) and 1,685 ms (matrix 1024). Blood is ahead of those too, by about 1.2 to 7.6 times.
 - Times include starting the process and about 2 ms of the runner's own work, so the smallest sizes say little.
 
 ## Method and runs
