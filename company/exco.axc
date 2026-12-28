@@ -428,11 +428,13 @@ cmd_item(cfg:Cfg) =
            [{k: tb("recur_every"), v: c.num(len(one(cfg, "recur")) < 1 ? true -> 1 | false -> c.digits(one(cfg, "recur")))}, {k: tb("recurs"), v: id}] ++
            (len(one(cfg, "recur-minutes")) < 1 ? true -> [] | false -> [{k: tb("recur_minutes"), v: c.num(c.digits(one(cfg, "recur-minutes")))}])) ++
          (len(one(cfg, "report")) < 1 ? true -> [] | false -> [{k: tb("report"), v: tb("yes")}]);
-    cov = covering(state(cfg), fs);
+    st = state(cfg);
+    cov = covering(st, fs);
     len(cov) > 0 and len(one(cfg, "distinct")) < 1 ? true -> refuse([overlapwhy(fs, cov)]) | false ->
+    (mgmtwork(st, fs) and not mgmtexempt(cfg, fs) and mgmtfull(st) ? true -> refuse([mgmtwhy(st)]) | false ->
     (save(cfg, fs);
     record(cfg, tb("item"), id, o ++ tb(" ") ++ one(cfg, "title") ++ (len(one(cfg, "recur")) < 1 and len(one(cfg, "recur-minutes")) < 1 ? true -> [] | false -> tb(" (recurring)")));
-     say(id))))
+     say(id)))))
 
 # waitnext: the items one item directly waits for: its recorded dependencies plus, for a split
 # parent, its unfinished parts. waitsfor walks those links to see whether adding a dependency
@@ -1432,6 +1434,24 @@ samples(lines:Seq[ItemLine], low:I, high:I, s:N, last:N) : Seq[N] =
 # blocked work, report and recurring items. A check counts with the item it checks.
 mgmtown(st:St, i:Seq[c.Field]) : B =
   c.get(i, "objective") == tb("O-0001") or member(st.mo, c.get(i, "objective")) or c.get(i, "report") == tb("yes") or len(c.get(i, "recurs")) > 0 or startsw(c.get(i, "title"), tb("Review blocked work"))
+# Owner 12-28 (rule 1): no new management item while more than a quarter of the open work is
+# management. Management is what the top row leaves out of "Real work (of open)": checks, reviews of
+# blocked work, recurring and report items, and items of the company and maintenance objectives.
+# The owner's own items, recurring tasks, the hourly update, STOP AND CHECK and diagnoses are always made.
+openwork(st:St) : Seq[Seq[c.Field]] =
+  [i | i <- st.items, istate(st, i) != tb("verified") and istate(st, i) != tb("awaiting_verification") and istate(st, i) != tb("deferred") and istate(st, i) != tb("withdrawn")]
+mgmtwork(st:St, i:Seq[c.Field]) : B = not (realitem(i) and not mgmtown(st, i))
+# A company with fewer than 20 open items (a new one, or a test) is not held back.
+mgmtfull(st:St) : B =
+  os = openwork(st);
+  len(os) >= 20 and len([i | i <- os, mgmtwork(st, i)]) * 4 > len(os)
+mgmtexempt(cfg:Cfg, fs:Seq[c.Field]) : B =
+  cfg.who == tb("owner") or c.get(fs, "report") == tb("yes") or len(c.get(fs, "recurs")) > 0 or
+    len([x | x <- c.getall(fs, "scope"), startsw(x, tb("stop-check:")) or startsw(x, tb("diagnose-"))]) > 0
+mgmtwhy(st:St) : Seq[N] =
+  os = openwork(st);
+  tb("no new management item while more than a quarter of the open work is management (owner 12-28): ") ++
+    c.num(len([i | i <- os, mgmtwork(st, i)])) ++ tb(" of ") ++ c.num(len(os)) ++ tb(" open items are management now; finish or close some first")
 checkof(i:Seq[c.Field]) : Seq[N] =
   vs = [slice(x, 17, len(x)) | x <- c.getall(i, "scope"), startsw(x, tb("verification-for:"))];
   len(vs) < 1 ? true -> [] | false -> (v = vs[0]; cs = [j | j <- 0..len(v) - 1, v[j] == 58]; len(cs) < 1 ? true -> v | false -> slice(v, 0, cs[0]))
@@ -1691,7 +1711,7 @@ cmd_dashboard(cfg:Cfg) =
   hist = c.cut(c.trim(tb(@File[path(cfg, "records/history.txt")])), 10);
   verified = len(verifiedids(st));
   checking = len([i | i <- st.items, istate(st, i) == tb("awaiting_verification")]);
-  openits = [i | i <- st.items, istate(st, i) != tb("verified") and istate(st, i) != tb("awaiting_verification") and istate(st, i) != tb("deferred") and istate(st, i) != tb("withdrawn")];
+  openits = openwork(st);
   todo = len(openits);
   # Real work (owner 12-28): open items that build something; planning, checks, reviews, upkeep,
   # updates and suggestions are left out.
