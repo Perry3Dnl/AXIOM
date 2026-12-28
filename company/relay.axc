@@ -27,7 +27,7 @@
 # It prints "status PHASE" lines and at the end: spent CENTS, tokens N, requests N, looks N, changes N,
 # failed N, issue WORD, detail TEXT, exit N. The result is dir/out/result.txt, as every worker writes it.
 c => exonoms.company#ddc54318ba5b95c0
-r => exonoms.relay#8c383a8122e364b6
+r => exonoms.relay#8d26d51ac7d4df83
 
 tb(t:Text) = enc(Utf8, t)
 txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
@@ -188,7 +188,7 @@ pinned(u:Run, f:Seq[N], k:N) : Check !Io !Deny !Parse !Range @Proc =
 tidy(u:Run, f:Seq[N]) : B !Io !Deny !Parse !Range !Bound @Proc =
   old = text(u, f);
   a = look(u, f);
-  unread = r.contains(a.says, tb(": expected ")) or r.contains(a.says, tb("a body must end"));
+  unread = r.contains(a.says, tb(": expected ")) or r.contains(a.says, tb("unexpected character '&'")) or r.contains(a.says, tb("unknown name 'let'")) or r.contains(a.says, tb("unknown name 'if'")) or r.contains(a.says, tb("a body must end"));
   a.ok or not unread or len(old) > 60000 ? true -> false | false ->
   (new = r.text(r.mended(r.lines(old)));
    new == old ? true -> false | false ->
@@ -395,8 +395,8 @@ turn(u:Run, fixed:Seq[N], s:State) : State !Io !Deny !Parse !Range !Oob !Bound @
        (evidence(lines) < 1 ? true -> tb("DONE does not count: give it a block with an evidence line for each acceptance condition.\n") | false -> [])));
    done = len(ds) > 0 and len(refusal) < 1;
    nothing = len(ms) < 1;
-   last = made.bad ++ j.says ++ refusal ++ (a.cut ? true -> tb("Your last answer was too long and was cut off: give smaller blocks.\n") | false -> []) ++
-     (nothing ? true -> tb("Your last answer held none of the lines a program can do (LOOK, READ, FIND, RUN, DEF, CHANGE, NEW, NOTE, DONE, BLOCKED).\n") | false -> []) ++
+   last = made.bad ++ j.says ++ refusal ++ (a.cut ? true -> tb(nothing ? true -> "Your last answer was cut off before any line of it could be used: you thought too long. Give one definition now, also when you are not sure; the checker tells you what is wrong.\n" | false -> "Your last answer was too long and was cut off: give smaller blocks.\n") | false -> []) ++
+     (nothing and not a.cut ? true -> tb("Your last answer held none of the lines a program can do (LOOK, READ, FIND, RUN, DEF, CHANGE, NEW, NOTE, DONE, BLOCKED).\n") | false -> []) ++
      (len(made.files) > 0 and j.ok and not done ? true -> tb("Nothing: " ++ enc(Dec, j.n) ++ " changed files are right and " ++ enc(Dec, j.tests) ++ " tests pass. Finish what the task still asks, or give DONE.\n") | false -> []);
    past = tb(enc(Dec, s.n + 1) ++ ": ") ++ (len(qs) == 0 and len(es) == 0 ? true -> tb("no look, no change") | false ->
      slice(count(len(qs), "thing looked up", "things looked up") ++ count(len(made.files), "file changed", "files changed") ++ count(less(len(es), len(made.files)), "change that failed", "changes that failed"), 2, 400)) ++
