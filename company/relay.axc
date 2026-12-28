@@ -17,8 +17,8 @@
 #     url model auth     the provider's address, the model, and a file with the header line of the key
 #     in cached out      prices in nanodollars per token
 #     requests seconds cents     the most this session may use
-#     family     the company's word for the provider; its own instructions are read from
-#                base/instructions/family
+#     family     the company's word for the provider; its own checked instructions, when it has any,
+#                are put in dir/in/instructions.md by the caller
 #     work       yes when the task must deliver EXONOMS code or a test
 #     base item objective alone  the company's folder, to stop when the company stops (alone: yes for
 #                the check that runs during a stop)
@@ -410,11 +410,8 @@ start(u:Run, brief:Seq[N]) : State !Io !Deny !Parse !Range !Oob !Bound @Proc =
    last: (has and j.ok ? true -> tb("Nothing: the change of the earlier session passes its checks. Finish what the task still asks, or give DONE.\n") | false -> j.says),
    tokens: 0, nanos: 0, looks: 0, changes: 0, failed: 0, idle: 0, stuck: 0, first: j.first, ok: j.ok, checked: j.n, tests: j.tests, issue: "none", detail: "", end: "", result: ([] : Seq[Seq[N]]), reason: []}
 instructions(u:Run) : Seq[N] !Io !Deny !Parse !Range @Proc =
-  d = u.base ++ "/instructions/" ++ u.family;
-  v = sh(["cat", d ++ "/CURRENT"], "");
-  k = txt([b | b <- tb(v.out), (b >= 48 and b <= 57) or b == 118]);
-  t = v.exit == 0 and k != "" ? true -> sh(["head", "-c", "4000", d ++ "/" ++ k ++ ".md"], "") | false -> v;
-  v.exit == 0 and k != "" and t.exit == 0 ? true -> head("What your model learned from its earlier work") ++ tb(t.out) ++ [10] | false -> []
+  t = load(u, "in/instructions.md");
+  len(t) < 1 ? true -> [] | false -> head("What your model learned from its earlier work") ++ slice(t, 0, 4000) ++ [10]
 report(u:Run, s:State) : Seq[N] =
   proof = "the company's own run: " ++ enc(Dec, s.checked) ++ " changed files checked, " ++ enc(Dec, s.tests) ++ " tests passed";
   s.end == "done" ? true -> tb("outcome: complete\n") ++ unlines(s.result) ++ tb("tested: " ++ proof ++ "\n") | false ->
