@@ -49,3 +49,15 @@ draft settings of rules v1. A later change needs the owner's approval (governanc
      STOP AND CHECK or pause waits for the owner (`exco ownerwait`), shown on the dashboard as
      "Waits for you"; all other work goes on. A vote cannot raise the money limit, hand out keys or
      server access, or switch off STOP AND CHECK or pause.
+9. **Look for untried paths.** Owner 2026-12-28: "im just trying something too afterall, i just
+   think that choising a path no one tried before opens up to new posabilities, and not just a
+   modified version of something that already exist". So:
+   - The company works with little money, one server and mostly free models. Look for ways of working
+     and of building EXONOMS that no one has tried yet, whoever the idea comes from (an AI or the
+     owner), and not only for changed versions of what already exists. It is fine if such a way has
+     no name yet.
+   - Known systems are looked at to borrow what works and to avoid their known traps, not as the
+     road to follow.
+   - An untried path is tried as an experiment (one at a time, as in the experiment rule); the
+     owner's measure decides whether it stays. No idea wins because of who had it: the vote may
+     still overrule the owner.
