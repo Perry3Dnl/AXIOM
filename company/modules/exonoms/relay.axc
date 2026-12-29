@@ -51,9 +51,18 @@ bare(l:Seq[N]) : Seq[N] =
   es = [i | i <- 0..len(s) - 1, not (isws(s[i]) or s[i] == 96 or s[i] == 42)];
   len(es) < 1 ? true -> [] | false -> slice(s, 0, es[len(es) - 1] + 1)
 Word = {k:Text, arg:Seq[N]}
+# Every p in bs becomes w.
+exchange(bs:Seq[N], p:Seq[N], w:Seq[N]) : Seq[N] =
+  fold({out: ([] : Seq[N]), skip: 0}, [i | i <- 0..len(bs) - 1], (s, i) ->
+    (s.skip > 0 ? true -> {out: s.out, skip: s.skip - 1} | false ->
+     (len(p) > 0 and slice(bs, i, i + len(p)) == p ? true -> {out: s.out ++ w, skip: len(p) - 1} | false -> {out: s.out ++ [at(bs, i)], skip: 0}))).out
+# What some models put around a command: a <br> behind it, and more commands on one line, "RUN a; RUN b".
+neat(w:Text, bs:Seq[N]) : Seq[N] =
+  a = fold(bs, ["</br>", "<br>", "<br/>"], (a, e) -> (t = trim(a); p = tb(e); len(t) >= len(p) and slice(t, len(t) - len(p), len(t)) == p ? true -> slice(t, 0, len(t) - len(p)) | false -> a));
+  w == "RUN" ? true -> exchange(a, tb("; RUN "), tb("; ")) | false -> a
 word(l:Seq[N]) : Seq[Word] =
   b = bare(l);
-  [{k: w, arg: trim((begins(s, "**") ? true -> after(s, 2) | false -> (begins(s, ":") ? true -> after(s, 1) | false -> s)))} |
+  [{k: w, arg: trim(neat(w, (begins(s, "**") ? true -> after(s, 2) | false -> (begins(s, ":") ? true -> after(s, 1) | false -> s))))} |
     w <- words(), begins(b, w), not letter(at(b, len(w))), s <- [[(c == 96 and w != "RUN" ? true -> 32 | false -> c) | c <- after(b, len(w))]]]
 fence(l:Seq[N]) : B = begins(trim(l), "```")
 opens(l:Seq[N]) : B = begins(trim(l), "<<<") or fence(l)
@@ -73,6 +82,8 @@ last(ls:Seq[Seq[N]]) : Seq[N] = len(ls) < 1 ? true -> [] | false -> ls[len(ls) -
 inner(ls:Seq[Seq[N]]) : Seq[Seq[N]] =
   n = len(ls);
   n >= 2 and fence(line(ls, 0)) and fence(last(ls)) ? true -> [ls[i] | i <- 1..n - 2] | false -> ls
+# A block closed with <<< by mistake: a command follows it.
+reopened(ls:Seq[Seq[N]], j:N) : B = trim(line(ls, j)) == tb("<<<") and len(word(line(ls, j + 1))) > 0
 # The next block starts here although the one before was not closed.
 forgot(ls:Seq[Seq[N]], j:N) : B = begins(trim(line(ls, j + 1)), "<<<") and len([1 | w <- word(line(ls, j)), blocked(w.k)]) > 0
 Walk = {i:N, out:Seq[Move]}
@@ -84,20 +95,34 @@ step(ls:Seq[Seq[N]], s:Walk) : Walk =
    not blocked(w.k) or o >= len(ls) or not opens(line(ls, o)) ? true ->
      {i: s.i + 1, out: s.out ++ [{k: w.k, arg: w.arg, old: ([] : Seq[Seq[N]]), new: ([] : Seq[Seq[N]]), shut: w.k == "NOTE" or not blocked(w.k), both: false}]} | false ->
    (f = fence(line(ls, o));
-    e = first([j | j <- 0..len(ls) - 1, j > o, closes(ls[j], f) or (not f and forgot(ls, j))], len(ls));
+    e = first([j | j <- 0..len(ls) - 1, j > o, closes(ls[j], f) or (not f and (forgot(ls, j) or reopened(ls, j)))], len(ls));
     body0 = inner([rtrim(ls[j]) | j <- 0..len(ls) - 1, j > o, j < e]);
     body = w.k == "CHANGE" ? true -> undiff(body0) | false -> body0;
     m = w.k == "CHANGE" ? true -> first([j | j <- 0..len(body) - 1, parts(body[j])], first([j | j <- 0..len(body) - 1, dashes(body[j])], len(body))) | false -> 0;
     v = w.k == "CHANGE" ? true -> {k: w.k, arg: w.arg, old: slice(body, 0, m), new: slice(body, m + 1, len(body)), shut: e < len(ls), both: m < len(body)} | false ->
       {k: w.k, arg: w.arg, old: ([] : Seq[Seq[N]]), new: body, shut: e < len(ls), both: false};
-    {i: (closes(line(ls, e), f) ? true -> e + 1 | false -> e), out: s.out ++ [v]}))
+    {i: (closes(line(ls, e), f) or (not f and reopened(ls, e)) ? true -> e + 1 | false -> e), out: s.out ++ [v]}))
 # Some providers give the whole answer twice, one straight after the other.
 export single(bs:Seq[N]) : Seq[N] =
   h = len(bs) // 2;
   a = trim(slice(bs, 0, h));
   len(bs) > 40 and (a == trim(slice(bs, h, len(bs))) or a == trim(slice(bs, h + 1, len(bs)))) ? true -> a | false -> bs
+# "evidence 1: what" is written as the company wants it: "evidence: 1: what".
+export numbered(l:Seq[N]) : Seq[N] =
+  t = trim(l);
+  d = begins(t, "evidence ") ? true -> after(t, 9) | false -> [];
+  ks = [i | i <- 0..len(d) - 1, d[i] < 48 or d[i] > 57];
+  len(ks) > 0 and ks[0] > 0 and at(d, ks[0]) == 58 ? true -> tb("evidence: ") ++ d | false -> t
+# What some models leave around their lines: their thinking before </think>, and marks of their own tool calls (</|DSML| ..., with wide bars).
+export tagless(bs:Seq[N]) : Seq[N] =
+  p = tb("</think>"); m = tb("</") ++ [239, 189, 156];
+  ts = [i | i <- 0..len(bs) - len(p), at(bs, i) == 60, slice(bs, i, i + len(p)) == p];
+  a = len(ts) < 1 ? true -> bs | false -> (r = after(bs, lastof(ts) + len(p)); len(trim(r)) > 0 ? true -> r | false -> exchange(bs, p, []));
+  not contains(a, m) ? true -> a | false ->
+  text([(cs = [i | i <- 0..len(l) - len(m), at(l, i) == 60, slice(l, i, i + len(m)) == m]; len(cs) < 1 ? true -> l | false -> slice(l, 0, first(cs, 0))) | l <- lines(a)])
+lastof(ns:Seq[N]) : N = fold(0, ns, (s, n) -> n)
 export moves(bs:Seq[N]) : Seq[Move] !Bound =
-  ls = lines(bs);
+  ls = lines(tagless(bs));
   until(s -> s.i >= len(ls), s -> step(ls, s), {i: 0, out: ([] : Seq[Move])}, len(ls) + 1).out
 
 # ============================================================== a change by its lines
@@ -467,7 +492,11 @@ mends() : Seq[Mend] = [
   {says: "does not accept Seq[N]", how: "The Text of bytes is dec(Utf8, [(b as U8) | b <- bs]); the text of one number is enc(Dec, n)."},
   {says: "must be N, got I", how: "The checker can not see that this difference stays 0 or more. Use a counter: go(t, n:N) = n ? 0 -> t | m -> go(rest, m - 1). Here m is n and at least 1, so m - 1 is fine. The counter is only a limit: start it with len(t) and lower it by 1 at each step, also when a step takes more than one."},
   {says: "unknown escape", how: "The escapes are \\n, \\t, \\\\, \\\" and \\'. Leave any other one out."},
-  {says: "no strictly decreasing N measure", how: "Give the recursion a counter that is lowered by 1 at each step: go(t, n:N) = n ? 0 -> t | m -> go(rest, m - 1), started with len(t). Or go along a list with fold: fold(start, xs, (s, x) -> next)."}]
+  {says: "no strictly decreasing N measure", how: "Give the recursion a counter that is lowered by 1 at each step: go(t, n:N) = n ? 0 -> t | m -> go(rest, m - 1), started with len(t). Or go along a list with fold: fold(start, xs, (s, x) -> next)."},
+  {says: "outside the subject's domain Seq", how: "The choice stands behind the whole list, so it asks the list. To choose for each item, put the choice in front, inside the list: [(test(x) ? true -> a | false -> b) | x <- xs]."},
+  {says: "expected 'name', found '?'", how: "Here a choice stands where a pattern of the choice before it must stand. Put the inner choice between parentheses, and to choose for each item of a list put the choice in front, inside the list: [(test(x) ? true -> a | false -> b) | x <- xs]."},
+  {says: "expected 'name', found ']'", how: "There is a ] too many, or arms of a choice stand behind a list. For each item: [(test(x) ? true -> a | false -> b) | x <- xs]."},
+  {says: "cannot compare B with N", how: "A test is true or false, not 0 or 1: write b, or not b."}]
 export mend(says:Seq[N]) : Seq[N] = [b | m <- mends(), contains(says, tb(m.says)), b <- tb(m.how ++ "\n")]
 
 # ============================================================== more than one error for each request
