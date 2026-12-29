@@ -1,0 +1,11 @@
+#task Change `board`. An item that is neither done nor held stays as it is now: its id, a space and "open". A done item shows "done" in that place, also when it is held; a held item that is not done shows "held".
+#sign board(is:Seq[Item]) : Seq[Text]
+#given
+Item = {id:Text, done:B, held:B}
+#now
+#|board(is:Seq[Item]) : Seq[Text] = [i.id ++ " open" | i <- is]
+#answer
+board(is:Seq[Item]) : Seq[Text] = [i.id ++ " " ++ (i.done ? true -> "done" | false -> (i.held ? true -> "held" | false -> "open")) | i <- is]
+#check
+got() = [join(board([{id: "a", done: false, held: false}, {id: "b", done: true, held: true}, {id: "c", done: false, held: true}]), ","), join(board([]), ",")]
+want() = ["a open,b done,c held", ""]

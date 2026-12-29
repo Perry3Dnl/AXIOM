@@ -22,12 +22,16 @@ build "$root/company/advisor.axc" "$out/advisor" "$root/company/modules" "$root/
 build "$root/company/codex.axc" "$out/codex" "$root/company/modules" "$root/compiler/modules"
 build "$root/company/exam.axc" "$out/exam" "$root/compiler/modules"
 build "$root/company/steps.axc" "$out/steps" "$root/company/modules" "$root/compiler/modules"
-# relay reads JSON into records: the checker tells the compiler which ones (--hints).
+# relay and practice read JSON into records: the checker tells the compiler which ones (--hints).
 roots="--path=$root/company/modules --path=$root/compiler/modules"
 $run "$root/tools/test/build/axcheck" --hints="$out/relay.hints" $roots "$root/company/relay.axc"
 printf "%s\n" --hints="$out/relay.hints" $roots "$root/company/relay.axc" "$out/relay" | $run "$axs" >/dev/null; chmod +x "$out/relay"
+$run "$root/tools/test/build/axcheck" --hints="$out/practice.hints" $roots "$root/company/practice.axc"
+printf "%s\n" --hints="$out/practice.hints" $roots "$root/company/practice.axc" "$out/practice" | $run "$axs" >/dev/null; chmod +x "$out/practice"
 [ "${1:-}" = "--no-test" ] && exit 0
 $run "$root/tools/test/build/axiom-test" --root="$root" --path="$root/company/modules" "$root/company/tests"
 scratch=$(mktemp -d); trap 'rm -rf "$scratch"' EXIT
 $run "$out/workloop" "$root/company" "$out/exco" "$scratch/company" $q
 mkdir "$scratch/exam"; $run "$out/exam" self "$root/company/exam" "$root/tools/test/build" "$scratch/exam"
+# The tasks are judged through links, as in a work session.
+d="$scratch/practice"; mkdir -p "$d/w"; ln -s "$root" "$d/axiom"; ln -s "$root/tools/test/build" "$d/tools"; cp -r "$root/company/practice" "$d/tasks"; $run "$out/practice" self "$d"

@@ -1,0 +1,15 @@
+#task Write a test for the module practice.plural, with at least three checks: for 1, for 2 and for 0.
+#module practice.plural
+# practice.plural: a count with its word, for a reader.
+export plural(n:N, word:Text) : Text = enc(Dec, n) ++ " " ++ word ++ (n == 1 ? true -> "" | false -> "s")
+#bad
+# practice.plural: a count with its word, for a reader.
+export plural(n:N, word:Text) : Text = enc(Dec, n) ++ " " ++ word ++ (n < 2 ? true -> "" | false -> "s")
+#answer
+# practice.plural: one, more than one, and none.
+t => axiom.test >Out
+p => practice.plural
+main = t.report("practice.plural", [
+  t.eq_text("one", p.plural(1, "apple"), "1 apple"),
+  t.eq_text("two", p.plural(2, "apple"), "2 apples"),
+  t.eq_text("none", p.plural(0, "apple"), "0 apples")])

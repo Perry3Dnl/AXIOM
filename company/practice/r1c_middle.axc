@@ -1,0 +1,9 @@
+#task Write `middle`: the number in the middle of xs. Of an even count take the first of the two in the middle; an empty list gives 0. (Of 5 numbers it is the third, of 4 numbers the second.)
+#sign middle(xs:Seq[N]) : N
+#answer
+middle(xs:Seq[N]) : N =
+  n = len(xs);
+  n > 0 ? true -> (xs[(n - 1) // 2] ? !_ -> 0 | v -> v) | false -> 0
+#check
+got() = [enc(Dec, middle([4, 9, 2, 8, 1])), enc(Dec, middle([7, 3, 5, 6])), enc(Dec, middle([])), enc(Dec, middle([6]))]
+want() = ["2", "3", "0", "6"]

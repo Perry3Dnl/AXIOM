@@ -1,0 +1,8 @@
+#task Write `short`: the text t without the characters '0' it starts with. Of a text with nothing but zeros one '0' stays; an empty text stays empty.
+#sign short(t:Text) : Text
+#answer
+cut(t:Text, n:N) : Text = n ? 0 -> t | m -> (len(t) > 1 and slice(t, 0, 1) == "0" ? true -> cut(slice(t, 1, len(t)), m - 1) | false -> t)
+short(t:Text) : Text = cut(t, len(t))
+#check
+got() = [short("0042"), short("000"), short("7"), short(""), short("0a00")]
+want() = ["42", "0", "7", "", "a00"]

@@ -1,0 +1,60 @@
+# exonoms.practice: what a model learns from code of its own that was refused (owner 2026-12-29: the
+# models get better at EXONOMS before they start on their tasks). A lesson is made by code, without a
+# request: the line that was refused, what the checker said, and the definition that is right.
+#   lesson    from a refused file and the file that was accepted later (or the solution of a task)
+#   learned   the lessons a model family keeps: the newest first, of one kind of mistake only one
+r => exonoms.relay#884f213672bbffb2
+
+tb(t:Text) = enc(Utf8, t)
+# The first place of p in bs, or len(bs).
+place(bs:Seq[N], p:Seq[N]) : N =
+  ks = [i | i <- 0..len(bs) - len(p), slice(bs, i, i + len(p)) == p];
+  len(ks) < 1 ? true -> len(bs) | false -> ks[0]
+trim(bs:Seq[N]) : Seq[N] =
+  ks = [i | i <- 0..len(bs) - 1, bs[i] != 32, bs[i] != 9];
+  len(ks) < 1 ? true -> [] | false -> slice(bs, ks[0], ks[len(ks) - 1] + 1)
+begins(bs:Seq[N], p:Text) : B = (q = tb(p); len(q) <= len(bs) and slice(bs, 0, len(q)) == q)
+plain(bs:Seq[N]) : Seq[N] = [(b < 32 or b > 126 ? true -> 63 | false -> b) | b <- bs]
+short(bs:Seq[N], n:N) : Seq[N] = len(bs) <= n ? true -> bs | false -> slice(bs, 0, n) ++ tb(" ...")
+# What the checker said about line n, without the file and the place: "f: line 3:7: expected ..." gives "expected ...".
+reason(file:Seq[N], says:Seq[N]) : Seq[N] =
+  ls = [l | l <- r.lines(says), len(l) > len(file), slice(l, 0, len(file)) == file];
+  l = len(ls) < 1 ? true -> [] | false -> ls[0];
+  a = place(l, tb(": line "));
+  s = a >= len(l) ? true -> [] | false -> slice(l, a + 7, len(l));
+  b = place(s, tb(": "));
+  b >= len(s) ? true -> [] | false -> slice(s, b + 2, len(s))
+# The lines of the definition with this name, without notes; [] when there is none.
+export definition(fl:Seq[Seq[N]], name:Seq[N]) : Seq[Seq[N]] =
+  ds = [i | i <- 0..len(fl) - 1, len(name) > 0, r.name(fl[i]) == name];
+  len(ds) < 1 ? true -> [] | false ->
+  (left = r.without(fl, ds[0] + 1).out;
+   [fl[i] | i <- 0..len(fl) - 1, i < len(left), len(left[i]) == 0, len(trim(fl[i])) > 0, not begins(trim(fl[i]), "#")])
+# One lesson of its parts. A long definition is shown only in part.
+export note(line:Seq[N], says:Seq[N], right:Seq[Seq[N]]) : Seq[N] =
+  len(line) < 1 or len(says) < 1 or len(right) < 1 ? true -> [] | false ->
+  (body = [b | l <- slice(right, 0, (len(right) < 6 ? true -> len(right) | false -> 6)), b <- tb("    ") ++ short(plain(l), 220) ++ [10]];
+   tb("- refused: ") ++ short(plain(trim(line)), 160) ++ tb("\n  because: ") ++ short(plain(says), 160) ++ tb("\n  right:\n") ++ body ++ (len(right) > 6 ? true -> tb("    (goes on)\n") | false -> []))
+# file is the name the checker used for it, wrong is the whole refused file, right the lines to show.
+# [] when the refused line is not known.
+export against(file:Seq[N], wrong:Seq[N], says:Seq[N], right:Seq[Seq[N]]) : Seq[N] =
+  n = r.errorline(says, file);
+  ls = r.lines(wrong);
+  n < 1 or n > len(ls) ? true -> [] | false -> note((ls[(n > 0 ? true -> n - 1 | false -> 0)] ? !_ -> [] | l -> l), reason(file, says), right)
+# The same with the whole file that is right: shows the definition that was refused. [] when that
+# definition does not stand in the right file.
+export lesson(file:Seq[N], wrong:Seq[N], says:Seq[N], right:Seq[N]) : Seq[N] =
+  against(file, wrong, says, definition(r.lines(right), r.without(r.lines(wrong), r.errorline(says, file)).name))
+# The kind of mistake: what the checker said, without the names and numbers in it.
+kind(e:Seq[N]) : Seq[N] =
+  ls = [l | l <- r.lines(e), begins(l, "  because: ")];
+  l = len(ls) < 1 ? true -> [] | false -> ls[0];
+  fold({in: false, out: ([] : Seq[N])}, l, (s, b) -> (b == 39 ? true -> {in: not s.in, out: s.out} | false -> (s.in or (b >= 48 and b <= 57) ? true -> s | false -> {in: s.in, out: s.out ++ [b]}))).out
+entries(bs:Seq[N]) : Seq[Seq[N]] =
+  ls = r.lines(bs);
+  hs = [i | i <- 0..len(ls) - 1, begins(ls[i], "- refused: ")];
+  [r.text(slice(ls, hs[k], (k + 1 < len(hs) ? true -> hs[k + 1] | false -> len(ls)))) | k <- 0..len(hs) - 1]
+export learned(old:Seq[N], new:Seq[Seq[N]], most:N) : Seq[N] =
+  es = [e | x <- new, e <- entries(x)] ++ entries(old);
+  ks = [kind(e) | e <- es];
+  fold(([] : Seq[N]), [es[i] | i <- 0..len(es) - 1, len([1 | j <- 0..i, j < i, ks[j] == ks[i]]) == 0], (s, e) -> (len(s) + len(e) <= most ? true -> s ++ e | false -> s))

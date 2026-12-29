@@ -1,0 +1,9 @@
+#task Write `unquote`: the text t without the '"' at its start and the '"' at its end, when it has both and is at least two characters long. Any other text stays as it is.
+#sign unquote(t:Text) : Text
+#answer
+unquote(t:Text) : Text =
+  n = len(t);
+  n > 1 ? true -> (slice(t, 0, 1) == "\"" and slice(t, n - 1, n) == "\"" ? true -> slice(t, 1, n - 1) | false -> t) | false -> t
+#check
+got() = [unquote("\"ab\""), unquote("\"ab"), unquote("\""), unquote("\"\""), unquote("")]
+want() = ["ab", "\"ab", "\"", "", ""]
