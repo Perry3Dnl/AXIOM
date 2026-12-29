@@ -1932,13 +1932,19 @@ xcall(d:N, pc:Pc, g:G, s:Sc, i:N) : X =
                (r.fn.k == 3 ? true -> {g: st.g, ts: st.ts ++ [tb("F:") ++ r.fn.name]} | false ->
                 (k = fnkey(pc, st.g, r.fn); {g: k.g, ts: st.ts ++ [tb("F:") ++ k.key]}))));
       sp = spec(d - 1, pc, tk2.g, f, tk2.ts, n.p);
-      halted(sp.g) ? true -> xr(sp.g, xs.s, unit()) | false ->
+      halted(sp.g) ? true -> xr(atcall(pc, sp.g, n.p, f, tk2.ts), xs.s, unit()) | false ->
       (g3 = fold(sp.g, 0..len(xs.rs) - 1, (g4, j) ->
               (r = xs.rs[j];
                r.fn.k != 1 or len([1 | x <- g4.dem, x.key == slice(tk2.ts[j], 2, len(tk2.ts[j]))]) < 1 or liveof(g4, r.fn.sid).code == xs.s.code ? true -> g4 | false ->
                gerr(pc, g4, nd(pc, r.fn.node).p, tb("a function value must be passed on in the function that defines it"))));
        F = fold(setu(argF(xs), sp.sp.F), sp.sp.pre, (F, p) -> (preholds(pc, xs.s, f, p, as2) ? true -> F | false -> setu(F, [p.f])));
        xr(recall(pc, (g3.pb.on ? true -> fold(g3, sp.sp.pre, (gg, p) -> (preholds(pc, xs.s, f, p, as2) ? true -> gg | false -> oblig(gg, xs.s, "precondition", p.f, pretext(pc, f, p.f), precallee(pc, f), n.p))) | false -> g3), xs.s, f, as2, n.p), xs.s, rx(sp.sp.res, F, setu(argE(xs), sp.sp.E))))))))))
+# An error inside a prelude definition has no line of the program: say it at the call, with what the
+# definition was given.
+atcall(pc:Pc, g:G, pos:N, f:Seq[N], ts:Seq[Ty]) : G =
+  pre = tb("prelude: ");
+  pos >= pc.plen or not haspre(g.err, pre) ? true -> g | false ->
+  seterr(g, wherep(pc, pos) ++ tb(": ") ++ f ++ tb(" does not take (") ++ joinc([sh(t) | t <- ts]) ++ tb("): ") ++ slice(g.err, len(pre), len(g.err)))
 # For the probe: the callee's leading need that fails with fl, as written, and the callee's name.
 pretext(pc:Pc, f:Seq[N], fl:Seq[N]) : Seq[N] =
   k = findef(pc, f);
@@ -3476,8 +3482,14 @@ checkone(av:Seq[Text], cwd:Seq[N], path:Seq[N], needmain:B) : CK =
   len(lr.ls.err) > 0 ? true -> {msg: lr.ls.err, pc: pc0, g: gzero(), ident: ([] : Seq[N]), us: ([] : Seq[DU])} | false ->
   (len(lr.ls.skip) > 0 ? true -> {msg: tb("not checked by axcheck yet: ") ++ lr.ls.skip, pc: pc0, g: gzero(), ident: ([] : Seq[N]), us: ([] : Seq[DU])} | false ->
    (pc = link(lr.ls, pre); g = analyse(pc, needmain); rm = mdof(lr.ls, lr.m);
-    len(g.err) > 0 ? true -> {msg: g.err, pc: pc, g: g, ident: rm.ident, us: rm.us} | false ->
-    (len(g.skip) > 0 ? true -> {msg: tb("not checked by axcheck yet: ") ++ g.skip, pc: pc, g: g, ident: rm.ident, us: rm.us} | false -> {msg: ([] : Seq[N]), pc: pc, g: g, ident: rm.ident, us: rm.us})))
+    # a module on its own: what an import of it would refuse (finish)
+    hid = (needmain ? true -> ([] : Seq[Seq[N]]) | false ->
+           (dn = [x.name | x <- pc.defs, x.user];
+            [wherep(pc, x.pos) ++ tb(": in '") ++ x.name ++ tb("': local name '") ++ w ++ tb("' hides the definition '") ++ w ++ tb("'; choose another name")
+             | x <- pc.defs, x.user, w <- sorts([b | b <- binders(pc, x.i), inlist(dn, b)])]));
+    len(hid) > 0 ? true -> {msg: hid[0], pc: pc, g: g, ident: rm.ident, us: rm.us} | false ->
+    (len(g.err) > 0 ? true -> {msg: g.err, pc: pc, g: g, ident: rm.ident, us: rm.us} | false ->
+    (len(g.skip) > 0 ? true -> {msg: tb("not checked by axcheck yet: ") ++ g.skip, pc: pc, g: g, ident: rm.ident, us: rm.us} | false -> {msg: ([] : Seq[N]), pc: pc, g: g, ident: rm.ident, us: rm.us}))))
 ifaceline(pc:Pc, g:G, df:Def) : Seq[N] =
   ts = [ta(pc, pann(pc, p)).t | p <- df.ps];
   k = findspec(g, df.name, ts);
@@ -3860,7 +3872,9 @@ tips(msg:Seq[N], l:Seq[N]) : Seq[N] =
     {on: anyword(l, ["let", "where"]), says: "EXONOMS has no let or where. Name a value with: name = value; and end with the result."},
     {on: anyword(l, ["case", "of", "match", "with"]), says: "EXONOMS has no case or match. A choice is: test ? true -> A | false -> B"},
     {on: anyword(l, ["in"]), says: "EXONOMS has no in. Is x in xs: len([1 | y <- xs, y == x]) > 0. Every x of xs: [x | x <- xs]"},
-    {on: t("\\") or anyword(l, ["foldl", "foldr", "reduce", "map", "filter"]), says: "To go through a list: [x + 1 | x <- xs, x > 3], or with a memory: fold(start, xs, (s, x) -> next)"},
+    {on: m("unknown escape"), says: "The escapes in a text are \\n \\t \\\" \\' and \\\\. Any other character goes by its number: dec(Utf8, [13 as U8]) is a carriage return."},
+    {on: m(": split does not take (Text, Text)"), says: "split cuts at one character, written with single quotes: split(t, ',')"},
+    {on: (t("\\") and not m("unknown escape")) or anyword(l, ["foldl", "foldr", "reduce", "map", "filter"]), says: "To go through a list: [x + 1 | x <- xs, x > 3], or with a memory: fold(start, xs, (s, x) -> next)"},
     {on: t("&&") or t("||") or t("!("), says: "Write and, or, not."},
     {on: t("..]"), says: "A list without its first element: slice(xs, 1, len(xs))"},
     {on: nested(l) and (m("expected 'name', found '='") or m("must end with an expression")), says: "A function cannot stand inside another function. Put it above, at the beginning of a line."},
@@ -3879,7 +3893,7 @@ tips(msg:Seq[N], l:Seq[N]) : Seq[N] =
     {on: m("expected ')', found '→'"), says: "A parameter cannot be a function. Write the test inside a list: [x | x <- xs, x > 3]"},
     {on: m("unknown capability"), says: "That function does not exist. There are len, slice, sum, sort, fold and the functions of the program; write the rest as a list: [x | x <- xs, x > 3]"},
     {on: m("defined twice"), says: "Give every definition once, and leave out those the program already has."},
-    {on: m("with Text") or m("and Text") or m("got Text"), says: "\"abc\" is a Text. For bytes write enc(Utf8, \"abc\")"},
+    {on: not m("split does not take") and (m("with Text") or m("and Text") or m("got Text")), says: "\"abc\" is a Text. For bytes write enc(Utf8, \"abc\")"},
     {on: m("found ':'"), says: "A choice is: test ? true -> A | false -> B"},
     {on: m("names a capability"), says: "That name is already a function. Give your value another name."}];
   on = [x.says | x <- all, x.on];

@@ -448,7 +448,8 @@
             "2026-12-26: the self-hosted compiler keeps record loop state and short-lived records in slots instead of building them, appends without a temporary list, and turns true/false matches into one jump. Measured on ARM64, N-Queens 14: 576 to 390 ms for the record step, 649 to 572 ms and 572 to 510 ms for the next two. Missing: general passes that cover every target.",
             "https://github.com/Perry3Dnl/AXIOM/pull/582",
             "https://github.com/Perry3Dnl/AXIOM/pull/586",
-            "https://github.com/Perry3Dnl/AXIOM/pull/587"
+            "https://github.com/Perry3Dnl/AXIOM/pull/587",
+            "2026-12-29: on ARM64 the self-hosted compiler lends a list to a function that only reads it instead of copying it, and clears working memory only where it cannot prove it is written first. N-Queens 16 went from 21.1 to 14.6 seconds on the same worker; tests: compiler/tests/axiom/hand_back_test.axc. Missing: the same steps for WebAssembly, and numbers kept in registers."
           ]
         },
         {
