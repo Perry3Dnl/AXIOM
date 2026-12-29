@@ -1,0 +1,9 @@
+#task Write `pages`: xs cut into lists of n numbers, in order; the last one holds what is left. An empty list and n = 0 both give no lists.
+#sign pages(xs:Seq[N], n:N) : Seq[Seq[N]]
+#answer
+least(a:N, b:N) : N = a < b ? true -> a | false -> b
+pages(xs:Seq[N], n:N) : Seq[Seq[N]] = [slice(xs, i, least(i + n, len(xs))) | i <- 0..len(xs) - 1, n > 0 and i % (n > 0 ? true -> n | false -> 1) == 0]
+#check
+show(ps:Seq[Seq[N]]) : Text = join([join([enc(Dec, x) | x <- p], " ") | p <- ps], "|")
+got() = [show(pages([1, 2, 3, 4, 5], 2)), show(pages([1, 2], 5)), show(pages([], 2)), show(pages([1, 2], 0))]
+want() = ["1 2|3 4|5", "1 2", "", ""]

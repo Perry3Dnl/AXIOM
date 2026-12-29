@@ -1,0 +1,97 @@
+# Build-time metadata for device backends, not the effectful axiom.device API.
+# Registry names, arities and effects are read, never enumerated in this module.
+export Call = {name:Text, arity:N, effect:Text}
+export Sensor = {kind:N, name:Text, unit:Text}
+export AndroidSensor = {kind:N, sensor_type:N}
+export Callback = {name:Text, arity:N}
+
+# Field indexes: support, availability, permission. Inner indexes are state codes.
+export state_codes() : Seq[Seq[Text]] = [
+  ["unknown", "supported", "unsupported"],
+  ["unknown", "ready", "temporarily unavailable"],
+  ["unknown", "not required", "granted", "promptable", "denied", "restricted"]]
+
+export sensors() : Seq[Sensor] = [
+  {kind:1, name:"accelerometer", unit:"m/s^2, includes gravity: lying flat face up reads z = +9.81"},
+  {kind:2, name:"gyroscope", unit:"rad/s, counter-clockwise positive around each axis"},
+  {kind:3, name:"magnetometer", unit:"microtesla"},
+  {kind:4, name:"light", unit:"lux, axis 0"},
+  {kind:5, name:"pressure", unit:"hPa, axis 0"},
+  {kind:6, name:"proximity", unit:"cm, axis 0"},
+  {kind:7, name:"gravity", unit:"m/s^2, gravity alone"},
+  {kind:8, name:"linear_acceleration", unit:"m/s^2, without gravity"},
+  {kind:9, name:"rotation", unit:"unit quaternion x, y, z, w (axes 0..3) of the device relative to east-north-up"},
+  {kind:10, name:"steps", unit:"steps since the device started, axis 0"},
+  {kind:11, name:"humidity", unit:"percent, axis 0"},
+  {kind:12, name:"temperature", unit:"degrees Celsius of the air, axis 0"}]
+export sensor_kinds() : N = fold(0, sensors(), (m, s) -> s.kind > m ? true -> s.kind | false -> m)
+
+# ASENSOR_TYPE_* IDs. The reverse table has 21 entries, with zero reserved for unmapped types.
+export android_type_slots() : N = 21
+export android_sensor_map() : Seq[AndroidSensor] = [
+  {kind:1, sensor_type:1}, {kind:2, sensor_type:4}, {kind:3, sensor_type:2}, {kind:4, sensor_type:5},
+  {kind:5, sensor_type:6}, {kind:6, sensor_type:8}, {kind:7, sensor_type:9}, {kind:8, sensor_type:10},
+  {kind:9, sensor_type:11}, {kind:10, sensor_type:19}, {kind:11, sensor_type:12}, {kind:12, sensor_type:13}]
+export android_mapping_valid(mapping:Seq[AndroidSensor]) : B =
+  baseline = sensors();
+  len(mapping) == len(baseline) and
+  len([s | s <- baseline, len([m | m <- mapping, m.kind == s.kind]) != 1]) == 0 and
+  len([m | m <- mapping, m.sensor_type == 0 or m.sensor_type >= android_type_slots() or
+                           len([entry | entry <- mapping, entry.sensor_type == m.sensor_type]) != 1]) == 0
+
+# Selector indexes; orientation codes: 0 unknown, 1 portrait, 2 landscape.
+export screen_selectors() : Seq[Text] = ["width", "height", "orientation", "density", "scale"]
+export file_limit() : N = 999999999
+export word_limit() : N = 1048576
+export file_number_valid(f:I) : B = 0 <= f and f <= file_limit()
+export file_cursor_valid(f:I) : B = -1 <= f and f <= file_limit()  # device_file_next starts at -1
+export word_index_valid(i:I) : B = 0 <= i and i < word_limit()
+export optional_callbacks() : Seq[Callback] = [
+  {name:"ui_move", arity:3}, {name:"ui_cancel", arity:0}, {name:"ui_lost", arity:0},
+  {name:"ui_lifecycle", arity:1}, {name:"ui_key", arity:4}]
+
+# axs does not yet lower dec(Json[...]). Project the checked-in registry layout only:
+# one app_calls object per line, starting with code, name, arity and effects (in that order).
+# A layout change is !Parse rather than an empty/partial list. Replace with typed JSON decoding
+# when the native compiler supports it. The same projection reads non-device rows before filtering.
+bytes(t:Text) = enc(Utf8, t)
+text(xs:Seq[N]) = dec(Utf8, [(x as U8) | x <- xs])
+parts(xs:Seq[N], separator:N) =
+  cuts = [i | i <- 0..len(xs) - 1, xs[i] == separator];
+  starts = [0] ++ [i + 1 | i <- cuts];
+  ends = cuts ++ [len(xs)];
+  [slice(xs, starts[j], ends[j]) | j <- 0..len(ends) - 1, starts[j] <= ends[j]]
+compact(xs:Seq[N]) = [x | x <- xs, x != 32 and x != 9 and x != 13]
+starts_with(xs:Seq[N], prefix:Seq[N]) = len(xs) >= len(prefix) and slice(xs, 0, len(prefix)) == prefix
+read_arity(xs:Seq[N]) : N !Parse =
+  n = len(xs);
+  need n >= 3 and xs[0] == 58 and xs[n - 1] == 44 !Parse;
+  digits = slice(xs, 1, n - 1);
+  need len([d | d <- digits, d < 48 or d > 57]) == 0 !Parse;
+  fold(0, digits, (a, d) -> a * 10 + (d >= 48 ? true -> d - 48 | false -> 0))
+read_call(line:Seq[N]) =
+  p = parts(line, 34);
+  need len(p) >= 14 !Parse;
+  need compact(p[0]) == [123] and p[1] == bytes("code") and p[3] == bytes("name") and
+       compact(p[4]) == [58] and len(p[5]) > 0 and compact(p[6]) == [44] and p[7] == bytes("arity") and
+       p[9] == bytes("effects") and compact(p[10]) == [58, 91] and len(p[11]) > 0 and
+       (compact(p[12]) == [93,44] or compact(p[12]) == [44]) !Parse;
+  {name_bytes:p[5], arity:read_arity(compact(p[8])), effect_bytes:p[11]}
+export device_calls(registry:Text) : Seq[Call] !Parse !Range =
+  lines = parts(bytes(registry), 10);
+  headers = [i | i <- 0..len(lines) - 1, compact(lines[i]) == bytes("\"app_calls\":[")];
+  need len(headers) == 1 !Parse;
+  first = headers[0] + 1;
+  ends = [i | i <- first..len(lines) - 1, compact(lines[i]) == [93] or compact(lines[i]) == [93,44]];
+  need len(ends) > 0 !Parse;
+  rows = [read_call(lines[i]) | i <- first..ends[0] - 1, i < len(lines), len(compact(lines[i])) > 0];
+  calls = [{name:text(r.name_bytes), arity:r.arity, effect:text(r.effect_bytes)} |
+           r <- rows, starts_with(r.name_bytes, bytes("device_"))];
+  need len(calls) > 0 and len([c | c <- calls, len([d | d <- calls, d.name == c.name]) != 1]) == 0 !Parse;
+  calls
+
+add_effect(seen:Seq[Text], call:Call) : Seq[Text] =
+  len([e | e <- seen, e == call.effect]) > 0 ? true -> seen | false -> seen ++ [call.effect]
+# Effects of the selected calls, deduplicated in registry order of first appearance.
+export device_effects(calls:Seq[Call]) : Seq[Text] =
+  fold(([] : Seq[Text]), calls, (seen, call) -> add_effect(seen, call))

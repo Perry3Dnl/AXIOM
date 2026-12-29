@@ -1,0 +1,9 @@
+# A registry formatting change must not silently omit a capability.
+#> read layout fixture
+#exit 1
+m => axiom.device_metadata#41fd3526f878e324
+
+main =
+  fixture = @File["core/native/device/fixtures/unsupported_layout.json"];
+  >Out "read layout fixture\n";
+  >Out enc(Dec, len(m.device_calls(fixture))) ++ "\n"

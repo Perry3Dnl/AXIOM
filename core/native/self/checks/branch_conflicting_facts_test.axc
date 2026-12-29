@@ -1,0 +1,8 @@
+#> line 7:9: index is I and not proven >= 0 (manual 3: needs a fact or as N)
+#>   needs x >= 0; known: nothing about these names; not ruled out: x = -1
+#exit 1
+# Opposite facts from the two arms cannot justify a natural index after the match.
+bad(flag:B, x:I) =
+  (flag ? true -> (need x >= 0 !Range; 0) | false -> (need x < 0 !Range; 0));
+  [1, 2][x]
+main = >Out enc(Dec, bad(false, -1))

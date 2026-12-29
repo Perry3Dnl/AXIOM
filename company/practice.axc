@@ -1,0 +1,297 @@
+# practice: a model family practises EXONOMS before it gets code tasks (owner 2026-12-29: "we need
+# them to get better at exonoms code before they start working on there tasks").
+#
+# A round is ONE request with four short tasks (company/practice/r1a.. to r3d..), built around the
+# mistakes models really made. The program judges the answers, and code turns each refused line into a
+# lesson: the line, what the checker said, and the right definition, from the task's own solution. So a
+# mistake costs no second request. The lessons stand in the family's instructions from then on.
+#
+#   practice ask DIR ROUND URL MODEL AUTH FAMILY   asks; the answer is DIR/answer.txt. Prints requests N,
+#                    in N and out N (tokens), issue WORD. AUTH is a file with the header line of the key. This part
+#                    needs the network and the key, and runs nothing.
+#   practice judge DIR ROUND      checks and runs the answers, for a closed container without network
+#                    and keys. Prints "task NAME VERDICT" for each, then "right K of N", and writes
+#                    DIR/lessons.new.
+#   practice learn OLD NEW      prints the lessons of the file OLD with those of the file NEW added, such as
+#                    the ones a work session leaves in out/lessons.txt
+#   practice self DIR             judges the solutions in the task files (company/build.sh)
+#   practice work SETTINGS, keep SETTINGS, table FOLDER      see "a session's practice" below
+#
+# DIR holds sheet.md (docs/ai/SHEET.md), lessons.md (those the family has, may be empty), tasks/ (the
+# task files), axiom/compiler/modules, tools/ (axs1, axcheck, axiom-test) and an empty folder w.
+#
+# A task file: #task and #sign say what is asked, #given and #now (behind #|) are in the file already,
+# #answer is a right solution, #check gives got() and want(). A task with #module asks for a test: that
+# test must pass on the module and fail on the wrong one behind #bad.
+co => exonoms.company#ddc54318ba5b95c0
+p => exonoms.practice#e5319072c9a6c0b5
+r => exonoms.relay#884f213672bbffb2
+
+tb(t:Text) = enc(Utf8, t)
+txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
+begins(bs:Seq[N], q:Text) : B = (w = tb(q); len(w) <= len(bs) and slice(bs, 0, len(w)) == w)
+after(l:Seq[N], n:N) : Seq[N] = n <= len(l) ? true -> slice(l, n, len(l)) | false -> []
+rows(bs:Seq[N]) : Seq[Seq[N]] = [l | l <- r.lines(bs), len(l) > 0]
+P = {exit:I, out:Text, err:Text}
+sh(args:Seq[Text], input:Text) : P !Io !Deny !Parse @Proc = run_process("/usr/bin/env", args, input)
+file(f:Text) : Seq[N] !Io !Deny @File = [b | b <- @Bytes[f]]
+
+# ============================================================== the tasks
+Task = {id:Text, ask:Seq[N], sign:Seq[Seq[N]], module:Text, has:Seq[Seq[N]], bad:Seq[Seq[N]], answer:Seq[Seq[N]], check:Seq[Seq[N]]}
+marks() : Seq[Text] = ["#given", "#now", "#bad", "#answer", "#check"]
+part(ls:Seq[Seq[N]], mark:Text) : Seq[Seq[N]] =
+  fold({on: false, out: ([] : Seq[Seq[N]])}, ls, (s, l) ->
+    (len([1 | m <- marks(), tb(m) == l]) > 0 or begins(l, "#module ") ? true -> {on: begins(l, mark), out: s.out} | false ->
+     (s.on ? true -> {on: true, out: s.out ++ [l]} | false -> s))).out
+task(folder:Text, name:Text) : Task !Io !Deny !Parse !Range @File =
+  ls = r.lines(file(folder ++ "/" ++ name));
+  mods = [after(l, 8) | l <- ls, begins(l, "#module ")];
+  {id: slice(name, 0, 3), ask: [b | l <- ls, begins(l, "#task "), b <- after(l, 6)], sign: [after(l, 6) | l <- ls, begins(l, "#sign ")],
+   module: (len(mods) < 1 ? true -> "" | false -> txt(mods[0])),
+   has: (len(mods) < 1 ? true -> part(ls, "#given") ++ [after(l, 2) | l <- part(ls, "#now")] | false -> part(ls, "#module")),
+   bad: part(ls, "#bad"), answer: part(ls, "#answer"), check: part(ls, "#check")}
+tasks(dir:Text, round:Text) : Seq[Task] !Io !Deny !Parse !Range @File =
+  [task(dir ++ "/tasks", n) | n <- sort(n -> n, [n | n <- @Dir[dir ++ "/tasks"], begins(tb(n), "r" ++ round), len(n) > 4])]
+# Where the answer to a task goes.
+target(t:Task) : Text = "practice/" ++ t.id ++ (t.module == "" ? true -> ".axc" | false -> "_test.axc")
+
+# ============================================================== asking
+block(ls:Seq[Seq[N]]) : Seq[N] = tb("```\n") ++ r.text(ls) ++ tb("```\n")
+shown(t:Task) : Seq[N] =
+  tb("\n## " ++ target(t) ++ "\n") ++ t.ask ++ [10] ++
+  (t.module != "" ? true -> tb("The module:\n") ++ block(t.has) ++ tb("Give the whole test file with NEW " ++ target(t) ++ ".\n") | false ->
+   (len(t.has) < 1 ? true -> [] | false -> tb("The file has this already, do not repeat what stays the same:\n") ++ block(t.has)) ++
+   tb("Give this definition, with exactly this name and these types, and your own small helpers, with DEF " ++ target(t) ++ ":\n") ++ block(t.sign))
+how(n:N) : Text =
+  "You write code in EXONOMS, a small functional language made for AIs. This is practice: " ++ enc(Dec, n) ++ " short tasks, and this one answer for all of them. A program reads your answer, checks and runs it. Only blocks like these count, everything else in it is lost. Write no explanation.\n\n" ++
+  "DEF practice/name.axc\n<<<\nwhole definitions, each from the beginning of a line\n>>>\nNEW practice/name_test.axc\n<<<\na whole test file\n>>>\n\n"
+example() : Text =
+  "\n# How a test looks\n```\n# axiom.stats: the mean of whole numbers.\nt => axiom.test >Out\nstats => axiom.stats\nmain = t.report(\"stats\", [\n" ++
+  "  t.eq_int(\"two numbers\", stats.mean_of([2, 4]) as I, 3),\n  t.is_true(\"a fraction\", stats.mean_of([1, 2]) == 3 / 2),\n  t.eq_text(\"empty\", (stats.mean_of([]) ? !Empty -> \"refused\" | v -> \"a value\"), \"refused\")])\n```\n" ++
+  "Also in axiom.test: eq_bool, eq_ints, eq_texts, is_false, and nothing more. A module is imported by its dotted name on a line of its own, without a hash.\n"
+question(dir:Text, ts:Seq[Task]) : Seq[N] !Io !Deny @File =
+  old = file(dir ++ "/lessons.md");
+  tb(how(len(ts))) ++ file(dir ++ "/sheet.md") ++ tb(example()) ++
+  (len(old) < 1 ? true -> [] | false -> tb("\n# What you wrote wrong before, and how it is right\n") ++ old) ++
+  tb("\n# The tasks\n") ++ [b | t <- ts, b <- shown(t)]
+code(q:P) : N = (ls = rows(tb(q.out)); l = len(ls) < 1 ? true -> [] | false -> ls[len(ls) - 1]; fold(0, l, (n, b) -> (b >= 48 and b <= 57 ? true -> n * 10 + (b >= 48 ? true -> b - 48 | false -> 0) | false -> n)))
+Asked = {requests:N, in:N, out:N, issue:Text}
+asked(dir:Text, round:Text, url:Text, model:Text, auth:Text, family:Text) : Asked !Io !Deny !Parse !Range !Oob @File @Proc >File =
+  prompt = question(dir, tasks(dir, round));
+  plain = enc(Json, {model: model, messages: [{role: "user", content: txt(prompt)}], max_tokens: 16000, stream: false});
+  # GLM thinks until its answer is cut off (12-29), and our own model for many minutes: both are asked to answer at once.
+  n = len(plain);
+  quiet = r.contains(tb(url), tb("api.z.ai")) ? true -> ",\"thinking\":{\"type\":\"disabled\"}}" | false -> (r.contains(tb(url), tb("127.0.0.1")) ? true -> ",\"chat_template_kwargs\":{\"enable_thinking\":false}}" | false -> "}");
+  body = n > 1 ? true -> slice(plain, 0, n - 1) ++ quiet | false -> plain;
+  a = sh(["curl", "-sS", "-m", (r.contains(tb(url), tb("127.0.0.1")) ? true -> "900" | false -> "400"), "--max-filesize", "4194304", "-H", "Content-Type: application/json", "-H", "@" ++ auth, "--data-binary", "@-", "-w", "\n%{http_code}", url ++ "/chat/completions"], body);
+  k = code(a);
+  ps = split(a.out, '\n');
+  js = join(slice(ps, 0, (len(ps) > 0 ? true -> len(ps) - 1 | false -> 0)), "\n");
+  says = k != 200 ? true -> "" | false -> (dec(Json[{choices:Seq[{message:{content:Text}}]}], js) ? !_ -> "" | v -> (len(v.choices) < 1 ? true -> "" | false -> v.choices[0].message.content));
+  used = dec(Json[{usage:{prompt_tokens:N, completion_tokens:N}}], js) ? !_ -> (k == 200 ? true -> {prompt_tokens: len(prompt) // 3, completion_tokens: 1000} | false -> {prompt_tokens: 0, completion_tokens: 0}) | v -> v.usage;
+  w = >File[dir ++ "/answer.txt"] says;
+  {requests: (k == 200 ? true -> 1 | false -> 0), in: used.prompt_tokens, out: used.completion_tokens,
+   issue: (k != 200 ? true -> r.issue(k, tb(a.out), family == "gemini", false) ++ " HTTP " ++ enc(Dec, k) | false -> (says == "" ? true -> "empty" | false -> "none"))}
+ask(dir:Text, round:Text, url:Text, model:Text, auth:Text, family:Text) =
+  a = asked(dir, round, url, model, auth, family);
+  >Out "requests " ++ enc(Dec, a.requests) ++ "\nin " ++ enc(Dec, a.in) ++ "\nout " ++ enc(Dec, a.out) ++ "\nissue " ++ a.issue ++ "\n"
+
+# ============================================================== judging
+tool(dir:Text, seconds:Text, name:Text, args:Seq[Text], input:Text) : P !Io !Deny !Parse @Proc =
+  sh(["-C", dir ++ "/w", "timeout", "-k", "5", seconds, "qemu-aarch64", dir ++ "/tools/" ++ name] ++ args, input)
+# The checker and the compiler do not follow a link in a module root, and in a work session axiom is one.
+real(f:Text) : Text !Io !Deny !Parse !Range @Proc = txt([b | b <- tb(sh(["readlink", "-f", f], "").out), b != 10])
+roots(dir:Text) : Seq[Text] !Io !Deny !Parse !Range @Proc = ["--path=" ++ real(dir ++ "/axiom") ++ "/compiler/modules", "--path=" ++ dir ++ "/w"]
+said(q:P) : Seq[N] = tb(q.out) ++ tb(q.err)
+# A file with what the company's program puts right by itself in real work too: small slips in form
+# and the hashes of modules. ok, or what the checker still says about it.
+Seen = {ok:B, code:Seq[Seq[N]], says:Seq[N]}
+look(dir:Text, f:Text, ls:Seq[Seq[N]]) : Seen !Io !Deny !Parse !Range @Proc >File =
+  >File[dir ++ "/w/" ++ f] txt(r.text(ls));
+  c = tool(dir, "120", "axcheck", roots(dir) ++ [f], "");
+  {ok: c.exit == 0, code: ls, says: (c.exit == 0 ? true -> [] | false -> said(c))}
+mend(dir:Text, f:Text, s:Seen, n:N) : Seen !Io !Deny !Parse !Range !Bound @Proc >File =
+  n == 0 or s.ok ? true -> s | false ->
+  (hs = r.rightheader(s.says);
+   new = len(hs) > 0 ? true -> r.withheader(s.code, hs) | false -> (r.contains(s.says, tb("slice takes 3 argument")) ? true -> r.sliced(s.code) | false -> r.mended(s.code));
+   r.text(new) == r.text(s.code) ? true -> s | false ->
+   (v = look(dir, f, new);
+    better = v.ok or r.errorline(v.says, tb(f)) >= r.errorline(s.says, tb(f));
+    not better ? true -> s | false -> (n ? 0 -> v | m -> mend(dir, f, v, m - 1))))
+Verdict = {id:Text, step:Text, lesson:Seq[N]}
+ending() : Text = "main = >Out join([(got()[i] == want()[i] ? true -> \"ok\" | false -> \"no\") | i <- 0..len(want()) - 1], \"\\n\") ++ \"\\n\"\n"
+# The whole solution stands next to the refused line: its helpers are half of what there is to learn.
+fault(t:Task, f:Text, s:Seen) : Verdict = {id: t.id, step: "refused", lesson: p.against(tb(f), r.text(s.code), s.says, [l | l <- t.answer, len(l) > 0, not begins(l, "#")])}
+judgecode(dir:Text, t:Task, ls:Seq[Seq[N]]) : Verdict !Io !Deny !Parse !Range !Bound @Proc >File =
+  f = t.id ++ ".axc";
+  whole = c -> r.define(r.define(t.has, c).out, t.check ++ r.lines(tb(ending()))).out;
+  s = mend(dir, f, look(dir, f, whole(ls)), 4);
+  not s.ok ? true -> fault(t, f, s) | false ->
+  (b = tool(dir, "120", "axs1", [], join(roots(dir), "\n") ++ "\n" ++ f ++ "\nx.out\n");
+   b.exit != 0 ? true -> {id: t.id, step: "not built", lesson: []} | false ->
+   (m = sh(["chmod", "0755", dir ++ "/w/x.out"], "");
+    x = sh(["-C", dir ++ "/w", "timeout", "-k", "5", "30", "qemu-aarch64", "./x.out"], "");
+    os = rows(tb(x.out));
+    {id: t.id, step: (x.exit == 0 and len(os) > 0 and len([1 | o <- os, o != tb("ok")]) == 0 ? true -> "right" | false -> "wrong result"), lesson: []}))
+# A test is good when it passes on the module and fails on the wrong one.
+judgetest(dir:Text, t:Task, ls:Seq[Seq[N]]) : Verdict !Io !Deny !Parse !Range !Bound @Proc >File =
+  f = t.id ++ "_test.axc";
+  home = dir ++ "/w/" ++ txt([(b == 46 ? true -> 47 | false -> b) | b <- tb(t.module)]) ++ ".axc";
+  d = sh(["mkdir", "-p", dir ++ "/w/practice"], "");
+  >File[home] txt(r.text(t.has));
+  s = mend(dir, f, look(dir, f, r.unpinned(ls)), 5);
+  run = () -> tool(dir, "180", "axiom-test", ["--root=" ++ real(dir ++ "/axiom"), "--axs=" ++ dir ++ "/tools/axs1", "--axcheck=" ++ dir ++ "/tools/axcheck", "--timeout=60"] ++ roots(dir) ++ [f], "");
+  not s.ok ? true -> fault(t, f, s) | false ->
+  (good = run();
+   >File[home] txt(r.text(t.bad));
+   z = mend(dir, f, look(dir, f, s.code), 5);
+   wrong = run();
+   {id: t.id, step: (good.exit != 0 ? true -> "test fails on right code" | false -> (z.ok and wrong.exit == 0 ? true -> "test passes on wrong code" | false -> "right")), lesson: []})
+judge(dir:Text, t:Task, ls:Seq[Seq[N]]) : Verdict !Io !Deny !Parse !Range !Bound @Proc >File =
+  len(ls) < 1 ? true -> {id: t.id, step: "no answer", lesson: []} | false -> (t.module == "" ? true -> judgecode(dir, t, ls) | false -> judgetest(dir, t, ls))
+# The block of an answer that belongs to a task; of two the last.
+given(ms:Seq[r.Move], t:Task) : Seq[Seq[N]] =
+  bs = [(m.both and len(m.new) > 0 ? true -> m.new | false -> (len(m.new) > 0 ? true -> m.new | false -> m.old)) | m <- ms, m.k == "DEF" or m.k == "NEW" or m.k == "CHANGE", r.contains(m.arg, tb(t.id))];
+  len(bs) < 1 ? true -> [] | false -> bs[len(bs) - 1]
+right(vs:Seq[Verdict]) : N = len([1 | v <- vs, v.step == "right"])
+tell(vs:Seq[Verdict]) = >Out join(["task " ++ v.id ++ " " ++ v.step ++ "\n" | v <- vs], "") ++ "right " ++ enc(Dec, right(vs)) ++ " of " ++ enc(Dec, len(vs)) ++ "\n"
+# How many bytes of lessons a family keeps: they stand in every task it gets.
+most() : N = 1500
+
+# ============================================================== a session's practice
+# work SETTINGS practises before a family's first code task (stage: yes) and puts its lessons in what
+# the model reads; keep SETTINGS takes over the lessons a work session left in out/lessons.txt; table
+# FOLDER counts what practice cost. SETTINGS is a file of "key: value" lines as for relay: user, dir,
+# image, url, model, auth, family, base, in and out (nanodollars a token), scratch, and rounds (the most
+# rounds), pass (how many right end the practice), self (this program), stage.
+#
+# What a family has done stands in BASE/practice/FAMILY: rounds.tsv (time, round, requests, tokens,
+# right, of), lessons.md, and passed. A round the provider refused does not count. After the last round
+# the family goes on to its task either way, so nobody is left without work.
+#
+# The key and the lessons file stay out of the closed container that runs what the model wrote, and a
+# file of the worker folder is only read as the worker's own user and never through a link.
+Work = {user:Text, dir:Text, image:Text, url:Text, model:Text, auth:Text, family:Text, base:Text, pin:N, pout:N, scratch:Text, rounds:N, pass:N, self:Text, stage:B}
+settings(path:Text) : Work !Io !Deny !Parse !Range @File =
+  fs = co.parse(file(path));
+  g = k -> txt(co.get(fs, k));
+  n = k -> co.digits(co.get(fs, k));
+  {user: g("user"), dir: g("dir"), image: g("image"), url: g("url"), model: g("model"), auth: g("auth"), family: g("family"), base: g("base"),
+   pin: n("in"), pout: n("out"), scratch: g("scratch"), rounds: n("rounds"), pass: n("pass"), self: g("self"), stage: g("stage") == "yes"}
+asuser(u:Work, args:Seq[Text], input:Text) : P !Io !Deny !Parse !Range @Proc =
+  u.user == "root" ? true -> sh(args, input) | false ->
+  (uid = txt(co.trim([b | b <- tb(sh(["id", "-u", u.user], "").out), b != 10]));
+   sh(["-C", "/", "runuser", "-u", u.user, "--", "env", "HOME=/var/lib/" ++ u.user, "XDG_RUNTIME_DIR=/run/user/" ++ uid, "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/" ++ uid ++ "/bus"] ++ args, input))
+printable(bs:Seq[N]) : Seq[N] = [b | b <- bs, b == 10 or (b >= 32 and b < 127)]
+# A file of the worker folder, [] when it is not there or a link.
+load(u:Work, name:Text) : Seq[N] !Io !Deny !Parse !Range @Proc =
+  f = u.dir ++ "/" ++ name;
+  asuser(u, ["test", "-L", f], "").exit == 0 ? true -> [] | false -> (q = asuser(u, ["head", "-c", "60000", f], ""); q.exit == 0 ? true -> printable(tb(q.out)) | false -> [])
+save(u:Work, args:Seq[Text], name:Text, bs:Seq[N]) : B !Io !Deny !Parse !Range @Proc = asuser(u, ["tee"] ++ args ++ [u.dir ++ "/" ++ name], txt(bs)).exit == 0
+there(f:Text) : B !Io !Deny !Parse @Proc = sh(["test", "-s", f], "").exit == 0
+own(u:Work) : Text = u.base ++ "/practice/" ++ u.family
+known(f:Text) : Seq[N] !Io !Deny !Parse @File @Proc = there(f) ? true -> file(f) | false -> []
+# A state file is replaced in one step: another program never reads half of it.
+put(f:Text, bs:Seq[N]) = (>File[f ++ ".new"] txt(bs); q = sh(["mv", "-f", f ++ ".new", f], ""); q.exit)
+# The task files of one round and the sheet, out of the checkout the session works on. Read by the
+# worker's own user and one by one to its output: a link in the repository gives nothing.
+taskname(l:Seq[N], n:Text) : B = begins(l, "r" ++ n) and len(l) < 40 and len([1 | b <- l, not (b >= 97 and b <= 122 or b >= 48 and b <= 57 or b == 95 or b == 46)]) == 0
+leaf(l:Seq[N]) : Seq[N] = (ks = [i | i <- 0..len(l) - 1, l[i] == 47]; len(ks) < 1 ? true -> l | false -> slice(l, ks[len(ks) - 1] + 1, len(l)))
+outof(u:Work, name:Text) : Seq[N] !Io !Deny !Parse !Range @Proc = printable(tb(asuser(u, ["tar", "-xzOf", u.dir ++ "/in/axiom.tar.gz", name], "").out))
+fetched(u:Work, d:Text, n:Text) : N !Io !Deny !Parse !Range @Proc >File =
+  all = rows(tb(asuser(u, ["tar", "-tzf", u.dir ++ "/in/axiom.tar.gz"], "").out));
+  fs = [l | l <- all, r.contains(l, tb("/company/practice/r")), taskname(leaf(l), n)];
+  gone = sh(["rm", "-rf", d], "");
+  made = sh(["mkdir", "-p", d ++ "/tasks"], "");
+  sheets = [l | l <- all, r.contains(l, tb("/docs/ai/SHEET.md"))];
+  >File[d ++ "/sheet.md"] txt(len(sheets) < 1 ? true -> [] | false -> outof(u, txt(sheets[0])));
+  ws = [write(d ++ "/tasks/" ++ txt(leaf(l)), outof(u, txt(l))) | l <- fs];
+  len(ws)
+write(f:Text, bs:Seq[N]) : N !Io !Deny !Parse !Range >File = (>File[f] txt(bs); 1)
+# The round is judged in a closed container: no network, no keys, nothing of the server but this folder.
+judged(u:Work, d:Text, n:Text) : P !Io !Deny !Parse !Range @File @Proc =
+  h = u.dir ++ "/practice";
+  root = u.user == "root" ? true -> u.dir | false -> "/work";
+  a = asuser(u, ["rm", "-rf", h], "");
+  b = asuser(u, ["mkdir", "-p", h ++ "/tasks", h ++ "/w"], "");
+  e = asuser(u, ["ln", "-s", root ++ "/axiom", h ++ "/axiom"], "");
+  f = asuser(u, ["ln", "-s", root ++ "/tools/build", h ++ "/tools"], "");
+  g = asuser(u, ["cp", u.self, h ++ "/practice"], "");
+  ss = [save(u, [], "practice/" ++ x, file(d ++ "/" ++ x)) | x <- ["answer.txt", "lessons.md"] ++ ["tasks/" ++ t | t <- @Dir[d ++ "/tasks"]]];
+  run = ["qemu-aarch64", root ++ "/practice/practice", "judge", root ++ "/practice", n];
+  u.user == "root" ? true -> sh(["timeout", "-k", "5", "600"] ++ run, "") | false ->
+  asuser(u, ["timeout", "-k", "10", "620", "podman", "run", "--rm", "--pull=never", "--label", "exonoms.company=worker-tool", "--network=none", "--cap-drop=ALL",
+    "--security-opt=no-new-privileges", "--user", "0:0", "--read-only", "--tmpfs", "/tmp:rw,size=256m,mode=1777,nosuid,nodev", "--cpus=2", "--cpu-shares=256",
+    "--memory=6g", "--memory-swap=6g", "--pids-limit=1024", "-v", u.dir ++ ":/work:rw", "-w", "/work/practice", "-e", "HOME=/tmp", "--entrypoint", "/usr/bin/timeout", u.image,
+    "-k", "5", "600"] ++ run, "")
+# "right 3 of 4" gives 3, or none when the judge did not get that far.
+rightof(out:Seq[N]) : Seq[N] = [co.digits(ws[1]) | l <- rows(out), begins(l, "right "), ws <- [co.words(l)], len(ws) == 4]
+utc() : Text !Io !Deny !Parse !Range @Proc = txt([b | b <- tb(sh(["date", "-u", "+%Y-%m-%dT%H:%MZ"], "").out), b != 10])
+Cost = {tokens:N, nanos:N}
+train(u:Work, s:Cost, left:N) : Cost !Io !Deny !Parse !Range !Oob @File @Proc >File >Out =
+  o = own(u);
+  done = known(o ++ "/rounds.tsv");
+  k = len(rows(done)) + 1;
+  n = enc(Dec, k);
+  d = u.scratch ++ "/practice";
+  left == 0 or k > u.rounds or there(o ++ "/passed") ? true -> s | false ->
+  (fetched(u, d, n) < 1 ? true -> s | false ->
+   (>Out "status practising EXONOMS, round " ++ n ++ "\n";
+    old = known(o ++ "/lessons.md");
+    >File[d ++ "/lessons.md"] txt(old);
+    a = asked(d, n, u.url, u.model, u.auth, u.family);
+    a.requests == 0 ? true -> (>Out "practice: no answer from the provider (" ++ a.issue ++ "), the round comes another time\n"; s) | false ->
+    (j = judged(u, d, n);
+     v = rightof(tb(j.out));
+     new = load(u, "practice/lessons.new");
+     gone = asuser(u, ["rm", "-rf", u.dir ++ "/practice"], "");
+     t = {tokens: s.tokens + a.in + a.out, nanos: s.nanos + a.in * u.pin + a.out * u.pout};
+     len(v) < 1 ? true -> (>Out "practice: the answers could not be judged, exit " ++ enc(Dec, j.exit) ++ "\n"; t) | false ->
+     (of = len(@Dir[d ++ "/tasks"]);
+      p1 = put(o ++ "/rounds.tsv", done ++ tb(utc() ++ "\t" ++ n ++ "\t1\t" ++ enc(Dec, a.in + a.out) ++ "\t" ++ enc(Dec, v[0]) ++ "\t" ++ enc(Dec, of) ++ "\n"));
+      p2 = len(new) < 1 ? true -> 0 | false -> put(o ++ "/lessons.md", new);
+      >Out "practice round " ++ n ++ ": " ++ enc(Dec, v[0]) ++ " of " ++ enc(Dec, of) ++ " right\n";
+      v[0] >= u.pass ? true -> (p3 = put(o ++ "/passed", tb(utc() ++ "\n")); t) | false -> (left ? 0 -> t | m -> train(u, t, m - 1))))))
+heading() : Text = "What your model family wrote wrong in EXONOMS before, and how it is right"
+work(u:Work) =
+  made = sh(["mkdir", "-p", own(u)], "");
+  s = u.stage ? true -> train(u, {tokens: 0, nanos: 0}, 9) | false -> {tokens: 0, nanos: 0};
+  ls = known(own(u) ++ "/lessons.md");
+  # The relay reads the first 4000 bytes of instructions.md, the older way the whole task.
+  mine = load(u, "in/instructions.md");
+  k1 = len(ls) < 1 ? true -> true | false -> save(u, [], "in/instructions.md", slice(mine, 0, least(len(mine), 2300)) ++ tb("\n" ++ heading() ++ ":\n") ++ ls);
+  k2 = len(ls) < 1 ? true -> true | false -> save(u, ["-a"], "in/task.md", tb("\n## " ++ heading() ++ "\n") ++ ls);
+  >Out ((k1 and k2) ? true -> "" | false -> "practice: the lessons could not be put in the task\n") ++ "tokens " ++ enc(Dec, s.tokens) ++ "\nnanos " ++ enc(Dec, s.nanos) ++ "\n"
+least(a:N, b:N) : N = a < b ? true -> a | false -> b
+keep(u:Work) =
+  new = load(u, "out/lessons.txt");
+  made = sh(["mkdir", "-p", own(u)], "");
+  f = own(u) ++ "/lessons.md";
+  >Out (len(new) < 1 ? true -> "" | false -> (k = put(f, p.learned(known(f), [new], most())); "practice: lessons of this session kept\n"))
+column(ls:Seq[Seq[N]], i:N) : Seq[N] = [co.digits(ws[i]) | l <- ls, ws <- [co.words([(b == 9 ? true -> 32 | false -> b) | b <- l])], i < len(ws)]
+tableline(folder:Text, name:Text) : Text !Io !Deny !Parse !Range @File @Proc =
+  fam = txt([b | b <- tb(name), b != 47]);
+  ls = rows(known(folder ++ "/" ++ fam ++ "/rounds.tsv"));
+  fam ++ ": " ++ enc(Dec, sum(column(ls, 2))) ++ " requests, " ++ enc(Dec, sum(column(ls, 3))) ++ " tokens, right of 4 in each round: " ++ join([enc(Dec, v) | v <- column(ls, 4)], ", ") ++
+    (there(folder ++ "/" ++ fam ++ "/passed") ? true -> ", passed" | false -> ", not passed") ++ "\n"
+
+main =
+  a = program_args();
+  need len(a) >= 2 !Usage;
+  dir = a[1];
+  a[0] == "ask" and len(a) == 7 ? true -> ask(dir, a[2], a[3], a[4], a[5], a[6]) | false ->
+  (a[0] == "learn" and len(a) == 3 ? true -> >Out txt(p.learned(file(a[1]), [file(a[2])], most())) | false ->
+   (a[0] == "work" ? true -> work(settings(a[1])) | false ->
+   (a[0] == "keep" ? true -> keep(settings(a[1])) | false ->
+   (a[0] == "table" ? true -> >Out join([tableline(a[1], f) | f <- sort(f -> f, [f | f <- @Dir[a[1]]])], "") | false ->
+   (a[0] == "self" ? true ->
+    (ts = tasks(dir, "");
+     vs = [judge(dir, t, t.answer) | t <- ts];
+     tell(vs);
+     need right(vs) == len(ts) and len(ts) > 0 !WrongSolution;
+     >Out "") | false ->
+   (need a[0] == "judge" and len(a) == 3 !Usage;
+    ms = r.moves(r.single(file(dir ++ "/answer.txt")));
+    vs = [judge(dir, t, given(ms, t)) | t <- tasks(dir, a[2])];
+    >File[dir ++ "/lessons.new"] txt(p.learned(file(dir ++ "/lessons.md"), [v.lesson | v <- vs, len(v.lesson) > 0], most()));
+    tell(vs)))))))

@@ -1,0 +1,7 @@
+#task Write `shown`: every number of xs as a text, in the same order, but "-" for a 0 and "9+" for a number above 9.
+#sign shown(xs:Seq[N]) : Seq[Text]
+#answer
+shown(xs:Seq[N]) : Seq[Text] = [(x == 0 ? true -> "-" | false -> (x > 9 ? true -> "9+" | false -> enc(Dec, x))) | x <- xs]
+#check
+got() = [join(shown([3, 0, 9, 10]), " "), join(shown([]), " ")]
+want() = ["3 - 9 9+", ""]

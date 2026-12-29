@@ -1,0 +1,15 @@
+#task Write a test for the module practice.clamp, with at least three checks: a number between the limits, one below and one above.
+#module practice.clamp
+# practice.clamp: a number held between two limits.
+export clamp(n:N, low:N, high:N) : N = n < low ? true -> low | false -> (n > high ? true -> high | false -> n)
+#bad
+# practice.clamp: a number held between two limits.
+export clamp(n:N, low:N, high:N) : N = n > high ? true -> high | false -> n
+#answer
+# practice.clamp: inside, below and above the limits.
+t => axiom.test >Out
+c => practice.clamp
+main = t.report("practice.clamp", [
+  t.eq_int("between", c.clamp(5, 2, 8), 5),
+  t.eq_int("below", c.clamp(1, 2, 8), 2),
+  t.eq_int("above", c.clamp(9, 2, 8), 8)])

@@ -1,0 +1,23 @@
+# exonoms.practice: a lesson of a refused line, and which lessons a model family keeps.
+t => axiom.test#fffa9012b3381fdb >Out
+p => exonoms.practice#e5319072c9a6c0b5
+
+tb(s:Text) = enc(Utf8, s)
+txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
+wrong() = tb("# a file\none(x:N) : N = x\nhalf(n:N) : N =\n  m = n / 2;\n  m\n")
+good() = tb("# a file\none(x:N) : N = x\n# note\nhalf(n:N) : N =\n  # whole\n  n // 2\nlast() = 1\n")
+says(n:N, what:Text) = tb("a/x.axc: line " ++ enc(Dec, n) ++ ":3: " ++ what ++ "\n  fix: something\n")
+one() = p.lesson(tb("a/x.axc"), wrong(), says(4, "m must be N, got Q"), good())
+made(line:Text, what:Text) = p.note(tb(line), tb(what), [tb("r = 1")])
+kept(old:Seq[N], new:Seq[Seq[N]], n:N) = txt(p.learned(old, new, n))
+main = t.report("exonoms.practice", [
+  t.eq_text("the refused line, the reason and the right definition", txt(one()), "- refused: m = n / 2;\n  because: m must be N, got Q\n  right:\n    half(n:N) : N =\n      n // 2\n"),
+  t.eq_text("a definition that is not in the right file", txt(p.lesson(tb("a/x.axc"), wrong(), says(4, "no"), tb("other() = 1\n"))), ""),
+  t.eq_text("a message about another file", txt(p.lesson(tb("b.axc"), wrong(), says(4, "no"), good())), ""),
+  t.eq_text("a line that is not there", txt(p.lesson(tb("a/x.axc"), wrong(), says(40, "no"), good())), ""),
+  t.eq_text("the right lines given by the caller", txt(p.against(tb("a/x.axc"), wrong(), says(2, "why"), [tb("k() = 1")])), "- refused: one(x:N) : N = x\n  because: why\n  right:\n    k() = 1\n"),
+  t.eq_text("the newest first", kept(made("a", "x"), [made("b", "y")], 900), txt(made("b", "y") ++ made("a", "x"))),
+  t.eq_text("one lesson of a kind", kept(made("a", "unknown name 'q' at 3"), [made("b", "unknown name 'zz' at 14")], 900), txt(made("b", "unknown name 'zz' at 14"))),
+  t.eq_text("no more than fits, never a half one", kept(made("a", "x"), [made("b", "y")], len(made("a", "x")) + 5), txt(made("b", "y"))),
+  t.eq_text("nothing learned yet", kept([], [], 900), ""),
+  t.eq_text("strange bytes do not come through", txt(p.note([7, 97, 200], tb("w"), [[9, 98]])), "- refused: ?a?\n  because: w\n  right:\n    ?b\n")])
