@@ -37,3 +37,10 @@ $(ROOT)/tools/check/ui_lab.axc: $(UI)/counter.axc $(UI)/lab.axc $(UI)/regression
 .PHONY: native
 native:
 	cd $(ROOT) && python3 tools/check/native_adapter.py
+
+# AXIOM replacement for compiler/tests/run_tests.py. compiler/axc.py is the transitional
+# .axc -> .axiom compile step; the runner itself is AXIOM and runs on the host.
+LEGACY := $(foreach n,step1 step2 deep step3 run_tests,$(ROOT)/compiler/tests/$(n).axiom)
+.PHONY: compiler-tests
+compiler-tests: $(HOST) $(LEGACY)
+	cd $(ROOT) && timeout 300 $(HOST) compiler/tests/run_tests.axiom
