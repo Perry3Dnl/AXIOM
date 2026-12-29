@@ -112,7 +112,13 @@ export async function loadAxiom(bytes, write, device = noDevice, files = noFiles
 }
 
 // A program with main: run it to the end and resolve to its exit code.
+// The app buffer is set before run so native_load and native_store work in programs run from the
+// command line (axiom-test --wasm and run.mjs), as in UI apps. Without a setup the buffer has 0
+// words and every native_load/native_store fails (exit 1). 4x4 is the smallest frame; 16 words
+// (128 bytes) is enough for a test probe, and an index past 16 still fails as on Android.
+export const runSetup = { width: 4, height: 4, words: 16 };
 export async function runAxiom(bytes, write, files = noFiles) {
   const m = await loadAxiom(bytes, write, noDevice, files);
+  m.exports.setup(runSetup.width, runSetup.height, runSetup.words);
   return m.enter('run') ?? 0;
 }

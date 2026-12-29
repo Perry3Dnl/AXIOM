@@ -1,0 +1,9 @@
+# native_load and native_store use the app buffer that the host sets before run with setup(4, 4, 16)
+# (web/wasm/axiom-wasm.mjs). The buffer shares memory with the value stack in a module without a
+# UI, so the test writes word 2 (past the call arguments in words 0 and 1) and reads it back
+# before any later call. Runs only under the WebAssembly target: tools/test/wasm is passed to
+# `axiom-test --wasm`, because axs refuses app calls for native ARM64 builds.
+main =
+  z = native_store(2, 42);
+  >Out enc(Dec, native_load(2)) ++ "\n"
+#> 42
