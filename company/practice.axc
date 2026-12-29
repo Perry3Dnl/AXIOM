@@ -76,14 +76,24 @@ question(dir:Text, ts:Seq[Task]) : Seq[N] !Io !Deny @File =
   tb("\n# The tasks\n") ++ [b | t <- ts, b <- shown(t)]
 code(q:P) : N = (ls = rows(tb(q.out)); l = len(ls) < 1 ? true -> [] | false -> ls[len(ls) - 1]; fold(0, l, (n, b) -> (b >= 48 and b <= 57 ? true -> n * 10 + (b >= 48 ? true -> b - 48 | false -> 0) | false -> n)))
 Asked = {requests:N, in:N, out:N, issue:Text}
-asked(dir:Text, round:Text, url:Text, model:Text, auth:Text, family:Text) : Asked !Io !Deny !Parse !Range !Oob @File @Proc >File =
+# A busy provider or a full minute is waited out, as in a work session (exonoms.relay pause).
+Try = {p:P, n:N, end:B}
+post(dir:Text, url:Text, auth:Text, body:Text) : P !Io !Deny !Parse @Proc =
+  sh(["curl", "-sS", "--dump-header", dir ++ "/headers", "-m", (r.contains(tb(url), tb("127.0.0.1")) ? true -> "900" | false -> "400"), "--max-filesize", "4194304", "-H", "Content-Type: application/json", "-H", "@" ++ auth, "--data-binary", "@-", "-w", "\n%{http_code}", url ++ "/chat/completions"], body)
+again(dir:Text, url:Text, auth:Text, body:Text, family:Text, t:Try) : Try !Io !Deny !Parse @File @Proc =
+  k = code(t.p);
+  what = k == 200 ? true -> "none" | false -> r.issue(k, tb(t.p.out), family == "gemini", false);
+  w = k == 200 ? true -> 0 | false -> r.pause(what, k, tb(t.p.out), file(dir ++ "/headers"), t.n);
+  w < 1 ? true -> {p: t.p, n: t.n, end: true} | false -> (z = sh(["sleep", enc(Dec, w)], ""); {p: post(dir, url, auth, body), n: t.n + 1, end: false})
+asked(dir:Text, round:Text, url:Text, model:Text, auth:Text, family:Text) : Asked !Io !Deny !Parse !Range !Oob !Bound @File @Proc >File =
   prompt = question(dir, tasks(dir, round));
   plain = enc(Json, {model: model, messages: [{role: "user", content: txt(prompt)}], max_tokens: 16000, stream: false});
   # GLM thinks until its answer is cut off (12-29), and our own model for many minutes: both are asked to answer at once.
   n = len(plain);
   quiet = r.contains(tb(url), tb("api.z.ai")) ? true -> ",\"thinking\":{\"type\":\"disabled\"}}" | false -> (r.contains(tb(url), tb("127.0.0.1")) ? true -> ",\"chat_template_kwargs\":{\"enable_thinking\":false}}" | false -> "}");
   body = n > 1 ? true -> slice(plain, 0, n - 1) ++ quiet | false -> plain;
-  a = sh(["curl", "-sS", "-m", (r.contains(tb(url), tb("127.0.0.1")) ? true -> "900" | false -> "400"), "--max-filesize", "4194304", "-H", "Content-Type: application/json", "-H", "@" ++ auth, "--data-binary", "@-", "-w", "\n%{http_code}", url ++ "/chat/completions"], body);
+  t = until(t -> t.end, t -> again(dir, url, auth, body, family, t), {p: post(dir, url, auth, body), n: 0, end: false}, 9);
+  a = t.p;
   k = code(a);
   ps = split(a.out, '\n');
   js = join(slice(ps, 0, (len(ps) > 0 ? true -> len(ps) - 1 | false -> 0)), "\n");
@@ -228,7 +238,7 @@ judged(u:Work, d:Text, n:Text) : P !Io !Deny !Parse !Range @File @Proc =
 rightof(out:Seq[N]) : Seq[N] = [co.digits(ws[1]) | l <- rows(out), begins(l, "right "), ws <- [co.words(l)], len(ws) == 4]
 utc() : Text !Io !Deny !Parse !Range @Proc = txt([b | b <- tb(sh(["date", "-u", "+%Y-%m-%dT%H:%MZ"], "").out), b != 10])
 Cost = {tokens:N, nanos:N}
-train(u:Work, s:Cost, left:N) : Cost !Io !Deny !Parse !Range !Oob @File @Proc >File >Out =
+train(u:Work, s:Cost, left:N) : Cost !Io !Deny !Parse !Range !Oob !Bound @File @Proc >File >Out =
   o = own(u);
   done = known(o ++ "/rounds.tsv");
   k = len(rows(done)) + 1;
