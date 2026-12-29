@@ -27,7 +27,7 @@
 # It prints "status PHASE" lines and at the end: spent CENTS, tokens N, requests N, looks N, changes N,
 # failed N, issue WORD, detail TEXT, exit N. The result is dir/out/result.txt, as every worker writes it.
 c => exonoms.company#ddc54318ba5b95c0
-r => exonoms.relay#8d26d51ac7d4df83
+r => exonoms.relay#86a7c4195f307d50
 
 tb(t:Text) = enc(Utf8, t)
 txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
@@ -144,15 +144,24 @@ write(u:Run, f:Seq[N], bs:Seq[N]) : B !Io !Deny !Parse !Range @Proc =
 oops(m:Made, v:r.Move, why:Seq[N]) : Made = {files: m.files, bad: m.bad ++ tb(v.k ++ " ") ++ v.arg ++ tb(" was not done: ") ++ why ++ [10]}
 # A model that wants another check easily breaks the ones all tests stand on.
 testing() : Seq[N] = tb("compiler/modules/axiom/test.axc")
-edit(u:Run, m:Made, v:r.Move) : Made !Io !Deny !Parse !Range @Proc =
-  f = clean(upto(v.arg, 58));
-  len(f) < 1 ? true -> oops(m, v, tb("give a path inside the working copy, such as core/x.axc")) | false ->
+# Where a file goes: "axiom/x.axc" is short for its place among the modules or tests, and the path of
+# the example stands for the one file the task is about.
+place(f:Seq[N], home:Seq[N]) : Seq[N] =
+  begins(f, "axiom/") ? true -> tb(istest(f) ? true -> "compiler/tests/" | false -> "compiler/modules/") ++ f | false ->
+  (f == tb("path/file.axc") ? true -> home | false -> (begins(f, "path/") ? true -> [] | false -> f))
+# The one module or program the session has looked at, or [] when there are none or more.
+homeof(vs:Seq[View]) : Seq[N] =
+  fs = [v.file | v <- vs, finishes(v.file, ".axc"), not istest(v.file)];
+  len(fs) > 0 and len([1 | f <- fs, f != fs[0]]) == 0 ? true -> fs[0] | false -> []
+edit(u:Run, m:Made, v:r.Move, home:Seq[N]) : Made !Io !Deny !Parse !Range @Proc =
+  f = place(clean(upto(v.arg, 58)), home);
+  len(f) < 1 ? true -> oops(m, v, tb("give the path of a real file in the working copy, not the path/file.axc of the example")) | false ->
   (f == testing() and not r.contains(load(u, "in/brief.md"), tb("axiom.test")) and not r.contains(load(u, "in/brief.md"), testing()) ? true -> oops(m, v, tb("the checks every test uses stay as they are; the task is not about them. Use the ones that are there")) | false ->
    (not v.shut ? true -> oops(m, v, tb("its block has no <<< or no >>>" ++ "; it may have been cut off, give a shorter one")) | false ->
    (len([1 | e <- other(), finishes(f, e)]) > 0 and v.k != "CHANGE" ? true -> oops(m, v, tb("code is written only in EXONOMS (.axc)")) | false ->
     (old = r.lines(text(u, f));
      none = len(old) < 2;
-     e = v.k == "NEW" ? true -> {ok: true, out: v.new, why: ([] : Seq[N])} | false ->
+     e = v.k == "NEW" ? true -> {ok: true, out: r.headed(v.new), why: ([] : Seq[N])} | false ->
        (v.k == "DEF" ? true -> r.define(old, v.new) | false ->
         (none ? true -> {ok: false, out: old, why: tb("there is no such file")} | false -> r.patch(old, v.old, v.new, v.both)));
      not e.ok ? true -> oops(m, v, e.why) | false ->
@@ -196,6 +205,23 @@ tidy(u:Run, f:Seq[N]) : B !Io !Deny !Parse !Range !Bound @Proc =
     b = look(u, f);
     n = r.errorline(b.says, f);
     b.ok or n == 0 or n > r.errorline(a.says, f) or not r.contains(b.says, tb(": expected ")) ? true -> true | false -> (back = write(u, f, old); false)))
+# A step with the name of a definition gets another name, and a call gets its module. A module by itself passes with it, so the
+# error can also come up in a test, about a module the change holds too.
+Spot = {f:Seq[N], n:N}
+spots(says:Seq[N], f:Seq[N], fs:Seq[Seq[N]]) : Seq[Spot] =
+  [s | s <- [{f: f, n: r.errorline(says, f)}], s.n > 0] ++
+  [{f: g, n: n} | g <- fs, g != f, begins(g, "compiler/modules/"), p <- [slice(g, 17, len(g))],
+    i <- 0..len(says) - 1, says[i] == at0(p), slice(says, i, i + len(p)) == p, n <- [r.errorline(slice(says, i, len(says)), p)], n > 0]
+at0(bs:Seq[N]) : N = len(bs) < 1 ? true -> 0 | false -> bs[0]
+unhid(u:Run, f:Seq[N], fs:Seq[Seq[N]], k:N) : B !Io !Deny !Parse !Range !Bound @Proc =
+  a = look(u, f);
+  w = r.hidden(a.says);
+  ss = spots(a.says, f, fs);
+  k == 0 or a.ok or len(ss) < 1 ? true -> false | false ->
+  (s = ss[0];
+   old = r.lines(text(u, s.f));
+   new = len(w) > 0 ? true -> r.unhide(old, s.n, w) | false -> (r.contains(a.says, tb("slice takes 3 argument")) ? true -> r.sliced(old) | false -> r.qualified(a.says, old));
+   new == old ? true -> false | false -> (x = write(u, s.f, r.text(new)); k ? 0 -> true | m -> unhid(u, f, fs, m - 1)))
 # "name axiom.x" and "header x => axiom.x#hash" of a module, or [] when the file is none.
 Id = {name:Seq[N], pin:Seq[N]}
 identity(u:Run, f:Seq[N]) : Seq[Id] !Io !Deny !Parse !Range !Oob @Proc =
@@ -261,7 +287,7 @@ allerrors(u:Run, k:Check) : Seq[N] !Io !Deny !Parse !Range !Bound @Proc =
 Judged = {ok:B, n:N, tests:N, says:Seq[N], first:Seq[N]}
 judge(u:Run) : Judged !Io !Deny !Parse !Range !Oob !Bound @Proc =
   fs = [f | f <- changed(u), finishes(f, ".axc")];
-  mended = [tidy(u, f) | f <- fs, len(text(u, f)) > 0];
+  mended = [[tidy(u, f), unhid(u, f, fs, 6)] | f <- fs, len(text(u, f)) > 0];
   sp = until(s -> len(s.todo) < 1 or len(s.seen) > 60, s -> spread(u, s), {todo: [f | f <- fs, not istest(f)], seen: ([] : Seq[Seq[N]])}, 80);
   now2 = [f | f <- changed(u), finishes(f, ".axc")];
   there = [f | f <- now2, len(text(u, f)) > 0];
@@ -270,7 +296,7 @@ judge(u:Run) : Judged !Io !Deny !Parse !Range !Oob !Bound @Proc =
   ts = good ? true -> [before(u, test(u, f), true) | f <- testsof(u, there)] | false -> [];
   bad0 = [k | k <- cs ++ ts, not k.ok];
   # A test that only repeats the error of the module it uses says nothing new.
-  own = [k | k <- bad0, r.errorline(k.says, k.file) > 0];
+  own = [k | k <- bad0, r.errorline(k.says, k.file) > 0 or not istest(k.file)];
   bad = good or len(own) < 1 ? true -> bad0 | false -> own;
   {ok: len(bad) == 0, n: len(cs), tests: len(ts), first: (len(bad) < 1 ? true -> [] | false -> slice(bad[0].says, 0, 160)),
    says: [b | k <- slice(bad, 0, 4), b <- k.file ++ tb(":\n") ++ middle(allerrors(u, k), 5000) ++ [10]] ++ (len(bad) > 4 ? true -> tb("and " ++ enc(Dec, len(bad) - 4) ++ " more files\n") | false -> [])}
@@ -332,7 +358,10 @@ example() : Seq[N] = tb("\n# How a test looks\n```\n# axiom.stats: the mean of w
   "  t.eq_int(\"two numbers\", stats.mean_of([2, 4]) as I, 3),\n  t.is_true(\"a fraction\", stats.mean_of([1, 2]) == 3 / 2),\n  t.eq_text(\"empty\", (stats.mean_of([]) ? !Empty -> \"refused\" | v -> \"a value\"), \"refused\")])\n```\n" ++
   "Also in axiom.test: eq_bool, eq_ints, eq_texts, is_false, and nothing more: there is no eq_q, so compare two fractions with is_true and ==. A test is one file with one main, such as compiler/tests/axiom/stats_test.axc.\n")
 # Said again at the end of every request, because what stands last is followed best.
-shape() : Text = "\nYour answer is read by a program: only these lines count, everything else in it is lost. Write no headings and no explanation. An answer looks like this:\n\nLOOK axiom.text\nDEF path/file.axc\n<<<\nname(x:N) : N = x + 1\n>>>\nNEW path/name_test.axc\n<<<\nthe whole test\n>>>\nDONE\n<<<\nevidence: 1: what shows it\nreflection: one sentence\nwasted: nothing\npr_title: a short title\n>>>\n"
+shape(home:Seq[N]) : Text =
+  file = len(home) < 1 ? true -> "path/file.axc" | false -> txt(home);
+  test1 = begins(home, "compiler/modules/") ? true -> "compiler/tests/" ++ txt(slice(home, 17, less(len(home), 4))) ++ "_more_test.axc" | false -> "path/name_test.axc";
+  "\nYour answer is read by a program: only these lines count, everything else in it is lost. Write no headings and no explanation. An answer looks like this:\n\nLOOK axiom.text\nDEF " ++ file ++ "\n<<<\nname(x:N) : N = x + 1\n>>>\nNEW " ++ test1 ++ "\n<<<\nthe whole test\n>>>\nDONE\n<<<\nevidence: 1: what shows it\nreflection: one sentence\nwasted: nothing\npr_title: a short title\n>>>\n"
 head(t:Text) : Seq[N] = tb("\n# " ++ t ++ "\n")
 note(ls:Seq[Seq[N]]) : Seq[N] = [b | l <- ls, b <- tb("- ") ++ l ++ [10]]
 diff(u:Run) : Seq[N] !Io !Deny !Parse !Range @Proc =
@@ -352,7 +381,7 @@ prompt(u:Run, fixed:Seq[N], s:State) : Seq[N] !Io !Deny !Parse !Range @Proc =
   (len(s.last) < 1 ? true -> [] | false -> head("What is wrong now") ++ s.last) ++
   tb("\nAnswers left, this one included: " ++ enc(Dec, left) ++ ". " ++
     (left <= 1 ? true -> "This is the last one: finish with DONE if the change is right, or leave it as good as you can, with a NOTE of what is left." | false ->
-     (s.n >= 2 and len(d) < 2 and u.work ? true -> "Nothing is changed yet: make a first change in this answer, the checks tell you what is wrong with it." | false -> "Answer now.")) ++ "\n" ++ shape())
+     (s.n >= 2 and len(d) < 2 and u.work ? true -> "Nothing is changed yet: make a first change in this answer, the checks tell you what is wrong with it." | false -> "Answer now.")) ++ "\n" ++ shape(homeof(s.views)))
 
 # ============================================================== one step: ask, do, check
 held(u:Run) : B !Io !Deny !Parse @File =
@@ -377,7 +406,7 @@ turn(u:Run, fixed:Seq[N], s:State) : State !Io !Deny !Parse !Range !Oob !Bound @
    x = >File[u.scratch ++ "/answer-" ++ enc(Dec, s.n + 1)] txt(a.text);
    ms = r.moves(a.text);
    es = [m | m <- ms, m.k == "DEF" or m.k == "CHANGE" or m.k == "NEW"];
-   made = fold({files: ([] : Seq[Seq[N]]), bad: ([] : Seq[N])}, es, (m, v) -> edit(u, m, v));
+   made = fold({files: ([] : Seq[Seq[N]]), bad: ([] : Seq[N])}, es, (m, v) -> edit(u, m, v, homeof(s.views)));
    qs = slice([m | m <- ms, m.k == "LOOK" or m.k == "READ" or m.k == "FIND" or m.k == "RUN"], 0, 16);
    got = [view(u, m.k, m.arg) | m <- qs];
    # A command may have changed files too: the checks look at the change as it is now.
