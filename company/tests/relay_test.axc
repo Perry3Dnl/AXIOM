@@ -1,6 +1,6 @@
 # exonoms.relay: reading a model's answer, putting its change into a file, and the errors of providers.
 t => axiom.test#fffa9012b3381fdb >Out
-r => exonoms.relay#45f45c392f59c3e5
+r => exonoms.relay#884f213672bbffb2
 
 tb(s:Text) = enc(Utf8, s)
 txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
@@ -85,4 +85,6 @@ main = t.report("exonoms.relay", [
   t.eq_int("busy, with a time to wait", r.pause("rate_limit", 429, tb("{\"code\":\"1305\"}"), tb("Retry-After: 100\n"), 0), 101),
   t.eq_text("a real limit is waited out only when it is short", join([enc(Dec, r.pause("rate_limit", 429, tb("quota"), x.h, x.n)) | x <- [{h: tb("Retry-After: 37\n"), n: 0}, {h: tb("Retry-After: 900\n"), n: 0}, {h: [], n: 0}, {h: [], n: 1}]], " "), "38 0 20 0"),
   t.eq_int("no credit: no waiting", r.pause("credits", 429, tb("busy"), [], 0), 0),
-  t.eq_text("a lost connection once more", enc(Dec, r.pause("transient", 0, [], [], 0)) ++ " " ++ enc(Dec, r.pause("transient", 0, [], [], 1)), "5 0")])
+  t.eq_text("a lost connection once more", enc(Dec, r.pause("transient", 0, [], [], 0)) ++ " " ++ enc(Dec, r.pause("transient", 0, [], [], 1)), "5 0"),
+  t.eq_text("an answer that came twice counts once", txt(r.single(tb("LOOK axiom.text\nNOTE see how split works on a TextLOOK axiom.text\nNOTE see how split works on a Text"))), "LOOK axiom.text\nNOTE see how split works on a Text"),
+  t.eq_text("an answer that came once stays", txt(r.single(tb("LOOK axiom.text\nNOTE see how split works on a Text"))), "LOOK axiom.text\nNOTE see how split works on a Text")])
