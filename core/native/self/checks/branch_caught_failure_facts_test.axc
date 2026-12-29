@@ -1,0 +1,8 @@
+#> line 7:9: index is I and not proven >= 0 (manual 3: needs a fact or as N)
+#>   needs x >= 1; known: nothing about these names; not ruled out: x = 0
+#exit 1
+# A caught failure reaches the join too, without the value arm's fact.
+bad(x:I) =
+  (10 // x ? !Div0 -> 0 | _ -> (need x >= 1 !Range; 0));
+  [1, 2][x - 1]
+main = >Out enc(Dec, bad(0))

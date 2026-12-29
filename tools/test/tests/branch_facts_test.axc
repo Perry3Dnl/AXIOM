@@ -1,0 +1,24 @@
+# Native regression: both arms establish the same bounds and disequality.
+#> left
+#> 18
+#> right
+#> -16
+#> 2 -2
+#exit 1
+checked(flag:B, xs:Seq[I], i:I, d:I) : I !BadIndex !ZeroInput !Io >Out =
+  (flag ? true -> (need i >= 0 and i < len(xs) !BadIndex; need d != 0 !ZeroInput; >Out "left\n")
+        | false -> (need d != 0 !ZeroInput; need i < len(xs) and i >= 0 !BadIndex; >Out "right\n"));
+  xs[i] + 100 // d
+
+# Conflicting facts are useful only inside their respective arms.
+conflict(flag:B, x:I) : I !Range =
+  (flag ? true -> (need x >= 0 !Range; (x + 0) : N)
+        | false -> (need x < 0 !Range; 0));
+  x
+
+main =
+  >Out enc(Dec, checked(true, [-2, 8], 1, 10)) ++ "\n";
+  >Out enc(Dec, checked(false, [-2, 8], 0, -7)) ++ "\n";
+  >Out enc(Dec, conflict(true, 2)) ++ " " ++ enc(Dec, conflict(false, -2)) ++ "\n";
+  checked(false, [-2, 8], -1, 10);
+  >Out "unreachable\n"
