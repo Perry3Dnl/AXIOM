@@ -91,6 +91,11 @@ step(ls:Seq[Seq[N]], s:Walk) : Walk =
     v = w.k == "CHANGE" ? true -> {k: w.k, arg: w.arg, old: slice(body, 0, m), new: slice(body, m + 1, len(body)), shut: e < len(ls), both: m < len(body)} | false ->
       {k: w.k, arg: w.arg, old: ([] : Seq[Seq[N]]), new: body, shut: e < len(ls), both: false};
     {i: (closes(line(ls, e), f) ? true -> e + 1 | false -> e), out: s.out ++ [v]}))
+# Some providers give the whole answer twice, one straight after the other.
+export single(bs:Seq[N]) : Seq[N] =
+  h = len(bs) // 2;
+  a = trim(slice(bs, 0, h));
+  len(bs) > 40 and (a == trim(slice(bs, h, len(bs))) or a == trim(slice(bs, h + 1, len(bs)))) ? true -> a | false -> bs
 export moves(bs:Seq[N]) : Seq[Move] !Bound =
   ls = lines(bs);
   until(s -> s.i >= len(ls), s -> step(ls, s), {i: 0, out: ([] : Seq[Move])}, len(ls) + 1).out
