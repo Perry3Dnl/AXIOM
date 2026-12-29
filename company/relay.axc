@@ -27,7 +27,7 @@
 # It prints "status PHASE" lines and at the end: spent CENTS, tokens N, requests N, looks N, changes N,
 # failed N, issue WORD, detail TEXT, exit N. The result is dir/out/result.txt, as every worker writes it.
 c => exonoms.company#ddc54318ba5b95c0
-r => exonoms.relay#2f3f91329f360141
+r => exonoms.relay#86a7c4195f307d50
 
 tb(t:Text) = enc(Utf8, t)
 txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])

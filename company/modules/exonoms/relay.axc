@@ -248,7 +248,10 @@ cut(bs:Seq[N], s:Cut) : Cut =
    (e = ch == 34 or ch == 39 ? true -> quoted(bs, s.i, ch) | false ->
       (letter(ch) ? true -> first([s.i + k | k <- 0..200, not letter(at(bs, s.i + k))], len(bs)) | false ->
        (len([1 | w <- twos(), slice(bs, s.i, s.i + 2) == tb(w)]) > 0 ? true -> s.i + 2 | false -> s.i + 1));
-    {i: e, gap: e, out: s.out ++ [{gap: slice(bs, s.gap, s.i), s: slice(bs, s.i, e), top: linestart(bs, s.i)}]}))
+    # The arrow may also be written as one sign.
+    sign = slice(bs, s.i, s.i + 3) == [226, 134, 146];
+    e2 = sign ? true -> s.i + 3 | false -> e;
+    {i: e2, gap: e2, out: s.out ++ [{gap: slice(bs, s.gap, s.i), s: (sign ? true -> tb("->") | false -> slice(bs, s.i, e)), top: linestart(bs, s.i)}]}))
 tok(ts:Seq[Tok], i:N) : Tok = i < len(ts) ? true -> ts[i] | false -> {gap: [], s: [], top: true}
 is(ts:Seq[Tok], i:N, w:Text) : B = i < len(ts) and ts[i].s == tb(w)
 was(ts:Seq[Tok], i:N, w:Text) : B = i > 0 and is(ts, i - 1, w)
@@ -283,6 +286,15 @@ shut(os:Seq[Open], s:Seq[N], fresh:B) : N =
 arm(ts:Seq[Tok], i:N, m:Mending) : Mending =
   k = steps(ts, i) ? true -> 1 | false -> (top(m.open).c == 2 and nested(ts, i) ? true -> 2 | false -> 0);
   k == 0 ? true -> m | false -> {open: m.open ++ [{k: k, c: 0}], out: m.out ++ [32, 40], n: m.n + 1}
+# Does the arm that token i stands in end with a bar? Then a ":" in it only names the type of its value.
+barred(ts:Seq[Tok], i:N) : B =
+  fold({d: 0, said: 0}, [i + k | k <- 1..len(ts), i + k < len(ts)], (s, j) ->
+    (s.said > 0 ? true -> s | false ->
+     (t = tok(ts, j);
+      opening(t.s) ? true -> {d: s.d + 1, said: 0} | false ->
+      (s.d > 0 ? true -> {d: (closing(t.s) and s.d > 0 ? true -> s.d - 1 | false -> s.d), said: 0} | false ->
+       (t.s == [124] ? true -> {d: 0, said: 1} | false ->
+        (closing(t.s) or t.s == [59] or t.s == [44] or newdef(t) ? true -> {d: 0, said: 2} | false -> s)))))).said == 1
 mendone(ts:Seq[Tok], m0:Mending, i:N) : Mending =
   t = i < len(ts) ? true -> ts[i] | false -> {gap: [], s: [], top: true};
   fresh = i >= len(ts) or newdef(t);
@@ -293,7 +305,7 @@ mendone(ts:Seq[Tok], m0:Mending, i:N) : Mending =
   next = i + 1 >= len(ts) or newdef(ts[i + 1]);
   # A semicolon behind the last expression of a definition or of parentheses.
   t.s == [59] and (next and top(m.open).k < 3 or i + 1 < len(ts) and closing(ts[i + 1].s)) ? true -> {open: m.open, out: m.out ++ t.gap, n: m.n + 1} | false ->
-  (odd = t.s == [58] and top(m.open).c == 1 and top(m.open).k != 91;
+  (odd = t.s == [58] and top(m.open).c == 1 and top(m.open).k != 91 and not barred(ts, i);
    w = {open: m.open, out: m.out ++ t.gap ++ (odd ? true -> [124] | false -> t.s), n: m.n + (odd ? true -> 1 | false -> 0)};
    opening(t.s) ? true -> {open: w.open ++ [{k: at(t.s, 0), c: 0}], out: w.out, n: w.n} | false ->
    (closing(t.s) ? true -> {open: less1(w.open), out: w.out, n: w.n} | false ->
