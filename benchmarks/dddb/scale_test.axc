@@ -1,0 +1,53 @@
+# Scaling workload source validation, ported from check_scale_source.py.
+# Expected totals are hardcoded from the exact Python oracle (oracle.pair with
+# r=1/2, water_mass=1025, k=1, scale 80,000,000, exactly as
+# check_scale_source.expected computed them). The shared-checker part of that
+# script is axcheck: axiom-test checks this program and the imported scale module
+# with it before compiling, where the script ran sn.Compiler.
+t => axiom.test#fffa9012b3381fdb >Out
+s => dddb.scale#bc5aeb6375e1fdfc
+
+
+
+
+
+
+main = (
+  t1 = s.scale(1,1,7);
+  t4 = s.scale(4,2,7);
+  t9 = s.scale(9,3,7);
+  t27 = s.scale(27,6,8);
+  t.report("dddb.scale", [
+  t.eq_int("scale(1,1,7) fx", t1.fx, -10282272162),
+  t.eq_int("scale(1,1,7) fy", t1.fy, 88290000000),
+  t.eq_int("scale(1,1,7) fz", t1.fz, -20000000),
+  t.eq_int("scale(1,1,7) u", t1.u, 2),
+  t.eq_int("scale(1,1,7) rx", t1.rx, -2),
+  t.eq_int("scale(1,1,7) ry", t1.ry, 0),
+  t.eq_int("scale(1,1,7) rz", t1.rz, -2),
+  t.eq_int("scale(1,1,7) visits", t1.visits, 3),
+  t.eq_int("scale(4,2,7) fx", t4.fx, -71822402962),
+  t.eq_int("scale(4,2,7) fy", t4.fy, 2364210000000),
+  t.eq_int("scale(4,2,7) fz", t4.fz, -60000000),
+  t.eq_int("scale(4,2,7) u", t4.u, 18),
+  t.eq_int("scale(4,2,7) rx", t4.rx, -6),
+  t.eq_int("scale(4,2,7) ry", t4.ry, 0),
+  t.eq_int("scale(4,2,7) rz", t4.rz, -6),
+  t.eq_int("scale(4,2,7) visits", t4.visits, 48),
+  t.eq_int("scale(9,3,7) fx", t9.fx, -174362620962),
+  t.eq_int("scale(9,3,7) fy", t9.fy, 7229970000000),
+  t.eq_int("scale(9,3,7) fz", t9.fz, -100000000),
+  t.eq_int("scale(9,3,7) u", t9.u, 50),
+  t.eq_int("scale(9,3,7) rx", t9.rx, -10),
+  t.eq_int("scale(9,3,7) ry", t9.ry, 0),
+  t.eq_int("scale(9,3,7) rz", t9.rz, -10),
+  t.eq_int("scale(9,3,7) visits", t9.visits, 147),
+  t.eq_int("scale(27,6,8) fx", t27.fx, -543443405762),
+  t.eq_int("scale(27,6,8) fy", t27.fy, 26516430000000),
+  t.eq_int("scale(27,6,8) fz", t27.fz, -220000000),
+  t.eq_int("scale(27,6,8) u", t27.u, 174),
+  t.eq_int("scale(27,6,8) rx", t27.rx, -18),
+  t.eq_int("scale(27,6,8) ry", t27.ry, 0),
+  t.eq_int("scale(27,6,8) rz", t27.rz, -22),
+  t.eq_int("scale(27,6,8) visits", t27.visits, 549)
+]))

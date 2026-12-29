@@ -1,0 +1,8 @@
+# Checker entry for the exact rational DDDB solver source (solver.axc).
+# solver.axc uses exact Q arithmetic, which the native AXIOM compiler does not
+# lower yet, so it is checked by the shared AXIOM checker only. The Python
+# checker run that used to load solver.axc from verify.py is replaced by this
+# check.
+solver => dddb.solver#0ffc552b62d30b32
+
+main = solver.pair({x:0,y:0,z:0},{x:1/2,y:0,z:0},1/2,1025,1).w

@@ -1,6 +1,6 @@
 # DDDB exact droplet mathematics. No role filter is used by contact or force evaluation.
-Vec = {x:Q,y:Q,z:Q}
-Pair = {w:Q,displaced:Q,rep:Vec}
+export Vec = {x:Q,y:Q,z:Q}
+export Pair = {w:Q,displaced:Q,rep:Vec}
 GridPair = {units:Q,rx:Q,ry:Q,rz:Q}
 g() = 981/100
 dt() = 1/100
@@ -11,7 +11,7 @@ mass(rho:Q,volume:Q) : Q = (
 )
 distance2(a:Vec,b:Vec) : Q =
   (a.x-b.x)*(a.x-b.x)+(a.y-b.y)*(a.y-b.y)+(a.z-b.z)*(a.z-b.z)
-pair(a:Vec,b:Vec,r:Q,water_mass:Q,k:Q) : Pair = (
+export pair(a:Vec,b:Vec,r:Q,water_mass:Q,k:Q) : Pair !Div0 !Range = (
   need r > 0 !Range;
   need water_mass > 0 !Range;
   need k >= 0 !Range;
@@ -59,10 +59,10 @@ force_scaled(units:Q,rep:Vec,m:Q,v:Vec) : Vec = (
    z:10000000*rep.z-drag*v.z}
 )
 # Translation-only rigid first step: all packet masses, including the dry payload, enter M.
-rigid_step(force:Vec,total_mass:Q,p:Vec,v:Vec) = (
+rigid_step(total_force:Vec,total_mass:Q,p:Vec,v:Vec) = (
   need total_mass > 0 !Range;
-  next_v = {x:v.x+force.x/(80000000*total_mass)*dt(),
-            y:v.y+force.y/(80000000*total_mass)*dt(),
-            z:v.z+force.z/(80000000*total_mass)*dt()};
+  next_v = {x:v.x+total_force.x/(80000000*total_mass)*dt(),
+            y:v.y+total_force.y/(80000000*total_mass)*dt(),
+            z:v.z+total_force.z/(80000000*total_mass)*dt()};
   {v:next_v,p:{x:p.x+next_v.x*dt(),y:p.y+next_v.y*dt(),z:p.z+next_v.z*dt()}}
 )

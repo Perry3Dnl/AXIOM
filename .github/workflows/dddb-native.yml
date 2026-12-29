@@ -14,19 +14,19 @@ concurrency:
 jobs:
   force-test:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - name: Check native pair math and dynamic branch bounds
-        env:
-          AXIOM_NATIVE_HOST: '1'
-        run: timeout 60 python3 benchmarks/dddb/verify.py
+      - name: Build AXIOM tools
+        run: sh tools/test/build.sh
+      - name: Check exact DDDB solver source with the AXIOM checker
+        run: tools/test/build/axcheck --path=benchmarks benchmarks/dddb/solver_check.axc
+      - name: Exact DDDB oracle, pair and scaling tests in AXIOM
+        run: tools/test/build/axiom-test --timeout=180 --path=benchmarks benchmarks/dddb/oracle_test.axc benchmarks/dddb/pair_test.axc benchmarks/dddb/scale_test.axc
       - name: Native Tier-1 force and rigid-body tests
         env:
           AXIOM_NATIVE_HOST: '1'
         run: timeout 120 python3 benchmarks/dddb/native.py
-      - name: Validate AXIOM source scaling workload (no hand-emitted fallback)
-        run: timeout 60 python3 benchmarks/dddb/check_scale_source.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -54,7 +54,8 @@ solid_force(t:Seq[N],i:N,w:N,s:N) =
 
 # Integer record output, force-only. Equal/opposite water totals are obtained by
 # summing the negative pair contributions; per-water rows are not materialized.
-scale(n:N,w:N,s:N) =
+Scale = {fx:I,fy:I,fz:I,u:I,rx:I,ry:I,rz:I,visits:I}
+export scale(n:N,w:N,s:N) : Scale !Oob !Range =
   need n>=1 !Range;
   need w>=1 !Range;
   need n<=w*w !Range;
