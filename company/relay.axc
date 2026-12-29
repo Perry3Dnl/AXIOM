@@ -27,7 +27,7 @@
 # It prints "status PHASE" lines and at the end: spent CENTS, tokens N, requests N, looks N, changes N,
 # failed N, issue WORD, detail TEXT, exit N. The result is dir/out/result.txt, as every worker writes it.
 c => exonoms.company#ddc54318ba5b95c0
-r => exonoms.relay#1fafc3f7914432b3
+r => exonoms.relay#2f3f91329f360141
 
 tb(t:Text) = enc(Utf8, t)
 txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
@@ -220,7 +220,7 @@ unhid(u:Run, f:Seq[N], fs:Seq[Seq[N]], k:N) : B !Io !Deny !Parse !Range !Bound @
   k == 0 or a.ok or len(ss) < 1 ? true -> false | false ->
   (s = ss[0];
    old = r.lines(text(u, s.f));
-   new = len(w) > 0 ? true -> r.unhide(old, s.n, w) | false -> r.qualified(a.says, old);
+   new = len(w) > 0 ? true -> r.unhide(old, s.n, w) | false -> (r.contains(a.says, tb("slice takes 3 argument")) ? true -> r.sliced(old) | false -> r.qualified(a.says, old));
    new == old ? true -> false | false -> (x = write(u, s.f, r.text(new)); k ? 0 -> true | m -> unhid(u, f, fs, m - 1)))
 # "name axiom.x" and "header x => axiom.x#hash" of a module, or [] when the file is none.
 Id = {name:Seq[N], pin:Seq[N]}

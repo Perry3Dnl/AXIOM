@@ -1,6 +1,6 @@
 # exonoms.relay: reading a model's answer, putting its change into a file, and the errors of providers.
 t => axiom.test#fffa9012b3381fdb >Out
-r => exonoms.relay#1fafc3f7914432b3
+r => exonoms.relay#2f3f91329f360141
 
 tb(s:Text) = enc(Utf8, s)
 txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
@@ -46,6 +46,9 @@ main = t.report("exonoms.relay", [
   t.eq_text("a step with the name of a definition", txt(r.text(r.unhide(r.lines(tb("a() = 1\nb(x:N) : R =\n  a = x;\n  {a: a, c: x.a}\n")), 3, tb("a")))), "a() = 1\nb(x:N) : R =\n  a1 = x;\n  {a: a1, c: x.a}\n"),
   t.eq_text("which step", txt(r.hidden(tb("f: line 8:8: in 'trim': local name 'words' hides the definition 'words'"))), "words"),
   t.eq_text("a call without its module", txt(r.text(r.qualified(tb("x: 'trim' is not defined in this file; it is exported by a header module, so write text.trim\n"), r.lines(tb("main = [trim(a), text.trim(b), trims(c)]\n"))))), "main = [text.trim(a), text.trim(b), trims(c)]\n"),
+  t.eq_text("a bar for or", mend("f(x:N) : B = x == 1 | x == 2 | x == 3\n"), "f(x:N) : B = x == 1 or x == 2 or x == 3\n"),
+  t.eq_text("a bar of a list is no or", mend("f(x:N) : N = len([y == 1 | y <- [1]])\ng(x:N) : B = x > 0 ? true -> x == 1 | false -> x == 2\n"), "f(x:N) : N = len([y == 1 | y <- [1]])\ng(x:N) : B = x > 0 ? true -> x == 1 | false -> x == 2\n"),
+  t.eq_text("a slice to the end", txt(r.text(r.sliced(r.lines(tb("f(t:Text) : Text = slice(t, g(1, 2)) ++ slice(t, 0, 1)\n"))))), "f(t:Text) : Text = slice(t, g(1, 2), len(t)) ++ slice(t, 0, 1)\n"),
   t.is_true("how an error is mended", r.contains(r.mend(tb("line 2:3: index must be an integer, got Q")), tb("//")) and len(r.mend(tb("other"))) == 0),
   t.is_false("loose lines without old lines", r.patch(file(), r.lines(tb("m = 1;")), [], false).ok),
   t.eq_text("definitions that stand there twice become one", txt(r.text(r.define(r.lines(tb("f() = 1\ng() = 2\nf() = 3\n")), r.lines(tb("f() = 4"))).out)), "f() = 4\ng() = 2\n"),
