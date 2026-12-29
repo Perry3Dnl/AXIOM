@@ -1,5 +1,8 @@
 # Segmented prime count to 10^10
 
+The current numbers, with every language and EXONOMS built by axs, are in [../languages](../languages/README.md);
+`sieve_test.axc` checks the counts. The tables below are historical (December 2 to 4, the old engine).
+
 Challenge (PR #15): count primes up to 10^9–10^10 with a **segmented** sieve: a fixed window reused
 across segments, per-prime offsets carried from segment to segment as a second table, memory O(√n).
 Compared with a matched C program. Known values: π(10^9) = 50,847,534, π(10^10) = 455,052,511.
@@ -20,10 +23,9 @@ past the segment). Index 0 (the number 1) is subtracted in segment 0.
   for each base prime, `g` returns the range `o[q]-lo .. hi-lo by p`. The count is the unmarked flags,
   `(hi−lo+1) − sum(t)`. This shape hits the VM's existing fused paths (constant scatter over a range
   into byte storage, byte `sum`).
-- `segbits(n, words)`: the window is `words` 64-bit words. Marks are listed per segment
-  (`[j - lo | q, j <- o[q]..hi by p]`), then `scatter` writes word `shr(b, 6)` with
-  `bor(v, m[band(b, 63)])`; mask 63 is −2^63 (infinite two's complement keeps every word in int64).
-  The count uses a 16-bit population-count table.
+- `segbits(n, words)`: the window is `words` 64-bit words, kept as halves of 32 bits so every value is a plain
+  machine number in axs. Marks are listed per segment (`[j - lo | q, j <- o[q]..hi by p]`), then `scatter`
+  writes half `shr(b, 5)` with `bor(v, m[band(b, 31)])`. The count uses a 16-bit population-count table.
 
 `reference.c` is the same algorithm in C (`bits N WORDS` / `bytes N SPAN`): same base sieve, same
 carried offsets, window reset with a loop/`memset`, `__builtin_popcountll` for the bit window. No wheel,
@@ -53,8 +55,7 @@ mark is interpreted; it is kept as the program that shows why the representation
 
 Before the engine changes (PR #64, byte slots, no native sequence reads): 39.2 s at 10^10, 2.6× C.
 
-The Python driver that produced these numbers was removed (2026-12-24, EXONOMS only); a driver in EXONOMS is still to come;
-`--full --1e10` adds 10^10.
+The Python driver that produced these numbers was removed (2026-12-24, EXONOMS only); `../languages/compare.axc` replaces it.
 
 ## What changed in the engine, and what is left
 
