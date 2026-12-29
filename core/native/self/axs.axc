@@ -126,13 +126,142 @@ last_use(fuel:N, code:Seq[Op], i:N, slot:I) : B =
       o = code[i]; k = o.o;
       k == 21 or (k == 3 and o.a == slot) ? true -> true | false -> (
         (k >= 16 and k <= 19) or k == 22 or k == 31 or
-        ((k == 2 or k == 32 or k == 33 or k == 34 or k == 49) and o.a == slot) or
+        ((k == 2 or k == 32 or k == 33 or k == 34 or k == 49 or k == 90 or k == 91 or k == 93 or k == 94) and o.a == slot) or
         (k == 49 and o.b == slot) ? true -> false | false ->
         last_use(left - 1, code, i + 1, slot))))
 move_load_at(code:Seq[Op], i:N) : Op =
   o = code[i];
-  o.o == 2 and last_use(16, code, i + 1, o.a) ? true -> op(34, o.a, 0) | false -> o
+  o.o == 2 and o.b == 0 and last_use(16, code, i + 1, o.a) ? true -> op(34, o.a, 0) | false -> o
 move_last_uses(code:Seq[Op]) : Seq[Op] = [move_load_at(code, i) | i <- 0..len(code) - 1]
+
+# ============================================================== hand over and give back
+# How a list travels through calls (ARM64). A parameter that its definition only reads, or hands on
+# to a parameter of the same kind, is GIVEN BACK: the definition does not release it, and when it
+# returns the parameter's slot holds the same value as at the call. The caller then need not take a
+# reference of its own for f(xs): it hands its slot's reference over and takes it back after the call.
+# For f(xs ++ [e]) it adds e to xs in place when its slot holds the only reference, hands that over,
+# and drops e again after the call (the list may have moved to a larger block meanwhile). So a list
+# that grows on the way down a recursion and shrinks on the way up is one block of memory: no copy,
+# no clearing. A second reference anywhere (another name, a record, a pending value) makes the count
+# more than 1, and then the list is copied as before.
+# What makes it safe: (1) nothing keeps a given-back parameter beyond the call (heldnodes finds the
+# parameters that may be kept: returned, stored in an object, sliced, called on with an unknown
+# function); (2) while the callee runs, the caller's slots are not read; (3) a definition that
+# catches failures lends nothing, so a failure never lands where a list was handed over.
+# Instructions: 90 LENDARG slot a into the argument b below the top · 91 LENDADD the same with the
+# item that is there added · 92 CALLB (like CALL, the result stays in x0) · 93 TAKE argument b back
+# into slot a · 94 TAKEADD the same without the last item, b = argument + 256 * arguments · 95 DROP
+# argument a of b · 96 push the result · 97 RESERVE an argument's place · 21 RET a = the mask of
+# given-back parameters · LOAD b = 1: of a given-back parameter, never turned into a MOVE.
+
+# The instruction that takes the value which instruction i pushes: 4096 * its index + the values above it
+# on the stack, or -1 when a label, a jump or an unknown instruction comes first.
+usedat(code:Seq[Op], i:N) : I =
+  z = until(z -> z.r != 0 - 2, z -> (
+        z.j >= len(code) ? true -> {j: z.j, d: 0, r: 0 - 1} | false ->
+        (o = code[z.j]; k = o.o;
+         (k >= 16 and k <= 19) or k == 22 or k == 30 or k == 31 or k == 50 or (k >= 70 and k <= 73) ? true ->
+           {j: z.j, d: 0, r: ((k == 17 or k == 18) and z.d == 0 ? true -> 4096 * z.j | false -> 0 - 1)} | false ->
+         (e = (k == 64 or k == 75 or k == 76 ? true -> {p: 0, q: 1} | false -> (k == 74 ? true -> {p: o.a + 1, q: 1} | false -> wpp(o)));
+          e.p > z.d ? true -> {j: z.j, d: 0, r: 4096 * z.j + z.d} | false -> {j: z.j + 1, d: z.d - e.p + e.q, r: 0 - 2}))),
+      {j: i + 1, d: 0, r: 0 - 2}, len(code) + 2);
+  z.r
+# Instructions that only read the value (every operand is released, the answer never is the operand).
+readsonly(k:I) : B = (k >= 4 and k <= 15) or k == 17 or k == 18 or k == 35 or k == 36 or k == 41 or k == 43 or k == 44 or k == 51 or k == 52
+# Where each definition's slots are numbered, and which parameters may be kept.
+HB = {dof:Seq[N], nb:Seq[N], ent:Seq[N], np:Seq[N], try:Seq[B], use:Seq[I], held:Seq[I]}
+# The caller may lend slot s from instruction i to the call at k: the definition catches no failure, the
+# slot is not written or emptied in between, and argument j lies within reach of one load.
+lendok(code:Seq[Op], tries:B, i:N, k:N, j:N) : B =
+  not tries and code[k].b - j <= 31 and
+  len([x | x <- i + 1..k - 1, (code[x].o == 3 or code[x].o == 34), code[x].a == code[i].a]) == 0
+# Where the value of slot LOAD i goes: -2 it is only read, -1 it may be kept, else the slot number
+# (over all definitions) that holds it next.
+flowof(h:HB, code:Seq[Op], i:N) : I =
+  u = h.use[i];
+  u < 0 ? true -> 0 - 1 | false ->
+  (k = (u // 4096) as N; p = u % 4096; x = code[k];
+   readsonly(x.o) or (x.o == 45 and p == 0) ? true -> 0 - 2 | false ->
+   (x.o == 3 ? true -> h.nb[h.dof[k]] + x.a | false ->
+    (x.o == 20 ? true -> argslot(h, code, k, p) | false ->
+     (x.o == 47 and p == 1 and h.use[k] >= 0 ? true ->
+        (k2 = (h.use[k] // 4096) as N; p2 = h.use[k] % 4096;
+         code[k2].o == 20 and lendok(code, h.try[h.dof[i]], i, k2, (code[k2].b - 1 - p2) as N) ? true -> argslot(h, code, k2, p2) | false -> 0 - 1)
+      | false -> 0 - 1))))
+# The slot number of the parameter that the argument with p arguments above it becomes, for the call at k.
+argslot(h:HB, code:Seq[Op], k:N, p:I) : I = h.nb[h.ent[code[k].a as N]] + code[k].b - 1 - p
+hbfacts(c, ds, code:Seq[Op]) : HB =
+  nd = len(ds);
+  dof = [d | d <- 0..nd - 1, k <- 0..len(ds[d].code) - 1];
+  st = scan(0, ds, (a, df) -> a + len(df.code));
+  ns = [len(ds[d].code) < 2 ? true -> 0 | false -> code[(st[d] + 1) as N].b as N | d <- 0..nd - 1];
+  nb = scan(0, ns, (a, x) -> a + x);
+  nlab = fold(0, code, (m, o) -> (o.o == 19 and o.a > m ? true -> o.a | false -> m));
+  ents = scatter([0 | k <- 0..nlab], [d | d <- 0..nd - 1, ds[d].kind == 0], (t, d) -> [ds[d].entry as N], (v, d) -> d);
+  # definitions called in another way than by CALL (as a function value, by the runtime or the platform),
+  # and those with function values of their own inside (other frames, other slot numbers)
+  out0 = ["rt_bigop", "rt_bslow"] ++ uinames() ++ ["ui_pixel"];
+  outside = [bytes(t) | t <- out0];
+  fnv = scatter([0 | d <- 0..nd], [o | o <- code, o.o == 76], (t, o) -> [ents[o.a as N]], (v, o) -> 1);
+  inner = scatter([0 | d <- 0..nd], [k | k <- 0..len(code) - 1, code[k].o == 31], (t, k) -> [dof[k]], (v, k) -> v + 1);
+  tr = scatter([0 | d <- 0..nd], [k | k <- 0..len(code) - 1, code[k].o == 70], (t, k) -> [dof[k]], (v, k) -> 1);
+  unfit = [fnv[d] == 1 or inner[d] > 1 or len([w | w <- outside, w == word(c, ds[d].name)]) > 0 | d <- 0..nd - 1];
+  uses = [o.o == 2 or o.o == 47 ? true -> usedat(code, i) | false -> 0 - 1 | i <- 0..len(code) - 1, o <- [code[i]]];
+  h0 = {dof: dof, nb: nb, ent: ents, np: [df.np | df <- ds], try: [tr[d] == 1 or inner[d] > 1 | d <- 0..nd - 1], use: uses, held: []};
+  fl = [{f: nb[dof[i]] + code[i].a, t: flowof(h0, code, i)} | i <- 0..len(code) - 1, code[i].o == 2];
+  # kept from the start: every slot of the definitions above, values that go somewhere unknown, and
+  # parameters that are written, emptied or checked as numbers on entry
+  start0 = [nb[d] + s | d <- 0..nd - 1, unfit[d], s <- 0..ns[d] - 1] ++ [e.f | e <- fl, e.t == 0 - 1] ++
+           [nb[dof[i]] + code[i].a | i <- 0..len(code) - 1, k <- [code[i].o], k == 34 or k == 32 or k == 33 or (k == 3 and code[i].a < ds[dof[i]].np)];
+  eds = [e | e <- fl, e.t >= 0];
+  hz = scatter([0 | x <- 0..nb[nd]], start0, (t, x) -> [x as N], (v, x) -> 1);
+  z = until(z -> z.n == 0, z ->
+        (more1 = [e.f | e <- eds, z.h[e.t as N] == 1, z.h[e.f as N] == 0];
+         {h: scatter(z.h, more1, (t, x) -> [x as N], (v, x) -> 1), n: len(more1)}), {h: hz, n: 1}, nb[nd] + 2);
+  {dof: dof, nb: nb, ent: ents, np: h0.np, try: h0.try, use: uses, held: z.h}
+given(h:HB, d:N, j:N) : B = j < h.np[d] and j < 40 and h.held[h.nb[d] + j] == 0
+givenmask(h:HB, d:N) : I = fold(0, 0..h.np[d] - 1, (m, j) -> (given(h, d, j) ? true -> m + pow2(j) | false -> m))
+# A loan: slot s of the LOAD at i to argument j of the call at k; m the PUSHEL that adds an item, or -1.
+Loan = {i:N, k:N, j:N, s:I, m:I}
+loanof(h:HB, code:Seq[Op], i:N) : Seq[Loan] =
+  u = h.use[i];
+  code[i].o != 2 or u < 0 or h.try[h.dof[i]] ? true -> [] | false ->
+  (k1 = (u // 4096) as N;
+   add1 = code[k1].o == 47 and u % 4096 == 1;
+   v = (add1 ? true -> h.use[k1] | false -> u);
+   v < 0 ? true -> [] | false ->
+   (k = (v // 4096) as N;
+    code[k].o != 20 ? true -> [] | false ->
+    (j = (code[k].b - 1 - v % 4096) as N;
+     given(h, h.ent[code[k].a as N], j) and lendok(code, false, i, k, j) ?
+       true -> [{i: i, k: k, j: j, s: code[i].a, m: (add1 ? true -> k1 | false -> 0 - 1)}] | false -> [])))
+handback(c, ds, code:Seq[Op]) : Seq[Op] =
+  h = hbfacts(c, ds, code);
+  mask = [givenmask(h, d) | d <- 0..len(ds) - 1];
+  # a slot is lent at most once per call (the second use of the name takes a reference as before)
+  ls0 = [x | i <- 0..len(code) - 1, x <- loanof(h, code, i)];
+  ls = [x | q <- 0..len(ls0) - 1, x <- [ls0[q]], len([y | y <- slice(ls0, (q > 40 ? true -> q - 40 | false -> 0), q), y.k == x.k, y.s == x.s]) == 0];
+  argb = scan(0, code, (a, o) -> (o.o == 20 ? true -> a + o.b | false -> a));
+  lat = scatter([0 | x <- 0..argb[len(code)]], [q | q <- 0..len(ls) - 1], (t, q) -> [(argb[ls[q].k] + ls[q].j) as N], (v, q) -> q + 1);
+  # 1: the LOAD becomes a RESERVE; 2: the LOAD or the PUSHEL goes
+  act = scatter([0 | x <- 0..len(code)], [e | x <- ls, e <- (x.m < 0 ? true -> [{at: x.i, v: 1}] | false -> [{at: x.i, v: 2}, {at: x.m as N, v: 2}])],
+                (t, e) -> [e.at], (v, e) -> e.v);
+  [x | i <- 0..len(code) - 1, act[i] != 2, x <- hbop(h, ls, lat, mask, code[i], h.dof[i], argb[i], act[i])]
+hbop(h:HB, ls:Seq[Loan], lat:Seq[I], mask:Seq[I], o:Op, d:N, ab:I, a:I) : Seq[Op] =
+  a == 1 ? true -> [op(97, 0, 0)] | false ->
+  (o.o == 21 ? true -> [op(21, mask[d], o.b)] | false ->
+  (o.o == 2 and o.a < h.np[d] and given(h, d, o.a as N) ? true -> [op(2, o.a, 1)] | false ->
+  (o.o != 20 or mask[h.ent[o.a as N]] == 0 ? true -> [o] | false ->
+   (g = h.ent[o.a as N];
+    js = [j | j <- 0..o.b - 1, given(h, g, j)];
+    lq = [lat[(ab + j) as N] | j <- js];
+    ln = [{j: js[q], x: ls[(lq[q] - 1) as N]} | q <- 0..len(js) - 1, lq[q] > 0];
+    [op((y.x.m < 0 ? true -> 90 | false -> 91), y.x.s, o.b - y.j) | y <- ln] ++ [op(92, o.a, o.b)] ++
+    [op((y.x.m < 0 ? true -> 93 | false -> 94), y.x.s, y.j + 256 * o.b) | y <- ln] ++
+    [op(95, js[q], o.b) | q <- 0..len(js) - 1, lq[q] == 0] ++ [op(96, 0, 0)]))))
+# Releases the value in x3 when it is an object, keeping the result x0 above the n arguments.
+hbdrop(n:I) = [wd(hx("36000003") + 5 * 32), wd(str(0, 28, 8 * n)), wd(movr(0, 3)), jbl(500), wd(ldr(0, 28, 8 * n))]
+
 
 # ============================================================== parser
 # c = {bs, ts}: the source bytes and tokens. sc: the names in scope, as token indexes; a name's slot is
@@ -2023,9 +2152,9 @@ r_readline() =
 r_divmod() =
   [lab(2300), jcbz(1, 101)] ++ W([hx("9AC10C02"), hx("9B018043"), hx("F100007F"), hx("5400010A"), hx("F100003F"), hx("5400008B"),
    hx("D1000442"), hx("8B010063"), hx("14000003"), hx("91000442"), hx("CB010063"), hx("AA0203E0"), hx("AA0303E1"), ret()])
-# relframe(result, n): release the n slots of the frame x27, keep the result.
+# relframe(result, n, from): release the slots from .. n - 1 of the frame x27, keep the result.
 r_relframe() =
-  [lab(2400)] ++ save3() ++ W([movr(19, 0), movz(20, 0, 0), movr(21, 1)]) ++
+  [lab(2400)] ++ save3() ++ W([movr(19, 0), movr(20, 2), movr(21, 1)]) ++
   [lab(2401), wd(cmpr(20, 21)), jbc(10, 2402), wd(ldrr(0, 27, 20)), jtbz(0, 0, 2403), jbl(500), lab(2403), wd(addi(20, 20, 1)), jb(2401), lab(2402)] ++
   [wd(movr(0, 19))] ++ rest3() ++ [wd(ret())]
 
@@ -2299,9 +2428,11 @@ emit(g, o, i:N) =
       | 18 -> [wd(pop(0)), jcbnz(0, plab(o.a))]
       | 19 -> [lab(plab(o.a))]
       | 20 -> [jbl(plab(o.a)), wd(push(0))]
-      | 21 -> (o.b <= 24 ? true -> [wd(pop(0)), wd(str(0, 28, 0))] ++ [x | k <- 0..o.b - 1, x <- [wd(ldr(0, 27, 8 * k)), wd(skipint()), jbl(500)]] ++
-                                W([ldr(0, 28, 0), movr(28, 27), hx("A8C17BFB"), ret()])
-                 | false -> W([pop(0), movz(1, o.b, 0)]) ++ [jbl(2400)] ++ W([movr(28, 27), hx("A8C17BFB"), ret()]))
+      | 21 -> (from = bitlen(o.a as N);
+               outs = [x | k <- 0..(o.b <= 24 ? true -> o.b | false -> from) - 1, band(shr(o.a, k), 1) == 0, x <- [wd(ldr(0, 27, 8 * k)), wd(skipint()), jbl(500)]];
+               o.b <= 24 ? true -> [wd(pop(0)), wd(str(0, 28, 0))] ++ outs ++ W([ldr(0, 28, 0), movr(28, 27), hx("A8C17BFB"), ret()])
+                 | false -> (from == 0 ? true -> [wd(pop(0))] | false -> [wd(pop(0)), wd(str(0, 28, 0))] ++ outs ++ [wd(ldr(0, 28, 0))]) ++
+                            W([movz(1, o.b, 0), movz(2, from as N, 0)]) ++ [jbl(2400)] ++ W([movr(28, 27), hx("A8C17BFB"), ret()]))
       | 22 -> [wd(movz(0, o.a, 0)), jb(100)]
       | 74 -> W([ldur(0, 28, 0 - 8 * (o.a + 1)), ldur(9, 0, 31), asri(9, 9, 1), hx("D63F0120")]) ++ [wd(push(0))]
       | 75 -> [adrl(10, plab(o.a))] ++ W([lsli(10, 10, 1), push(10)])
@@ -2335,6 +2466,17 @@ emit(g, o, i:N) =
       | 49 -> W([ldr(0, 27, 8 * o.a), ldr(1, 27, 8 * o.b), asri(1, 1, 1), addl3(9, 0, 1), ldur(0, 9, 31)] ++ retain(0) ++ [push(0)])
       | 60 -> W([pop((o.b - 1 - k) as N) | k <- 0..o.b - 1]) ++ primcall(o.a) ++ [wd(push(0))]
       | 62 -> appop(o.a)
+      | 90 -> W([ldr(0, 27, 8 * o.a), stur(0, 28, 0 - 8 * o.b)])
+      | 91 -> W([ldur(1, 28, 0 - 8 * o.b), ldr(0, 27, 8 * o.a), ldur(9, 0, 0 - 1), cmpi(9, 1), bcc(1, 11), str(31, 27, 8 * o.a),
+                 ldur(2, 0, 15), ldur(3, 0, 23), cmpr(2, 3), bcc(10, 8), addl3(9, 0, 2), stur(1, 9, 31), addi(2, 2, 1), stur(2, 0, 15), bra(4),
+                 addi(9, 9, 1), stur(9, 0, 0 - 1)]) ++ [jbl(700), wd(stur(0, 28, 0 - 8 * o.b))]
+      | 92 -> [jbl(plab(o.a))]
+      | 93 -> W([ldr(3, 28, 8 * (o.b % 256)), str(3, 27, 8 * o.a)])
+      | 94 -> W([ldr(9, 27, 8 * o.a), ldr(3, 28, 8 * (o.b % 256)), hx("B5000000") + 7 * 32 + 9, str(3, 27, 8 * o.a), ldur(2, 3, 15), subi(2, 2, 1),
+                 stur(2, 3, 15), addl3(9, 3, 2), ldur(3, 9, 31)]) ++ hbdrop(o.b // 256)
+      | 95 -> [wd(ldr(3, 28, 8 * o.a))] ++ hbdrop(o.b)
+      | 96 -> [wd(push(0))]
+      | 97 -> [wd(addi(28, 28, 8))]
       | _ -> []
 # A definition as a function value: a one-item value [code address] whose code is a small trampoline
 # at label l. CALLV pushed [value, arguments]; the trampoline moves the np arguments down over the value,
@@ -3466,9 +3608,10 @@ compile(bs:Seq[U8], wasm:B, so:B, mk:B, hk:Seq[N], bud:B) =
   mainlab = [df.entry | df <- ds, df.kind == 0, word(c, df.name) == bytes("main")];
   nlab = fold(0, ds, (m, df) -> (df.l > m ? true -> df.l | false -> m));
   len(errs) > 0 ? true -> {ok: false, err: errs[0], out: [], map: enc(Utf8, ""), gl: enc(Utf8, "")} | false ->
-  (moved = move_last_uses(code);
+  (lent = (wasm ? true -> code | false -> handback(c, ds, code));
+   moved = move_last_uses(lent);
    r = (wasm ? true -> {out: wimage(c, ds, moved, (len(mainlab) == 0 ? true -> 0 - 1 | false -> mainlab[0]), ri), map: enc(Utf8, "")}
-                   | false -> image(c, moved, ds, mk, mainlab[0], nlab, ri));
+                   | false -> image(c, moved, ds, mk, mainlab[0], nlab, recinfo(c, moved)));
    {ok: true, err: op(0, 0, 0), out: r.out, map: r.map, gl: (so and len(glpixel(c, ds)) > 0 ? true -> gpu_src(c, ds, code) | false -> enc(Utf8, ""))})
 
 main =

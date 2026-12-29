@@ -1,0 +1,41 @@
+#> 403595294416 135118 128 3129 28 -5920 2024836
+#> 0 1 4 9 16
+#> 0 1 4 9 16
+#> 0 1 4 9 16 5 4 3 2 1
+# Lists handed over to a function and given back (axs.axc, "hand over and give back"): the caller's
+# list must hold the same items after every call, whatever the function did with it on the way.
+# adds on the way down, reads at the bottom: one block of memory
+deep(d:N, xs:Seq[I]) : I = d ? 0 -> fold(0, xs, (a, x) -> a * 3 + x) | m -> deep(m - 1, xs ++ [m])
+# reads the list again after the calls that added to it (every branch of a tree of calls)
+tree(d:N, xs:Seq[I]) : I =
+  d ? 0 -> len(xs) | m -> (a = tree(m - 1, xs ++ [1]); b = tree(m - 1, xs ++ [2]); a + b * 2 + len(xs) + (len(xs) > 0 ? true -> xs[len(xs) - 1] | false -> 0))
+# items that are objects: the dropped item is released, the kept ones stay
+words(d:N, ws:Seq[Text]) : N = d ? 0 -> len(join(ws, "-") ? "" -> [0] | _ -> [1, 2]) | m -> words(m - 1, ws ++ [enc(Dec, m)]) + words(m - 1, ws ++ ["x"])
+# keeps the list (returns it): never given back
+keep(d:N, xs:Seq[I]) : Seq[I] = d ? 0 -> xs | m -> keep(m - 1, xs ++ [m])
+# the same list twice in one call, and the list next to the list with one more
+two(d:N, xs:Seq[I], ys:Seq[I]) : I = d ? 0 -> len(xs) * 100 + len(ys) | m -> two(m - 1, xs ++ [m], ys) + len(xs) * 7 + len(ys)
+# the added item is itself made by a call that borrows the same list
+nest(d:N, xs:Seq[I]) : I = d ? 0 -> len(xs) | m -> nest(m - 1, xs ++ [nest(m - 1, xs ++ [5])]) + len(xs)
+# a failure deep below a list that was handed over, caught above: the list is whole again
+bad(d:N, xs:Seq[I]) : I !Oob = d ? 0 -> xs[len(xs) + 3] | m -> bad(m - 1, xs ++ [m])
+guard(xs:Seq[I]) : I = (bad(3, xs ++ [9]) ? !Oob -> 0 - 1 | v -> v) * 1000 + len(xs)
+over(d:N, xs:Seq[I]) : I = d ? 0 -> guard(xs) | m -> over(m - 1, xs ++ [m]) + guard(xs) + len(xs)
+# more than 24 slots: the long way to release a frame
+wide(lv:N, xs:Seq[I], ys:Seq[I]) : I =
+  a = len(xs); b = a + 1; c = b * 2; d = c + a; e = d + b; f = e + c; g = f + d; h = g + e; i = h + f; j = i + g; k = j + h; l = k + i; m = l + j;
+  n = m + k; o = n + l; p = o + m; q = p + n; r = q + o; s = r + p; t = s + q; u = t + r; v = u + s; w = v + t; x = w + u; y = x + v; z = [y, a];
+  y + len(z) + len(ys) + (lv ? 0 -> 0 | dm -> wide(dm - 1, xs ++ [y % 7], ys))
+say(xs:Seq[I]) : Text = join([enc(Dec, x) | x <- xs], " ")
+main =
+  base1 = [k * k | k <- 0..4];
+  alias1 = base1;
+  r1 = deep(20, base1);
+  r2 = tree(8, base1) + tree(6, []);
+  r3 = words(6, ["a", "b"]);
+  kept = keep(5, base1);
+  r4 = two(9, base1, base1) + two(4, base1, base1 ++ [3]);
+  r5 = nest(6, [1]);
+  r6 = over(5, base1);
+  r7 = wide(16, base1, alias1);
+  >Out say([r1, r2, r3, r4, r5, r6, r7]) ++ "\n" ++ say(base1) ++ "\n" ++ say(alias1) ++ "\n" ++ say(kept) ++ "\n"
