@@ -27,8 +27,8 @@
 # It prints "status PHASE" lines and at the end: spent CENTS, tokens N, requests N, looks N, changes N,
 # failed N, issue WORD, detail TEXT, exit N. The result is dir/out/result.txt, as every worker writes it.
 c => exonoms.company#ddc54318ba5b95c0
-r => exonoms.relay#d082e93c2969f4b6
-pr => exonoms.practice#5715957cd96386f4
+r => exonoms.relay#49cce976bf7b9b1d
+pr => exonoms.practice#5647a38d0434f65f
 
 tb(t:Text) = enc(Utf8, t)
 txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
@@ -457,7 +457,8 @@ turn(u:Run, fixed:Seq[N], s:State) : State !Io !Deny !Parse !Range !Oob !Bound @
    es = [m | m <- ms, m.k == "DEF" or m.k == "CHANGE" or m.k == "NEW"];
    asked2 = [m | m <- es, len(outname(c.trim(m.arg))) < 1 and m.arg != tb("/work/out/result.txt")];
    made = fold({files: ([] : Seq[Seq[N]]), bad: ([] : Seq[N])}, es, (m, v) -> edit(u, m, v, homeof(s.views)));
-   late = due(u, s.past) and len([1 | m <- ms, m.k != "LOOK" and m.k != "READ" and m.k != "FIND" and m.k != "RUN" and m.k != "NOTE"]) < 1 and len(ms) > 0;
+   # The first answer of a session may look: another model may have asked the earlier ones.
+   late = s.n > 0 and due(u, s.past) and len([1 | m <- ms, m.k != "LOOK" and m.k != "READ" and m.k != "FIND" and m.k != "RUN" and m.k != "NOTE"]) < 1 and len(ms) > 0;
    looks = [m | m <- ms, m.k == "LOOK" or m.k == "READ" or m.k == "FIND" or m.k == "RUN"];
    # The same thing asked twice in one answer takes one of the 16 places.
    qs = late ? true -> [] | false -> slice([looks[i] | i <- 0..len(looks) - 1, len([1 | j <- 0..i, j < i, looks[j].k == looks[i].k, looks[j].arg == looks[i].arg]) == 0], 0, 16);
@@ -471,12 +472,13 @@ turn(u:Run, fixed:Seq[N], s:State) : State !Io !Deny !Parse !Range !Oob !Bound @
    ds = [m | m <- ms, m.k == "DONE"];
    # "BLOCKED reason" is only the line from the instructions.
    bs = [m | m <- ms, m.k == "BLOCKED", len(m.arg) > 0, m.arg != tb("reason")];
-   lines = [r.numbered(l) | m <- ds, l <- m.new, len(l) > 0];
+   lines = [x | m <- ds, l <- m.new, len(l) > 0, x <- r.evidences(l)];
+   gaps = len(ds) < 1 ? true -> [] | false -> c.missing(r.conditions(load(u, "in/brief.md")), [slice(l, 10, len(l)) | l <- lines, begins(l, "evidence: ")]);
    code2 = len([f | f <- changed(u), finishes(f, ".axc")]) > 0;
    refusal = len(ds) < 1 ? true -> [] | false ->
      (not j.ok or len(made.bad) > 0 ? true -> tb("DONE does not count yet: the change is not right.\n") | false ->
       (u.work and not code2 ? true -> tb("DONE does not count: there is no EXONOMS code or test in the change.\n") | false ->
-       (evidence(lines) < 1 ? true -> tb("DONE does not count: give it a block with an evidence line for each acceptance condition.\n") | false -> [])));
+       (evidence(lines) < 1 or len(gaps) > 0 ? true -> tb("DONE does not count: it needs an evidence line of its own for each acceptance condition (accept: in the task)" ++ (evidence(lines) < 1 ? true -> "" | false -> "; missing: " ++ join([enc(Dec, g) | g <- gaps], ", ")) ++ ". Give the whole DONE block again, with evidence: 1: ... and evidence: 2: ... on lines of their own. Do first what a missing condition still asks.\n") | false -> [])));
    done = len(ds) > 0 and len(refusal) < 1;
    nothing = len(ms) < 1;
    last = made.bad ++ j.says ++ refusal ++ (late ? true -> tb("Your last answer only asked to look things up again; that was not done. Give a change now.\n") | false -> []) ++ (a.cut ? true -> tb(nothing ? true -> "Your last answer was cut off before any line of it could be used: you thought too long. Give one definition now, also when you are not sure; the checker tells you what is wrong.\n" | false -> "Your last answer was too long and was cut off: give smaller blocks.\n") | false -> []) ++
