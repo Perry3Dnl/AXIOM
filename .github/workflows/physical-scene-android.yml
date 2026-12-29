@@ -1,0 +1,133 @@
+name: AXIOM Droplets (physical scene) on Android
+on:
+  pull_request:
+    paths:
+      - 'ui/apps/physical-scene/**'
+      - 'core/physics/spatial/**'
+      - 'ui/axui/**'
+      - 'core/native/self/axs.axc'
+      - 'compiler/modules/axiom/game/android.axc'
+      - '.github/workflows/physical-scene-android.yml'
+  # Changes come from our own server (docs/CODE_STORE.md): main is copied here after its tests there.
+  push:
+    branches: [main, claude/project-thread-87rwpy]
+    paths:
+      - 'ui/apps/physical-scene/**'
+      - 'core/physics/spatial/**'
+      - 'ui/axui/**'
+      - 'core/native/self/axs.axc'
+      - 'compiler/modules/axiom/game/android.axc'
+      - '.github/workflows/physical-scene-android.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: physical-scene-android-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the native library (axs, through axui --wrap)
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y --no-install-recommends qemu-user
+          echo "pv_build() = $GITHUB_RUN_NUMBER" > build-number.axc
+          sh ui/axui/build.sh --android ui/apps/physical-scene/preview.axc ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so --with build-number.axc --with core/physics/spatial/pressure2d.axc --with core/physics/spatial/physical_scene2d.axc --with core/physics/spatial/adaptive_matter2d.axc --with core/physics/spatial/adaptive_acoustics2d.axc --frame 896x512 --package nl.perry3d.axiom.physicalscene
+          readelf -h -l -d -s ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so > native-elf-audit.txt
+          cat native-elf-audit.txt
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools emulator'
+          log-accepted-android-sdk-licenses: 'false'
+      - name: Install Android tools
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "system-images;android-30;google_apis;x86_64"
+      - name: Package native app without Gradle, Java sources or a dexer
+        run: |
+          keytool -genkeypair -keystore native-ci.jks -storepass android -keypass android -alias ci -keyalg RSA -keysize 2048 -validity 30 -dname CN=AXIOM-CI
+          ui/platforms/android-native/package.sh ui/platforms/android-native/app/src/main/jniLibs/arm64-v8a/libaxiom_native.so axiom-native.apk native-ci.jks ui/apps/physical-scene/AndroidManifest.xml
+          sha256sum axiom-native.apk
+      - name: Boot hosted Android with ARM64 translation
+        env:
+          ANDROID_USER_HOME: ${{ runner.temp }}/axiom-native-android
+          ANDROID_AVD_HOME: ${{ runner.temp }}/axiom-native-android/avd
+        run: |
+          sudo chmod 666 /dev/kvm
+          mkdir -p "$ANDROID_AVD_HOME"
+          avdmanager create avd --name axiom-native --package "system-images;android-30;google_apis;x86_64" --device pixel --path "$ANDROID_AVD_HOME/axiom-native.avd" --force
+          "$ANDROID_HOME/emulator/emulator" -avd axiom-native -no-window -no-audio -no-snapshot -no-boot-anim -gpu software -accel on > native-emulator.log 2>&1 &
+          for i in $(seq 1 90); do
+            if [ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" = "1" ]; then
+              adb shell input keyevent 82
+              adb shell getprop ro.product.cpu.abilist | tee native-abis.txt
+              grep -F arm64-v8a native-abis.txt
+              exit 0
+            fi
+            sleep 2
+          done
+          cat native-emulator.log
+          exit 1
+      - name: Exercise the emitted ARM64 app on Android
+        timeout-minutes: 8
+        run: |
+          adb logcat -c
+          adb install --abi arm64-v8a axiom-native.apk
+          timeout 60 adb shell am start -W -n nl.perry3d.axiom.physicalscene/android.app.NativeActivity || echo 'am start did not complete'
+          sleep 6
+          adb exec-out screencap -p > scene-start.png
+          read X Y < <(adb shell wm size | tail -1 | tr -d '\r' | awk '{split($NF,a,"x"); print a[1],a[2]}')
+          adb shell input swipe $((Y/2)) $((X/3)) $((Y/2)) $((X*2/3)) 600
+          sleep 6
+          adb exec-out screencap -p > scene-after.png
+          adb shell pidof nl.perry3d.axiom.physicalscene
+          adb logcat -d -s axiom:I | grep "presented 3 frames"
+          ! adb logcat -d -s AXIOM:E | grep -q 'native fault'
+      - name: Collect diagnostics
+        if: always()
+        run: |
+          timeout 10 adb logcat -d > native-logcat.txt || true
+          grep -iE 'axiom|linker|dlopen|NativeActivity|FATAL|DEBUG|ANR' native-logcat.txt | tail -200 || true
+          timeout 10 adb exec-out screencap -p > native-final.png || true
+          timeout 10 adb shell dumpsys activity activities > native-activity.txt || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: axiom-physical-scene-android
+          retention-days: 14
+          path: |
+            axiom-native.apk
+            native-*.txt
+            native-*.png
+            native-emulator.log
+            scene-*.png
+  publish:
+    # A direct public download of the exact APK that just passed the emulator checks.
+    needs: native
+    if: github.repository == 'Perry3Dnl/AXIOM' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: axiom-physical-scene-preview
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: axiom-physical-scene-android
+          path: tested
+      - name: Replace the preview release with this run's APK
+        run: |
+          mkdir release
+          cp tested/axiom-native.apk release/AXIOM-Physical-Scene.apk
+          (cd release && sha256sum AXIOM-Physical-Scene.apk > SHA256SUMS.txt)
+          cat > release/NOTES.md <<NOTES
+          AXIOM Droplets, developer preview. Adaptive droplets of matter with a fixed-grid pressure solver, drawn at 896x512, landscape. The rows on screen show the build, the number of droplets and the time of each step. Built by the EXONOMS compiler written in EXONOMS, directly to ARM64 machine code; no app Java or C.
+
+          Install AXIOM-Physical-Scene.apk on an Android 9+ ARM64 phone. Each build has its own throw-away signing key: uninstall "AXIOM Droplets" before installing a newer build.
+
+          Built and checked on the emulator in run ${{ github.run_id }} from commit ${{ github.sha }}.
+          NOTES
+          gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
+          gh release create "$TAG" release/AXIOM-Physical-Scene.apk release/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "${{ github.event.pull_request.head.sha || github.sha }}" --title "AXIOM Droplets preview" --prerelease --notes-file release/NOTES.md

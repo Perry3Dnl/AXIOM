@@ -7,4 +7,4 @@ remaining work are documented in
 
 The previous particle/contact preview is superseded and is retained only in Git
 history. Build the active scene with the source composition in
-`.github/workflows/aam-physical-dynamics.yml`.
+`.github/workflows/physical-scene-android.yml` (axs, no Python).
