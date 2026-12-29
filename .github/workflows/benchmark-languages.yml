@@ -13,7 +13,10 @@ permissions:
 jobs:
   languages:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 120
+    timeout-minutes: 170
+    env:
+      BLOOD_VERSION: 0.0.25
+      BLOOD_SHA256: 68a0dd09f4386ee8a39c4120857e015fc94afa1830ca98341bb7a0fb294b2249
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -30,6 +33,12 @@ jobs:
       - name: Rust
         run: |
           command -v rustc || { curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal; echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"; }
+      - name: Blood (the release archive at a pinned checksum, not its install script)
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/blood.tar.gz" "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-linux-arm64.tar.gz"
+          echo "$BLOOD_SHA256  $RUNNER_TEMP/blood.tar.gz" | sha256sum -c
+          mkdir "$RUNNER_TEMP/blood" && tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP/blood"
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
       - name: Tool versions
         run: |
           cc --version | head -1; rustc --version; go version; java -version; node --version; python3 --version
@@ -37,7 +46,13 @@ jobs:
       - name: Build axs1 and axcheck (bootstraps axs from the seed)
         run: sh tools/test/build.sh
       - run: tools/test/build/axcheck --interface axiom.structured
-      - name: Same-worker comparison
+      - name: Every language and EXONOMS built by axs (compare.axc)
+        shell: bash
+        run: |
+          set -o pipefail
+          sh ui/axui/build.sh --program benchmarks/languages/compare.axc build/compare
+          build/compare --runs=3 --limit=120 languages-axs.json | tee languages-axs.jsonl
+      - name: Python, and EXONOMS built by the old compiler, on the same machine
         shell: bash
         run: |
           set -o pipefail
@@ -49,38 +64,5 @@ jobs:
           path: |
             languages.json
             languages.jsonl
-  # EXONOMS against Blood (with C and Rust as yardsticks), by the runner written in EXONOMS.
-  blood:
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 90
-    env:
-      BLOOD_VERSION: 0.0.25
-      BLOOD_SHA256: 68a0dd09f4386ee8a39c4120857e015fc94afa1830ca98341bb7a0fb294b2249
-    steps:
-      - uses: actions/checkout@v4
-      - name: Rust
-        run: |
-          command -v rustc || { curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal; echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"; }
-      - name: Blood (the release archive at a pinned checksum, not its install script)
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/blood.tar.gz" "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-linux-arm64.tar.gz"
-          echo "$BLOOD_SHA256  $RUNNER_TEMP/blood.tar.gz" | sha256sum -c
-          mkdir "$RUNNER_TEMP/blood" && tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP/blood"
-          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
-      - name: Tool versions
-        run: cc --version | head -1; clang --version | head -1; rustc --version; blood --version; lscpu | head -20
-      - name: Build axs1 and axcheck (bootstraps axs from the seed)
-        run: sh tools/test/build.sh
-      - name: Same-worker comparison (benchmarks/languages/compare.axc)
-        shell: bash
-        run: |
-          set -o pipefail
-          sh ui/axui/build.sh --program benchmarks/languages/compare.axc build/compare
-          build/compare --runs=5 --limit=120 --only=EXONOMS,"EXONOMS + EAM",C,"C (factored)",Rust,Blood languages-blood.json | tee languages-blood.jsonl
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: benchmark-blood
-          path: |
-            languages-blood.json
-            languages-blood.jsonl
+            languages-axs.json
+            languages-axs.jsonl

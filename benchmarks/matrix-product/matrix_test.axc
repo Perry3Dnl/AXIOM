@@ -1,0 +1,8 @@
+vt => axiom.test#fffa9012b3381fdb >Out
+#with benchmarks/matrix-product/solver.axc
+# The full and the factored product against each other and against direct sums (both in solver.axc),
+# and the checksum of the C reference for one size.
+main =
+  vt.report("matrix product",
+    [vt.eq_int("square cases that differ", check(), 0), vt.eq_int("rectangular cases that differ", check_rectangular(), 0),
+     vt.eq_int("full, 64 x 64", ordinary_digest(64, 4, 3), 0 - 226067), vt.eq_int("factored, 64 x 64", adaptive_digest(64, 4, 3), 0 - 226067)])
