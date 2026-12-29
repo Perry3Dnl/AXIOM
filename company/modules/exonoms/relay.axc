@@ -278,7 +278,7 @@ setc(os:Seq[Open], c:N) : Seq[Open] = less1(os) ++ [{k: top(os).k, c: c}]
 shut(os:Seq[Open], s:Seq[N], fresh:B) : N =
   fold({n: 0, go: true}, [os[len(os) - 1 - i] | i <- 0..len(os) - 1], (a, o) ->
     (not a.go or not (o.k == 1 or o.k == 2) ? true -> {n: a.n, go: false} | false ->
-     (closing(s) or fresh or s == [44] or (s == [59] and o.k == 2) or (s == [124] and o.c != 1 and o.c != 9) ? true -> {n: a.n + 1, go: true} | false -> {n: a.n, go: false}))).n
+     (closing(s) or fresh or s == [44] or (s == [59] and o.k == 2) or ((s == [124] or s == [58]) and o.c != 1 and o.c != 9) ? true -> {n: a.n + 1, go: true} | false -> {n: a.n, go: false}))).n
 # The start of an arm at token i: our own parenthesis when it needs one.
 arm(ts:Seq[Tok], i:N, m:Mending) : Mending =
   k = steps(ts, i) ? true -> 1 | false -> (top(m.open).c == 2 and nested(ts, i) ? true -> 2 | false -> 0);
@@ -293,12 +293,13 @@ mendone(ts:Seq[Tok], m0:Mending, i:N) : Mending =
   next = i + 1 >= len(ts) or newdef(ts[i + 1]);
   # A semicolon behind the last expression of a definition or of parentheses.
   t.s == [59] and (next and top(m.open).k < 3 or i + 1 < len(ts) and closing(ts[i + 1].s)) ? true -> {open: m.open, out: m.out ++ t.gap, n: m.n + 1} | false ->
-  (w = {open: m.open, out: m.out ++ t.gap ++ t.s, n: m.n};
+  (odd = t.s == [58] and top(m.open).c == 1 and top(m.open).k != 91;
+   w = {open: m.open, out: m.out ++ t.gap ++ (odd ? true -> [124] | false -> t.s), n: m.n + (odd ? true -> 1 | false -> 0)};
    opening(t.s) ? true -> {open: w.open ++ [{k: at(t.s, 0), c: 0}], out: w.out, n: w.n} | false ->
    (closing(t.s) ? true -> {open: less1(w.open), out: w.out, n: w.n} | false ->
     (t.s == [59] or t.s == [44] ? true -> {open: setc(w.open, 0), out: w.out, n: w.n} | false ->
      (t.s == [63] ? true -> {open: setc(w.open, (is(ts, i + 1, "true") and is(ts, i + 2, "->") ? true -> 1 | false -> 9)), out: w.out, n: w.n} | false ->
-      (t.s == [124] and top(w.open).c == 1 and top(w.open).k != 91 ? true ->
+      ((t.s == [124] or odd) and top(w.open).c == 1 and top(w.open).k != 91 ? true ->
         (v = {open: setc(w.open, 2), out: w.out, n: w.n};
          is(ts, i + 2, "->") ? true -> v | false -> arm(ts, i + 1, {open: v.open, out: v.out ++ tb(" false ->"), n: v.n + 1})) | false ->
        (t.s == tb("->") and (top(w.open).c == 1 or top(w.open).c == 2) and (was(ts, i, "true") or was(ts, i, "false")) ? true -> arm(ts, i + 1, w) | false -> w))))))
@@ -347,6 +348,53 @@ export mended(fl:Seq[Seq[N]]) : Seq[Seq[N]] !Bound =
   m = fold({open: [{k: 0, c: 0}], out: ([] : Seq[N]), n: was0}, 0..len(ts), (m, i) -> mendone(ts, m, i));
   m.n == 0 ? true -> fl | false -> lines(m.out ++ slice(bs, read.gap, len(bs)))
 
+# A test whose header lines are only notes ("# t => axiom.test >Out", copied from an example that has
+# notes above it): those lines as they are meant.
+export headed(fl:Seq[Seq[N]]) : Seq[Seq[N]] =
+  runs = len([1 | l <- fl, name(l) == tb("main")]) > 0;
+  hs = [name(l) | l <- fl, header(l)];
+  [(p = trim(after(l, 1));
+    runs and note(l) and header(p) and len([1 | b <- p, b == 32]) < 5 and len([1 | h <- hs, h == name(p)]) == 0 ? true -> p | false -> l) | l <- fl]
+# A step may not have the name of a definition. The definition that holds line n (from 1) with another
+# name for the step w; the same lines when that definition calls w too.
+inrecord(ts:Seq[Tok], j:N) : B =
+  os = fold(([] : Seq[N]), [t | k <- 0..j, k < j, k < len(ts), t <- [ts[k]]], (s, t) -> (opening(t.s) ? true -> s ++ t.s | false -> (closing(t.s) ? true -> slice(s, 0, (len(s) > 0 ? true -> len(s) - 1 | false -> 0)) | false -> s)));
+  (len(os) > 0 ? true -> os[len(os) - 1] | false -> 0) == 123
+export unhide(fl:Seq[Seq[N]], n:N, w:Seq[N]) : Seq[Seq[N]] !Bound =
+  ds = [i | i <- 0..len(fl) - 1, i < n, len(name(fl[i])) > 0];
+  len(ds) < 1 or len(w) < 1 ? true -> fl | false ->
+  (d = ds[len(ds) - 1]; e = stop(fl, d);
+   bs = text(slice(fl, d, e));
+   read = until(s -> s.i >= len(bs), s -> cut(bs, s), {i: 0, gap: 0, out: ([] : Seq[Tok])}, len(bs) + 1);
+   ts = read.out;
+   calls = len([1 | i <- 0..len(ts) - 1, ts[i].s == w and is(ts, i + 1, "(") and len(tok(ts, i + 1).gap) == 0]) > 0;
+   calls ? true -> fl | false ->
+   (new = [b | i <- 0..len(ts) - 1, b <- (t = ts[i];
+      t.gap ++ t.s ++ (t.s == w and not was(ts, i, ".") and not (is(ts, i + 1, ":") and inrecord(ts, i)) ? true -> [49] | false -> []))];
+    slice(fl, 0, d) ++ lines(new) ++ slice(fl, e, len(fl))))
+# The step's name in "local name 'w' hides the definition", or [].
+export hidden(says:Seq[N]) : Seq[N] =
+  p = tb("local name '");
+  is2 = [i | i <- 0..len(says) - 1, says[i] == 108, slice(says, i, i + len(p)) == p];
+  len(is2) < 1 or not contains(says, tb("hides the definition")) ? true -> [] | false ->
+  (a = is2[0] + len(p); slice(says, a, first([a + k | k <- 0..80, at(says, a + k) == 39], a)))
+
+# "'trim' is not defined in this file; it is exported by a header module, so write text.trim": the
+# checker says what to write, so it is written: every call of that name gets the module in front.
+export qualified(says:Seq[N], fl:Seq[Seq[N]]) : Seq[Seq[N]] !Bound =
+  p = tb("by a header module, so write ");
+  ks = [i | i <- 0..len(says) - 1, says[i] == 98, slice(says, i, i + len(p)) == p];
+  len(ks) < 1 ? true -> fl | false ->
+  (a = ks[0] + len(p);
+   full = slice(says, a, first([a + k | k <- 0..200, not (letter(at(says, a + k)) or at(says, a + k) == 46)], a));
+   dot = first([i | i <- 0..len(full) - 1, full[i] == 46], 0);
+   w = after(full, dot + 1);
+   dot == 0 or len(w) < 1 ? true -> fl | false ->
+   (bs = text(fl);
+    read = until(s -> s.i >= len(bs), s -> cut(bs, s), {i: 0, gap: 0, out: ([] : Seq[Tok])}, len(bs) + 1);
+    ts = read.out;
+    lines([b | i <- 0..len(ts) - 1, b <- (t = ts[i]; t.gap ++ (t.s == w and is(ts, i + 1, "(") and not was(ts, i, ".") ? true -> full | false -> t.s))] ++ slice(bs, read.gap, len(bs)))))
+
 # ============================================================== how an error is mended
 # What the checker says, and how it is written instead: for errors a model met more than once in one
 # session because the words alone did not tell it what to write.
@@ -354,6 +402,7 @@ Mend = {says:Text, how:Text}
 mends() : Seq[Mend] = [
   {says: "can fail with", how: "Add the failure to the signature only when the task allows it. Otherwise catch it where it arises, for example (xs[i] ? !_ -> 0 | v -> v) for a list item, or test first so that it cannot happen."},
   {says: "unreachable arm after a catch-all", how: "The parentheses around the steps of an arm close too late. Write: test ? true -> (a = 1; a + 2) | false -> 0."},
+  {says: "cannot compare Ch with Text", how: "split cuts at one character, not at a text: split(t, ' '). A Text is a list of Ch; a character is written 'a', a text \"a\"."},
   {says: "expected a pattern", how: "A choice is: test ? true -> A | false -> B. Put a choice inside an arm between parentheses, and close a parenthesis before the | of the choice around it."},
   {says: "index must be an integer, got Q", how: "a / b gives an exact fraction (Q). For a place in a list use whole division: xs[n // 2]."},
   {says: "not proven >= 0", how: "A difference can be below 0. Show that it is not with a choice on the same name: m > 0 ? true -> xs[m - 1] | false -> 0."},
