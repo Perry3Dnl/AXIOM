@@ -48,7 +48,7 @@ programs that read input, that must fail (`#exit 1`), or the report itself
 
     sh tools/test/build.sh                                   # axs1 and the runner, both native
     tools/test/build/axiom-test --path=tools/test/fixtures tools/test/tests compiler/tests/axiom
-    tools/test/build/axiom-test --wasm compiler/tests/axiom  # the same tests as WebAssembly
+    tools/test/build/axiom-test --wasm --path=tools/test/fixtures tools/test/tests compiler/tests/axiom tools/test/wasm
 
 On x86-64, run the runner with `qemu-aarch64` in front; it runs axs and the tests under qemu too.
 A folder means every `*_test.axc` file in it and below it; a file is run whatever its name. For each
@@ -115,7 +115,7 @@ already built program is not. The mistakes come from `axiom.test.mistakes`; each
 one compilation and one test run, so 40 take about a minute for a small module under qemu.
 
 Where tests live: `tools/test/tests` (the framework's own tests, with fixture modules in
-`tools/test/fixtures`) and `compiler/tests/axiom` (tests of the `axiom.*` modules). Expected values
+`tools/test/fixtures`), `compiler/tests/axiom` (tests of the `axiom.*` modules) and `tools/test/wasm` (app-call tests, run only with `--wasm`). Expected values
 come from plain definitions written out in the test, never from the module's own helpers
 (verification rule: generator and verifier share no helpers). CI: `.github/workflows/axiom-test.yml`.
 
@@ -127,20 +127,24 @@ records, sequences, text, files and input, modules. Not yet: rationals, big inte
 
 axs compiles app calls (`native_*`, `device_*`) for the WebAssembly target only; an ARM64 `.elf`
 build is refused with "app calls (native_*, device_*) are compiled for the WebAssembly target only".
-The host sets the app buffer with `setup(width, height, words)` before `run`; with no `setup` the
-buffer has 0 words and `native_load` fails (exit 1, an AXIOM failure). `axiom-test --wasm` and `web/wasm/run.mjs` do
-not call `setup` (S-0040), so a `native_load` test needs a small host script:
+The host sets the app buffer with `setup(width, height, words)` before `run`. `runAxiom` in
+`web/wasm/axiom-wasm.mjs` calls `setup(4, 4, 16)` (`runSetup`: a 4x4 frame and a 16-word buffer)
+before `run`, so `axiom-test --wasm` and `web/wasm/run.mjs` give a program a small buffer: a
+`native_load`/`native_store` at word 0..15 works and word 16 or above fails with exit 1 (an AXIOM
+failure), as on Android. An app that needs another size calls `setup` itself, as `app.html` does.
 
-    const app = await loadAxiom(readFileSync("prog.wasm"), (fd, b) => process.stdout.write(b));
-    app.exports.setup(4, 4, 16);          // width, height, app buffer words
-    process.exit(app.enter("run") ?? 0);  // or runAxiom(bytes, write) when setup is not needed
+In a module without a UI the buffer sits at the bottom of the value stack (axs places the frame
+and buffer from the data end), so the call argument slots are words 0 and 1. A test that stores a
+word uses index 2 or above and reads it back at once, before a later call changes those slots; see
+`tools/test/wasm/native_load_test.axc`. Because these calls compile only for WebAssembly, such tests
+live in `tools/test/wasm`, which only the `--wasm` step of `.github/workflows/axiom-test.yml` runs.
 
 axiom-test compiles one file. To compose several production `.axc` files into one test program,
 concatenate them with their single `main` last, then compile and run:
 
     cat part1.axc part2.axc main.axc > test.axc
     printf "test.axc\ntest.wasm\n" | tools/test/build/axs1   # .elf when no app calls are used
-    node web/wasm/run.mjs test.wasm                          # no setup; use the host above for app calls
+    node web/wasm/run.mjs test.wasm                          # setup(4, 4, 16) before run
 
 axs1 does not set the execute bit on the ELF output: run `chmod +x test.elf` before executing it or
 under `qemu-aarch64` on x86-64. `tools/test/build/axiom-test --timeout=S test.axc` compiles, sets the

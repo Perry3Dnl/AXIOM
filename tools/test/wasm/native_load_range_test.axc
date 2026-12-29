@@ -1,0 +1,5 @@
+# native_load past the 16-word app buffer that the host sets with setup(4, 4, 16)
+# (web/wasm/axiom-wasm.mjs) fails with exit 1, as on the device targets.
+main =
+  >Out enc(Dec, native_load(16)) ++ "\n"
+#exit 1
