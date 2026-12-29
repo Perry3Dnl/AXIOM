@@ -1,0 +1,13 @@
+#> -5920 5
+#> 0 1 4 9 16
+#wasm-refused failure arms (? !F ->) are compiled for Linux executables only for now
+# hand_back_test.axc, with failures: a failure deep below a list that was handed over, caught above.
+# The list must be whole again.
+bad(d:N, xs:Seq[I]) : I !Oob = d ? 0 -> xs[len(xs) + 3] | m -> bad(m - 1, xs ++ [m])
+guard(xs:Seq[I]) : I = (bad(3, xs ++ [9]) ? !Oob -> 0 - 1 | v -> v) * 1000 + len(xs)
+over(d:N, xs:Seq[I]) : I = d ? 0 -> guard(xs) | m -> over(m - 1, xs ++ [m]) + guard(xs) + len(xs)
+say(xs:Seq[I]) : Text = join([enc(Dec, x) | x <- xs], " ")
+main =
+  squares = [k * k | k <- 0..4];
+  r = over(5, squares);
+  >Out say([r, len(squares)]) ++ "\n" ++ say(squares) ++ "\n"
