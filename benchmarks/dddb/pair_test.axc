@@ -1,0 +1,44 @@
+# Hosted scalar pair checks ported from verify.py (the five native pair cases).
+# Expected values come from the exact Python oracle (oracle.pair with r=1/2,
+# water_mass=1025, k=1). pair.pair_units is the exact integer-scaled
+# specialization the native DDDB kernels use: coordinates twice physical
+# position, w=units/4, rep=(dx,dy,dz)/8, displaced=units*1025/4.
+# verify.py's alternate-branch overflow check targeted the Python direct.py
+# emitter and disappears with it (W-0060); its floor_half cells are checks in
+# oracle_test.axc.
+t => axiom.test#fffa9012b3381fdb >Out
+pair => dddb.pair#5aa2f8e8157e6dd2
+
+main = (
+  p0 = pair.pair_units({x:0,y:0,z:0},{x:0,y:0,z:0});
+  p1 = pair.pair_units({x:0,y:0,z:0},{x:2,y:0,z:0});
+  p2 = pair.pair_units({x:0,y:0,z:0},{x:1,y:0,z:0});
+  p3 = pair.pair_units({x:0 - 1,y:0,z:1},{x:0,y:0,z:0});
+  p4 = pair.pair_units({x:0,y:0,z:0},{x:3,y:0,z:0});
+  t.report("dddb.pair", [
+    t.eq_int("case0 units", p0.units, 4),
+    t.eq_int("case0 displaced num", p0.units * 1025, 4100),
+    t.eq_int("case0 rep x", p0.dx, 0),
+    t.eq_int("case0 rep y", p0.dy, 0),
+    t.eq_int("case0 rep z", p0.dz, 0),
+    t.eq_int("case1 units", p1.units, 0),
+    t.eq_int("case1 displaced num", p1.units * 1025, 0),
+    t.eq_int("case1 rep x", p1.dx, 0),
+    t.eq_int("case1 rep y", p1.dy, 0),
+    t.eq_int("case1 rep z", p1.dz, 0),
+    t.eq_int("case2 units", p2.units, 3),
+    t.eq_int("case2 displaced num", p2.units * 1025, 3075),
+    t.eq_int("case2 rep x", p2.dx, 0 - 3),
+    t.eq_int("case2 rep y", p2.dy, 0),
+    t.eq_int("case2 rep z", p2.dz, 0),
+    t.eq_int("case3 units", p3.units, 2),
+    t.eq_int("case3 displaced num", p3.units * 1025, 2050),
+    t.eq_int("case3 rep x", p3.dx, 0 - 2),
+    t.eq_int("case3 rep y", p3.dy, 0),
+    t.eq_int("case3 rep z", p3.dz, 2),
+    t.eq_int("case4 units", p4.units, 0),
+    t.eq_int("case4 displaced num", p4.units * 1025, 0),
+    t.eq_int("case4 rep x", p4.dx, 0),
+    t.eq_int("case4 rep y", p4.dy, 0),
+    t.eq_int("case4 rep z", p4.dz, 0)
+  ]))

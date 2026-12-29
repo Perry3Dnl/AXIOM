@@ -1,0 +1,10 @@
+# Integer-scaled pair specialization for r=1/2 with coordinates twice physical
+# position and k=1: w=units/4, rep=(dx,dy,dz)/8, displaced=units*water_mass/4.
+export GridPoint = {x:I,y:I,z:I}
+export PairUnits = {units:I,dx:I,dy:I,dz:I}
+export pair_units(a:GridPoint,b:GridPoint) : PairUnits = (
+  qx = a.x-b.x; qy = a.y-b.y; qz = a.z-b.z;
+  squared = qx*qx+qy*qy+qz*qz;
+  units = squared < 4 ? true -> 4-squared | false -> 0;
+  {units:units,dx:units*qx,dy:units*qy,dz:units*qz}
+)

@@ -1,0 +1,106 @@
+# Independent integer DDDB oracle checks. Coordinates are twice physical positions.
+# Expected values are written here; this file does not import solver.axc.
+t => axiom.test#fffa9012b3381fdb >Out
+
+units(ax:I, ay:I, az:I, bx:I, byv:I, bz:I) : I = (
+  dx = ax - bx; dy = ay - byv; dz = az - bz;
+  s = dx * dx + dy * dy + dz * dz;
+  s < 4 ? true -> 4 - s | false -> 0)
+
+cell1(d:I) : I = d // 2
+
+in_cavity(x:I, y:I, z:I) : B =
+  x > 0 and x < 4 and y > 0 - 4 and y < 0 and z > 0 and z < 4
+
+solids() =
+  [{x: 2 * (i % 3), y: 2 * ((i // 3) % 3 - 2), z: 2 * (i // 9),
+    m: (i % 3 == 1 and (i // 3) % 3 - 2 == 0 - 1 and i // 9 == 1) ? true -> 1200 | false -> 400}
+   | i <- 0..26]
+
+raw_water() =
+  [{x: 2 * (j % 5) - 1, y: 2 * ((j // 5) % 5 - 5), z: 2 * (j // 25) - 1} | j <- 0..124]
+
+waters(sealed:B) =
+  raw = raw_water();
+  sealed ? true -> (
+    kept = [p | p <- raw, not in_cavity(p.x, p.y, p.z)];
+    extra = [{x: 0 - 6 - 2 * i, y: 0 - 10, z: 0 - 6} | i <- 0..3];
+    kept ++ extra)
+  | false -> raw
+
+weight_units(s, water) : I =
+  fold(0, water, (a, p) -> a + units(s.x, s.y, s.z, p.x, p.y, p.z))
+
+rep_of(s, water) =
+  fold({x: 0, y: 0, z: 0}, water, (a, p) -> (
+    u = units(s.x, s.y, s.z, p.x, p.y, p.z);
+    {x: a.x + u * (s.x - p.x), y: a.y + u * (s.y - p.y), z: a.z + u * (s.z - p.z)}))
+
+candidate_units(s, water) : I =
+  fold(0, water, (a, p) -> (
+    near = cell1(s.x) - cell1(p.x);
+    ny = cell1(s.y) - cell1(p.y);
+    nz = cell1(s.z) - cell1(p.z);
+    dx = near < 0 ? true -> 0 - near | false -> near;
+    dy = ny < 0 ? true -> 0 - ny | false -> ny;
+    dz = nz < 0 ? true -> 0 - nz | false -> nz;
+    (dx <= 1 and dy <= 1 and dz <= 1) ? true -> a + units(s.x, s.y, s.z, p.x, p.y, p.z) | false -> a))
+
+mass_of(ss) : I = fold(0, ss, (a, s) -> a + s.m)
+shells(ss) : I = fold(0, ss, (a, s) -> a + (s.m == 400 ? true -> 1 | false -> 0))
+inner_units(ss, water) : I =
+  fold(0, ss, (a, s) -> s.m == 1200 ? true -> weight_units(s, water) | false -> a)
+
+all_candidates_match(ss, water) : B =
+  fold(true, ss, (ok, s) -> ok and candidate_units(s, water) == weight_units(s, water))
+
+rep_cancel(ss, water) : B = (
+  tot = fold({x: 0, y: 0, z: 0}, ss, (a, s) -> (
+    r = rep_of(s, water);
+    {x: a.x + r.x, y: a.y + r.y, z: a.z + r.z}));
+  wtot = fold({x: 0, y: 0, z: 0}, water, (a, p) -> (
+    r = fold({x: 0, y: 0, z: 0}, ss, (b, s) -> (
+      u = units(s.x, s.y, s.z, p.x, p.y, p.z);
+      {x: b.x + u * (p.x - s.x), y: b.y + u * (p.y - s.y), z: b.z + u * (p.z - s.z)}));
+    {x: a.x + r.x, y: a.y + r.y, z: a.z + r.z}));
+  tot.x + wtot.x == 0 and tot.y + wtot.y == 0 and tot.z + wtot.z == 0)
+
+force_y(s, water) : I = (
+  u = weight_units(s, water);
+  r = rep_of(s, water);
+  10000000 * r.y + 201105000000 * u - 784800000 * s.m)
+
+total_force_y(ss, water) : I =
+  fold(0, ss, (a, s) -> a + force_y(s, water))
+
+main = (
+  ss = solids();
+  sealed_w = waters(true);
+  flooded_w = waters(false);
+  t.report("dddb.oracle", [
+    t.eq_int("pair origin", units(0, 0, 0, 0, 0, 0), 4),
+    t.eq_int("pair strict threshold", units(0, 0, 0, 2, 0, 0), 0),
+    t.eq_int("pair half contact", units(0, 0, 0, 1, 0, 0), 3),
+    t.eq_int("floor cell x", cell1(0 - 1), 0 - 1),
+    t.eq_int("floor cell y", cell1(0 - 3), 0 - 2),
+    t.eq_int("floor cell z", cell1(0), 0),
+    t.eq_int("floor cell -5", cell1(0 - 5), 0 - 3),
+    t.eq_int("floor cell +1", cell1(1), 0),
+    t.eq_int("floor cell +3", cell1(3), 1),
+    t.eq_int("floor cell +5", cell1(5), 2),
+    t.eq_int("solid count", len(ss), 27),
+    t.eq_int("shell count", shells(ss), 26),
+    t.eq_int("mass", mass_of(ss), 11600),
+    t.eq_int("sealed water count", len(sealed_w), 125),
+    t.eq_int("flooded water count", len(flooded_w), 125),
+    t.eq_int("water mass", 1025 * 125, 128125),
+    t.eq_int("sealed inner units", inner_units(ss, sealed_w), 0),
+    t.is_true("flooded inner wet", inner_units(ss, flooded_w) > 0),
+    t.eq_int("sealed inner displaced mass", inner_units(ss, sealed_w) * 1025 // 4, 0),
+    t.is_true("sealed force y positive", total_force_y(ss, sealed_w) > 0),
+    t.eq_int("sealed force y units", total_force_y(ss, sealed_w), 13420080000000),
+    t.is_true("sealed next velocity y positive", total_force_y(ss, sealed_w) > 0 and mass_of(ss) * 80000000 * 100 > 0),
+    t.is_true("sealed candidates", all_candidates_match(ss, sealed_w)),
+    t.is_true("flooded candidates", all_candidates_match(ss, flooded_w)),
+    t.is_true("sealed cancel", rep_cancel(ss, sealed_w)),
+    t.is_true("flooded cancel", rep_cancel(ss, flooded_w))]))
