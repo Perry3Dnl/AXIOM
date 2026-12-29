@@ -1,0 +1,1036 @@
+{
+  "machine": "aarch64",
+  "cpu": "Neoverse-N2",
+  "cores": 4,
+  "runs": 5,
+  "limit_s": 120,
+  "versions": {
+    "C": "GCC 13.3.0",
+    "Rust": "rustc 1.100.1",
+    "Blood": "blood 0.0.25 (release archive, clang 18.1.3)"
+  },
+  "compiler": "axs",
+  "method": "one untimed run, then rotating timed runs; wall time per process incl. start-up and output; best and median",
+  "source": "GitHub Actions run 52328041005, job blood (PR 600, commit bf0e101), ubuntu-24.04-arm; rebuilt from the job log, which printed every record",
+  "results": [
+    {
+      "workload": "sieve-bytes",
+      "title": "Segmented prime count, 32 KiB byte window",
+      "n": 1000000,
+      "result": 78498,
+      "best_ms": {
+        "EXONOMS": 19.223,
+        "EXONOMS + EAM": 3.442,
+        "C": 3.209,
+        "Rust": 3.324,
+        "Blood": 3.351
+      },
+      "median_ms": {
+        "EXONOMS": 19.302,
+        "EXONOMS + EAM": 3.644,
+        "C": 3.234,
+        "Rust": 3.372,
+        "Blood": 3.416
+      },
+      "over_limit": [],
+      "not_run": [],
+      "samples_ms": {
+        "EXONOMS": [
+          19.223,
+          19.363,
+          19.302,
+          19.378,
+          19.278
+        ],
+        "EXONOMS + EAM": [
+          3.674,
+          3.442,
+          3.597,
+          3.644,
+          3.667
+        ],
+        "C": [
+          3.230,
+          3.399,
+          3.289,
+          3.209,
+          3.234
+        ],
+        "Rust": [
+          3.372,
+          3.427,
+          3.324,
+          3.368,
+          3.394
+        ],
+        "Blood": [
+          3.361,
+          3.533,
+          3.416,
+          3.351,
+          3.495
+        ]
+      }
+    },
+    {
+      "workload": "sieve-bytes",
+      "title": "Segmented prime count, 32 KiB byte window",
+      "n": 10000000,
+      "result": 664579,
+      "best_ms": {
+        "EXONOMS": 177.788,
+        "EXONOMS + EAM": 7.541,
+        "C": 7.603,
+        "Rust": 7.962,
+        "Blood": 9.508
+      },
+      "median_ms": {
+        "EXONOMS": 178.774,
+        "EXONOMS + EAM": 7.858,
+        "C": 7.708,
+        "Rust": 8.041,
+        "Blood": 9.632
+      },
+      "over_limit": [],
+      "not_run": [],
+      "samples_ms": {
+        "EXONOMS": [
+          177.788,
+          177.863,
+          178.843,
+          178.802,
+          178.774
+        ],
+        "EXONOMS + EAM": [
+          7.983,
+          7.541,
+          7.795,
+          7.858,
+          7.938
+        ],
+        "C": [
+          7.603,
+          7.658,
+          7.914,
+          7.708,
+          7.797
+        ],
+        "Rust": [
+          8.076,
+          8.041,
+          7.962,
+          8.119,
+          7.983
+        ],
+        "Blood": [
+          9.632,
+          9.508,
+          9.561,
+          9.633,
+          9.660
+        ]
+      }
+    },
+    {
+      "workload": "sieve-bytes",
+      "title": "Segmented prime count, 32 KiB byte window",
+      "n": 100000000,
+      "result": 5761455,
+      "best_ms": {
+        "EXONOMS": 1916.001,
+        "EXONOMS + EAM": 30.047,
+        "C": 57.133,
+        "Rust": 59.360,
+        "Blood": 76.801
+      },
+      "median_ms": {
+        "EXONOMS": 1924.451,
+        "EXONOMS + EAM": 30.146,
+        "C": 57.373,
+        "Rust": 59.467,
+        "Blood": 77.157
+      },
+      "over_limit": [],
+      "not_run": [],
+      "samples_ms": {
+        "EXONOMS": [
+          1923.823,
+          1926.038,
+          1925.934,
+          1924.451,
+          1916.001
+        ],
+        "EXONOMS + EAM": [
+          30.256,
+          30.348,
+          30.146,
+          30.122,
+          30.047
+        ],
+        "C": [
+          57.460,
+          57.419,
+          57.200,
+          57.133,
+          57.373
+        ],
+        "Rust": [
+          59.360,
+          59.631,
+          59.454,
+          59.467,
+          59.481
+        ],
+        "Blood": [
+          77.250,
+          76.881,
+          77.191,
+          77.157,
+          76.801
+        ]
+      }
+    },
+    {
+      "workload": "sieve-bytes",
+      "title": "Segmented prime count, 32 KiB byte window",
+      "n": 10000000000,
+      "result": 455052511,
+      "best_ms": {
+        "EXONOMS + EAM": 818.318,
+        "C": 7874.934,
+        "Rust": 8408.418,
+        "Blood": 10759.253
+      },
+      "median_ms": {
+        "EXONOMS + EAM": 820.170,
+        "C": 7879.023,
+        "Rust": 8413.855,
+        "Blood": 10798.200
+      },
+      "over_limit": [
+        "EXONOMS"
+      ],
+      "not_run": [],
+      "samples_ms": {
+        "EXONOMS + EAM": [
+          818.318,
+          822.864,
+          820.170,
+          818.947,
+          825.405
+        ],
+        "C": [
+          7879.071,
+          7874.934,
+          7879.023,
+          7879.385,
+          7875.259
+        ],
+        "Rust": [
+          8408.418,
+          8413.855,
+          8411.532,
+          8417.836,
+          8424.380
+        ],
+        "Blood": [
+          10795.758,
+          10802.746,
+          10759.253,
+          10810.050,
+          10798.200
+        ]
+      }
+    },
+    {
+      "workload": "sieve-bits",
+      "title": "Segmented prime count, 4 KiB bit window",
+      "n": 10000000,
+      "result": 664579,
+      "best_ms": {
+        "EXONOMS": 303.561,
+        "EXONOMS + EAM": 8.012,
+        "C": 10.157,
+        "Rust": 10.503,
+        "Blood": 12.249
+      },
+      "median_ms": {
+        "EXONOMS": 304.134,
+        "EXONOMS + EAM": 8.031,
+        "C": 10.206,
+        "Rust": 10.564,
+        "Blood": 12.409
+      },
+      "over_limit": [],
+      "not_run": [],
+      "samples_ms": {
+        "EXONOMS": [
+          305.321,
+          304.134,
+          304.540,
+          303.561,
+          303.889
+        ],
+        "EXONOMS + EAM": [
+          8.031,
+          8.012,
+          8.193,
+          8.024,
+          8.098
+        ],
+        "C": [
+          10.206,
+          10.157,
+          10.313,
+          10.229,
+          10.196
+        ],
+        "Rust": [
+          10.561,
+          10.685,
+          10.503,
+          10.663,
+          10.564
+        ],
+        "Blood": [
+          12.459,
+          12.409,
+          12.249,
+          12.451,
+          12.361
+        ]
+      }
+    },
+    {
+      "workload": "sieve-bits",
+      "title": "Segmented prime count, 4 KiB bit window",
+      "n": 100000000,
+      "result": 5761455,
+      "best_ms": {
+        "EXONOMS": 3307.446,
+        "EXONOMS + EAM": 30.340,
+        "C": 80.150,
+        "Rust": 82.604,
+        "Blood": 102.358
+      },
+      "median_ms": {
+        "EXONOMS": 3313.887,
+        "EXONOMS + EAM": 30.544,
+        "C": 80.214,
+        "Rust": 82.704,
+        "Blood": 103.398
+      },
+      "over_limit": [],
+      "not_run": [],
+      "samples_ms": {
+        "EXONOMS": [
+          3312.254,
+          3313.887,
+          3322.010,
+          3314.909,
+          3307.446
+        ],
+        "EXONOMS + EAM": [
+          30.544,
+          30.650,
+          30.430,
+          30.735,
+          30.340
+        ],
+        "C": [
+          80.220,
+          80.214,
+          80.150,
+          80.206,
+          80.324
+        ],
+        "Rust": [
+          83.106,
+          82.604,
+          82.704,
+          82.795,
+          82.650
+        ],
+        "Blood": [
+          103.547,
+          103.364,
+          103.415,
+          102.358,
+          103.398
+        ]
+      }
+    },
+    {
+      "workload": "sieve-bits",
+      "title": "Segmented prime count, 4 KiB bit window",
+      "n": 10000000000,
+      "result": 455052511,
+      "best_ms": {
+        "EXONOMS + EAM": 816.075,
+        "C": 10448.381,
+        "Rust": 10807.758,
+        "Blood": 13350.908
+      },
+      "median_ms": {
+        "EXONOMS + EAM": 818.638,
+        "C": 10449.429,
+        "Rust": 10809.834,
+        "Blood": 13354.308
+      },
+      "over_limit": [
+        "EXONOMS"
+      ],
+      "not_run": [],
+      "samples_ms": {
+        "EXONOMS + EAM": [
+          823.176,
+          819.820,
+          816.215,
+          818.638,
+          816.075
+        ],
+        "C": [
+          10448.381,
+          10451.838,
+          10449.429,
+          10449.925,
+          10449.271
+        ],
+        "Rust": [
+          10807.758,
+          10814.633,
+          10807.826,
+          10809.834,
+          10820.338
+        ],
+        "Blood": [
+          13375.413,
+          13462.956,
+          13350.908,
+          13353.779,
+          13354.308
+        ]
+      }
+    },
+    {
+      "workload": "queens",
+      "title": "N-Queens, eight-way symmetry, one thread",
+      "n": 8,
+      "result": 92,
+      "best_ms": {
+        "EXONOMS": 2.196,
+        "EXONOMS + EAM": 2.179,
+        "C": 2.370,
+        "Rust": 2.459,
+        "Blood": 2.433
+      },
+      "median_ms": {
+        "EXONOMS": 2.245,
+        "EXONOMS + EAM": 2.250,
+        "C": 2.424,
+        "Rust": 2.513,
+        "Blood": 2.490
+      },
+      "over_limit": [],
+      "not_run": [],
+      "samples_ms": {
+        "EXONOMS": [
+          2.196,
+          2.208,
+          2.350,
+          2.268,
+          2.245
+        ],
+        "EXONOMS + EAM": [
+          2.350,
+          2.273,
+          2.250,
+          2.228,
+          2.179
+        ],
+        "C": [
+          2.454,
+          2.424,
+          2.480,
+          2.370,
+          2.410
+        ],
+        "Rust": [
+          2.479,
+          2.513,
+          2.459,
+          2.528,
+          2.633
+        ],
+        "Blood": [
+          2.433,
+          2.490,
+          2.568,
+          2.478,
+          2.519
+        ]
+      }
+    },
+    {
+      "workload": "queens",
+      "title": "N-Queens, eight-way symmetry, one thread",
+      "n": 12,
+      "result": 14200,
+      "best_ms": {
+        "EXONOMS": 18.673,
+        "EXONOMS + EAM": 18.642,
+        "C": 3.564,
+        "Rust": 3.890,
+        "Blood": 3.861
+      },
+      "median_ms": {
+        "EXONOMS": 18.768,
+        "EXONOMS + EAM": 18.847,
+        "C": 3.610,
+        "Rust": 3.949,
+        "Blood": 3.901
+      },
+      "over_limit": [],
+      "not_run": [],
+      "samples_ms": {
+        "EXONOMS": [
+          18.768,
+          18.806,
+          18.734,
+          18.832,
+          18.673
+        ],
+        "EXONOMS + EAM": [
+          18.952,
+          18.804,
+          18.857,
+          18.847,
+          18.642
+        ],
+        "C": [
+          3.610,
+          3.592,
+          3.672,
+          3.683,
+          3.564
+        ],
+        "Rust": [
+          3.890,
+          3.922,
+          3.973,
+          4.098,
+          3.949
+        ],
+        "Blood": [
+          3.919,
+          3.901,
+          3.861,
+          3.897,
+          3.965
+        ]
+      }
+    },
+    {
+      "workload": "queens",
+      "title": "N-Queens, eight-way symmetry, one thread",
+      "n": 14,
+      "result": 365596,
+      "best_ms": {
+        "EXONOMS": 510.995,
+        "EXONOMS + EAM": 512.582,
+        "C": 32.246,
+        "Rust": 40.287,
+        "Blood": 39.989
+      },
+      "median_ms": {
+        "EXONOMS": 511.186,
+        "EXONOMS + EAM": 512.829,
+        "C": 32.412,
+        "Rust": 40.520,
+        "Blood": 40.108
+      },
+      "over_limit": [],
+      "not_run": [],
+      "samples_ms": {
+        "EXONOMS": [
+          512.069,
+          510.995,
+          511.651,
+          511.186,
+          511.093
+        ],
+        "EXONOMS + EAM": [
+          512.756,
+          512.582,
+          515.835,
+          513.178,
+          512.829
+        ],
+        "C": [
+          32.412,
+          32.386,
+          32.458,
+          32.719,
+          32.246
+        ],
+        "Rust": [
+          40.520,
+          40.287,
+          40.493,
+          41.047,
+          40.541
+        ],
+        "Blood": [
+          40.108,
+          39.989,
+          40.387,
+          40.372,
+          40.104
+        ]
+      }
+    },
+    {
+      "workload": "queens",
+      "title": "N-Queens, eight-way symmetry, one thread",
+      "n": 16,
+      "result": 14772512,
+      "best_ms": {
+        "EXONOMS": 21077.939,
+        "EXONOMS + EAM": 21175.821,
+        "C": 1191.675,
+        "Rust": 1504.564,
+        "Blood": 1492.271
+      },
+      "median_ms": {
+        "EXONOMS": 21092.104,
+        "EXONOMS + EAM": 21181.791,
+        "C": 1192.305,
+        "Rust": 1505.757,
+        "Blood": 1492.700
+      },
+      "over_limit": [],
+      "not_run": [],
+      "samples_ms": {
+        "EXONOMS": [
+          21100.363,
+          21089.168,
+          21097.950,
+          21092.104,
+          21077.939
+        ],
+        "EXONOMS + EAM": [
+          21175.821,
+          21199.060,
+          21181.791,
+          21176.858,
+          21183.008
+        ],
+        "C": [
+          1191.723,
+          1192.970,
+          1191.675,
+          1192.433,
+          1192.305
+        ],
+        "Rust": [
+          1505.389,
+          1510.875,
+          1505.757,
+          1514.894,
+          1504.564
+        ],
+        "Blood": [
+          1493.230,
+          1492.271,
+          1492.606,
+          1492.700,
+          1493.772
+        ]
+      }
+    },
+    {
+      "workload": "queens",
+      "title": "N-Queens, eight-way symmetry, one thread",
+      "n": 17,
+      "result": 95815104,
+      "best_ms": {
+        "C": 8581.190,
+        "Rust": 10404.022,
+        "Blood": 10314.954
+      },
+      "median_ms": {
+        "C": 8584.776,
+        "Rust": 10411.573,
+        "Blood": 10316.993
+      },
+      "over_limit": [
+        "EXONOMS",
+        "EXONOMS + EAM"
+      ],
+      "not_run": [],
+      "samples_ms": {
+        "C": [
+          8581.190,
+          8588.683,
+          8581.312,
+          8593.331,
+          8584.776
+        ],
+        "Rust": [
+          10411.573,
+          10458.807,
+          10404.022,
+          10412.411,
+          10408.276
+        ],
+        "Blood": [
+          10384.958,
+          10314.954,
+          10343.342,
+          10315.427,
+          10316.993
+        ]
+      }
+    },
+    {
+      "workload": "matrix",
+      "title": "Exact integer matrix product, rank 4 factors",
+      "n": 64,
+      "result": -226067,
+      "best_ms": {
+        "EXONOMS": 5.031,
+        "EXONOMS + EAM": 3.075,
+        "C": 2.834,
+        "C (factored)": 2.748,
+        "Rust": 2.935,
+        "Blood": 3.085
+      },
+      "median_ms": {
+        "EXONOMS": 5.095,
+        "EXONOMS + EAM": 3.214,
+        "C": 2.887,
+        "C (factored)": 2.789,
+        "Rust": 3.107,
+        "Blood": 3.206
+      },
+      "over_limit": [],
+      "not_run": [],
+      "samples_ms": {
+        "EXONOMS": [
+          5.101,
+          5.035,
+          5.143,
+          5.031,
+          5.095
+        ],
+        "EXONOMS + EAM": [
+          3.214,
+          3.075,
+          3.218,
+          3.138,
+          3.270
+        ],
+        "C": [
+          2.946,
+          2.834,
+          2.836,
+          2.916,
+          2.887
+        ],
+        "C (factored)": [
+          2.748,
+          2.754,
+          2.789,
+          2.934,
+          2.929
+        ],
+        "Rust": [
+          2.935,
+          3.030,
+          3.107,
+          3.159,
+          3.130
+        ],
+        "Blood": [
+          3.085,
+          3.115,
+          3.283,
+          3.206,
+          3.206
+        ]
+      }
+    },
+    {
+      "workload": "matrix",
+      "title": "Exact integer matrix product, rank 4 factors",
+      "n": 128,
+      "result": 662558,
+      "best_ms": {
+        "EXONOMS": 20.112,
+        "EXONOMS + EAM": 5.192,
+        "C": 3.602,
+        "C (factored)": 2.930,
+        "Rust": 3.846,
+        "Blood": 5.030
+      },
+      "median_ms": {
+        "EXONOMS": 20.244,
+        "EXONOMS + EAM": 5.222,
+        "C": 3.774,
+        "C (factored)": 3.072,
+        "Rust": 3.895,
+        "Blood": 5.119
+      },
+      "over_limit": [],
+      "not_run": [],
+      "samples_ms": {
+        "EXONOMS": [
+          20.427,
+          20.354,
+          20.191,
+          20.244,
+          20.112
+        ],
+        "EXONOMS + EAM": [
+          5.367,
+          5.339,
+          5.192,
+          5.216,
+          5.222
+        ],
+        "C": [
+          3.633,
+          3.829,
+          3.864,
+          3.602,
+          3.774
+        ],
+        "C (factored)": [
+          2.930,
+          3.220,
+          3.072,
+          3.034,
+          3.127
+        ],
+        "Rust": [
+          3.895,
+          3.969,
+          3.861,
+          3.846,
+          3.941
+        ],
+        "Blood": [
+          5.303,
+          5.208,
+          5.119,
+          5.113,
+          5.030
+        ]
+      }
+    },
+    {
+      "workload": "matrix",
+      "title": "Exact integer matrix product, rank 4 factors",
+      "n": 256,
+      "result": 83279,
+      "best_ms": {
+        "EXONOMS": 132.910,
+        "EXONOMS + EAM": 12.627,
+        "C": 8.593,
+        "C (factored)": 3.463,
+        "Rust": 8.845,
+        "Blood": 19.314
+      },
+      "median_ms": {
+        "EXONOMS": 133.120,
+        "EXONOMS + EAM": 12.716,
+        "C": 8.946,
+        "C (factored)": 3.641,
+        "Rust": 9.056,
+        "Blood": 19.366
+      },
+      "over_limit": [],
+      "not_run": [],
+      "samples_ms": {
+        "EXONOMS": [
+          133.034,
+          133.310,
+          133.120,
+          132.910,
+          133.470
+        ],
+        "EXONOMS + EAM": [
+          12.759,
+          12.627,
+          12.716,
+          12.677,
+          12.807
+        ],
+        "C": [
+          8.593,
+          8.982,
+          9.240,
+          8.946,
+          8.849
+        ],
+        "C (factored)": [
+          3.463,
+          3.786,
+          3.465,
+          3.641,
+          3.652
+        ],
+        "Rust": [
+          8.845,
+          9.304,
+          8.939,
+          9.056,
+          9.103
+        ],
+        "Blood": [
+          19.360,
+          19.790,
+          19.314,
+          19.380,
+          19.366
+        ]
+      }
+    },
+    {
+      "workload": "matrix",
+      "title": "Exact integer matrix product, rank 4 factors",
+      "n": 512,
+      "result": -1007816,
+      "best_ms": {
+        "EXONOMS": 1000.262,
+        "EXONOMS + EAM": 41.334,
+        "C": 46.653,
+        "C (factored)": 5.694,
+        "Rust": 46.760,
+        "Blood": 129.787
+      },
+      "median_ms": {
+        "EXONOMS": 1000.755,
+        "EXONOMS + EAM": 41.882,
+        "C": 47.233,
+        "C (factored)": 5.986,
+        "Rust": 47.624,
+        "Blood": 131.556
+      },
+      "over_limit": [],
+      "not_run": [],
+      "samples_ms": {
+        "EXONOMS": [
+          1001.757,
+          1000.755,
+          1002.302,
+          1000.262,
+          1000.439
+        ],
+        "EXONOMS + EAM": [
+          41.892,
+          41.882,
+          41.619,
+          42.014,
+          41.334
+        ],
+        "C": [
+          47.837,
+          47.186,
+          47.331,
+          46.653,
+          47.233
+        ],
+        "C (factored)": [
+          6.017,
+          5.694,
+          5.999,
+          5.856,
+          5.986
+        ],
+        "Rust": [
+          48.075,
+          47.624,
+          47.714,
+          47.350,
+          46.760
+        ],
+        "Blood": [
+          131.938,
+          131.513,
+          131.613,
+          131.556,
+          129.787
+        ]
+      }
+    },
+    {
+      "workload": "matrix",
+      "title": "Exact integer matrix product, rank 4 factors",
+      "n": 1024,
+      "result": -676304,
+      "best_ms": {
+        "EXONOMS": 7815.536,
+        "EXONOMS + EAM": 161.967,
+        "C": 340.744,
+        "C (factored)": 16.126,
+        "Rust": 341.737,
+        "Blood": 999.454
+      },
+      "median_ms": {
+        "EXONOMS": 7826.253,
+        "EXONOMS + EAM": 163.149,
+        "C": 342.412,
+        "C (factored)": 16.188,
+        "Rust": 343.215,
+        "Blood": 1004.102
+      },
+      "over_limit": [],
+      "not_run": [],
+      "samples_ms": {
+        "EXONOMS": [
+          7815.536,
+          7828.412,
+          7826.253,
+          7821.037,
+          7828.757
+        ],
+        "EXONOMS + EAM": [
+          164.196,
+          163.149,
+          163.068,
+          169.204,
+          161.967
+        ],
+        "C": [
+          341.835,
+          344.409,
+          344.399,
+          342.412,
+          340.744
+        ],
+        "C (factored)": [
+          16.182,
+          16.780,
+          16.696,
+          16.188,
+          16.126
+        ],
+        "Rust": [
+          341.737,
+          354.149,
+          349.759,
+          343.215,
+          341.808
+        ],
+        "Blood": [
+          1011.197,
+          1004.102,
+          1011.252,
+          999.454,
+          1003.974
+        ]
+      }
+    }
+  ]
+}
