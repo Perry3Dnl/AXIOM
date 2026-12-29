@@ -133,6 +133,9 @@ failure in the middle never prints half a line.
   the instructions: a value on the value stack or in a frame slot owns one reference, reading a name
   takes a new reference, a name's last use moves it. A sequence with one owner grows in place, so
   `xs ++ [x]` in a loop does not copy. Literals live in the data segment and are never freed.
+- **Hand over and give back, written before read** (ARM64, 2026-12-29): a list that a function only reads
+  or passes on is lent, not copied (`handback`), and a frame slot is cleared only when the code
+  cannot show that it is written first (`firstwrites`). Rules, proofs and next steps: `docs/COMPILER_VISION.md`.
 - **Prelude in AXIOM**: Dec and UTF-8 conversion, output, files and input lines are AXIOM source inside
   axs (`prelude()`), compiled with the user's program. Only a few primitive routines are machine code
   (raw system calls, allocation, copying).
