@@ -1,0 +1,12 @@
+#> 0 0 0
+#wasm-refused exact rationals
+# Big integers and exact fractions (axs.axc, rt_bdivm, rt_gcdm, rt_qadd, rt_qmul): division, common divisors and
+# fraction arithmetic on numbers with awkward digits (all ones, 2^29, 1, 0), each checked by its definition.
+next(s:N) : N = (s * 1103515245 + 12345) % 2147483648
+big(s:N, k:N) : N = fold({v: 0, s: s}, 1..k, (a, i) -> (t = next(a.s); m = next(t) // 65536 % 9; {v: a.v * 1073741824 + (m ? 0 -> 0 | 1 -> 1073741823 | 2 -> 536870912 | 3 -> 1 | _ -> t % 1073741824), s: next(t)})).v
+eg(a:N, b:N) : N = until(s -> s.b == 0, s -> {a: s.b, b: s.a % s.b}, {a: a, b: b}, 100000).a
+bad1(i:N) : B = x = big(i * 7 + 1, i % 9 + 1); y = big(i * 13 + 5, i % 5 + 1) + 1; q = x // y; r = x % y; not (q * y + r == x and r >= 0 and r < y)
+bad2(i:N) : B = g = big(i + 3, i % 3 + 1) + 1; x = big(i * 7 + 1, i % 6 + 1) * g; y = (big(i * 13 + 5, i % 7 + 1) + 1) * g; f = x / y; d = eg(x, y); not (f == (x // d) / (y // d) and f * y == x)
+frac(i:N) : Q = (big(i * 5 + 2, i % 4 + 1) - big(i * 3 + 2, i % 3 + 2)) / (big(i * 11 + 1, i % 4 + 1) + 1)
+bad3(i:N) : B = a = frac(i); b = frac(i + 1); c = frac(i * 3 + 7); not ((a + b) * c == a * c + b * c and a - b + b == a and (b == 0 or a / b * b == a) and (a < b) == (0 < b - a) and 0 - a + a == 0)
+main = >Out enc(Dec, len([1 | i <- 0..400, bad1(i)])) ++ " " ++ enc(Dec, len([1 | i <- 0..100, bad2(i)])) ++ " " ++ enc(Dec, len([1 | i <- 0..80, bad3(i)])) ++ "\n"

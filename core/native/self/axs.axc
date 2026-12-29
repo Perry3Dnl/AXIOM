@@ -1661,19 +1661,24 @@ rt_bdiv1(x, d) =
   rs = scan(0, 0..n - 1, (r, j) -> (r * rt_bb() + x[n - 1 - j]) % d);
   qs = [(rs[j] * rt_bb() + x[n - 1 - j]) // d | j <- 0..n - 1];
   {q: rt_btrim([qs[n - 1 - i] | i <- 0..n - 1]), r: rt_bil(rs[n])}
-rt_bdigit(r, y) =
-  s = until(s -> s.hi - s.lo <= 1, s -> (m = (s.lo + s.hi) // 2; rt_bcmpm(rt_bmulm(y, [m]), r) <= 0 ? true -> {lo: m, hi: s.hi} | false -> {lo: s.lo, hi: m}),
-            {lo: 0, hi: rt_bb()}, 40);
-  s.lo
-rt_bdivstep(y, st, xi) =
-  r = rt_btrim([xi] ++ st.r);
-  d = rt_bdigit(r, y);
-  {r: rt_bsubm(r, rt_bmulm(y, [d])), q: [d] ++ st.q}
+# x // y and x % y for y of two limbs or more (Knuth 4.3.1 D): both are shifted until y's top limb is at
+# least 2^29; then the top limbs give a digit that is at most 2 too large, and y is added back for each.
 rt_bdivm(x, y) =
   len(y) == 1 ? true -> rt_bdiv1(x, y[0]) | false ->
-  (n = len(x);
-   s = fold({r: [], q: []}, 0..n - 1, (st, j) -> rt_bdivstep(y, st, x[n - 1 - j]));
-   {q: rt_btrim(s.q), r: s.r})
+  (k = until(k -> y[len(y) - 1] * rt_bp2(k) * 2 >= rt_bb(), k -> k + 1, 0, 31);
+   u = (k == 0 ? true -> x | false -> rt_bshlm(x, k)); v = (k == 0 ? true -> y | false -> rt_bshlm(y, k)); m = len(u);
+   s = fold({r: [], q: []}, 0..m - 1, (st, j) -> rt_bdivstep(v, st, u[m - 1 - j]));
+   {q: rt_btrim([s.q[m - 1 - j] | j <- 0..m - 1]), r: (k == 0 ? true -> s.r | false -> rt_bshrm(s.r, k))})
+rt_bdivstep(y, st, xi) =
+  r = rt_btrim([xi] ++ st.r); n = len(y);
+  len(r) < n ? true -> {r: r, q: st.q ++ [0]} | false ->
+  (q0 = (rt_bat(r, n) * rt_bb() + r[n - 1]) // y[n - 1]; q = (q0 < rt_bb() ? true -> q0 | false -> rt_bb() - 1);
+   t = fold({c: 0, o: []}, 0..n - 1, (s, i) -> (w = r[i] - q * y[i] + s.c; {c: w // rt_bb(), o: s.o ++ [w % rt_bb()]}));
+   s = until(s -> s.c >= 0, s -> rt_bback(y, s), {o: t.o, c: t.c + rt_bat(r, n), q: q}, 4);
+   {r: rt_btrim(s.o), q: st.q ++ [s.q]})
+rt_bback(y, s) =
+  t = fold({c: 0, o: []}, 0..len(y) - 1, (a, i) -> (w = s.o[i] + y[i] + a.c; {c: w // rt_bb(), o: a.o ++ [w % rt_bb()]}));
+  {o: t.o, c: s.c + t.c, q: s.q - 1}
 rt_bsadd(na, ma, nb, mb) =
   na == nb ? true -> rt_bnorm(na, rt_baddm(ma, mb)) | false ->
   (rt_bcmpm(ma, mb) >= 0 ? true -> rt_bnorm(na, rt_bsubm(ma, mb)) | false -> rt_bnorm(nb, rt_bsubm(mb, ma)))
@@ -1719,20 +1724,62 @@ rt_isq(x) = __kind(x) == 7
 rt_qn(x) = rt_isq(x) ? true -> __biglimbs(x)[0] | false -> x
 rt_qd(x) = rt_isq(x) ? true -> __biglimbs(x)[1] | false -> 1
 rt_qabs(x) = x < 0 ? true -> 0 - x | false -> x
-rt_gcd(a, b) = b == 0 ? true -> a | false -> rt_gcd(b, a % b)
+# The greatest common divisor. Numbers past the tagged range go by Lehmer's method: Euclid's steps are
+# worked out on the leading 60 bits, as long as those decide the quotient (Collins), and then applied to
+# the whole numbers at once: a' = A a + B b, b' = C a + D b, with A .. D below 2^30.
+rt_gcds(a, b) = until(s -> s.b == 0, s -> {a: s.b, b: s.a % s.b}, {a: a, b: b}, 1000000).a
+rt_gcd(a, b) = __bigsign(a) == 0 and __bigsign(b) == 0 ? true -> rt_gcds(a, b) | false -> rt_gcdm(rt_bmag(a), rt_bmag(b))
+rt_gcdm(x0, y0) =
+  o = rt_bcmpm(x0, y0) >= 0;
+  s = until(s -> len(s.y) <= 2, s -> rt_gcdl(s.x, s.y), {x: (o ? true -> x0 | false -> y0), y: (o ? true -> y0 | false -> x0)}, 1000000000);
+  y = rt_bsmall(false, s.y);
+  y == 0 ? true -> rt_bnorm(false, s.x) | false -> rt_gcds(y, rt_bnorm(false, s.x) % y)
+rt_gcdl(x, y) =
+  n = len(x); p = until(p -> p > x[n - 1], p -> p * 2, 1, 32);
+  m = until(s -> s.z, s -> rt_gcde(s), {x: rt_ghead(x, n, p), y: rt_ghead(y, n, p), a: 1, b: 0, c: 0, d: 1, z: false}, 100);
+  m.b == 0 ? true -> {x: y, y: rt_bdivm(x, y).r} | false -> {x: rt_blin(m.a, x, m.b, y), y: rt_blin(m.c, x, m.d, y)}
+# The bits of z where x (n limbs, its top one below p) has its leading 60.
+rt_ghead(z, n, p) = (rt_bat(z, n - 1) * rt_bb() + rt_bat(z, n - 2)) * (rt_bb() // p) + rt_bat(z, n - 3) // p
+rt_gcde(s) =
+  s.y + s.c == 0 or s.y + s.d == 0 ? true -> rt_gcdz(s) | false ->
+  (q = (s.x + s.a) // (s.y + s.c);
+   q != (s.x + s.b) // (s.y + s.d) or q >= rt_bb() ? true -> rt_gcdz(s) | false ->
+   (c = s.a - q * s.c; d = s.b - q * s.d;
+    rt_qabs(c) >= rt_bb() or rt_qabs(d) >= rt_bb() ? true -> rt_gcdz(s) | false ->
+    {x: s.y, y: s.x - q * s.y, a: s.c, b: s.d, c: c, d: d, z: false}))
+rt_gcdz(s) = {x: s.x, y: s.y, a: s.a, b: s.b, c: s.c, d: s.d, z: true}
+# a x + b y of limbs, for a result that is not negative.
+rt_blin(a, x, b, y) =
+  s = fold({c: 0, o: []}, 0..len(x) - 1, (s, i) -> (t = a * x[i] + b * rt_bat(y, i) + s.c; {c: t // rt_bb(), o: s.o ++ [t % rt_bb()]}));
+  rt_btrim(s.o)
 rt_qmk(n, d) =
   need d != 0 !Div0;
   g = rt_gcd(rt_qabs(n), rt_qabs(d)); s = d < 0 ? true -> 0 - 1 | false -> 1;
-  n2 = s * (n // g); d2 = s * (d // g);
-  d2 == 1 ? true -> n2 | false -> __mkq([n2, d2])
-rt_qdiv(a, b) = rt_qmk(rt_qn(a) * rt_qd(b), rt_qd(a) * rt_qn(b))
+  rt_qlow(s * (n // g), s * (d // g))
+# n / d that is reduced already, d > 0.
+rt_qlow(n, d) = d == 1 ? true -> n | false -> __mkq([n, d])
+# Sums and products divide by what the parts have in common before they multiply (Knuth 4.5.1): the
+# numbers stay small, and two parts without a common divisor need no reduction afterwards.
+rt_qadd(an, ad, bn, bd) =
+  ad == 1 ? true -> rt_qlow(an * bd + bn, bd) | false ->
+  (bd == 1 ? true -> rt_qlow(an + bn * ad, ad) | false ->
+   (g = rt_gcd(ad, bd);
+    g == 1 ? true -> rt_qlow(an * bd + bn * ad, ad * bd) | false ->
+    (s = ad // g; t = an * (bd // g) + bn * s; k = rt_gcd(g, rt_qabs(t)); rt_qlow(t // k, s * (bd // k)))))
+rt_qmul(an, ad, bn, bd) =
+  g = (bd == 1 ? true -> 1 | false -> rt_gcd(bd, rt_qabs(an))); k = (ad == 1 ? true -> 1 | false -> rt_gcd(ad, rt_qabs(bn)));
+  rt_qlow((an // g) * (bn // k), (ad // k) * (bd // g))
+rt_qdiv(a, b) =
+  bn = rt_qn(b);
+  need bn != 0 !Div0;
+  rt_qmul(rt_qn(a), rt_qd(a), (bn < 0 ? true -> 0 - rt_qd(b) | false -> rt_qd(b)), rt_qabs(bn))
 rt_q3(x, y) = x < y ? true -> 0 - 1 | false -> (x == y ? true -> 0 | false -> 1)
 rt_qop(op, a, b) =
   an = rt_qn(a); ad = rt_qd(a);
-  op == 10 ? true -> rt_qmk(0 - an, ad) | false ->
+  op == 10 ? true -> rt_qlow(0 - an, ad) | false ->
   (bn = rt_qn(b); bd = rt_qd(b);
-   op ? 5 -> rt_qmk(an * bd + bn * ad, ad * bd) | 6 -> rt_qmk(an * bd - bn * ad, ad * bd) | 7 -> rt_qmk(an * bn, ad * bd)
-      | _ -> rt_bcond(op - 100, rt_q3(an * bd, bn * ad)))
+   op ? 5 -> rt_qadd(an, ad, bn, bd) | 6 -> rt_qadd(an, ad, 0 - bn, bd) | 7 -> rt_qmul(an, ad, bn, bd)
+      | _ -> rt_bcond(op - 100, (ad == bd ? true -> rt_q3(an, bn) | false -> rt_q3(an * bd, bn * ad))))
 rt_emod(x, m) = (r = x % m; r < 0 ? true -> r - m | false -> r)
 powmod(b, e, m) =
   need m != 0 !Div0;
