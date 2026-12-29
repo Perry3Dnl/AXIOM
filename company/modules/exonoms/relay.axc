@@ -96,6 +96,12 @@ export single(bs:Seq[N]) : Seq[N] =
   h = len(bs) // 2;
   a = trim(slice(bs, 0, h));
   len(bs) > 40 and (a == trim(slice(bs, h, len(bs))) or a == trim(slice(bs, h + 1, len(bs)))) ? true -> a | false -> bs
+# "evidence 1: what" is written as the company wants it: "evidence: 1: what".
+export numbered(l:Seq[N]) : Seq[N] =
+  t = trim(l);
+  d = begins(t, "evidence ") ? true -> after(t, 9) | false -> [];
+  ks = [i | i <- 0..len(d) - 1, d[i] < 48 or d[i] > 57];
+  len(ks) > 0 and ks[0] > 0 and at(d, ks[0]) == 58 ? true -> tb("evidence: ") ++ d | false -> t
 export moves(bs:Seq[N]) : Seq[Move] !Bound =
   ls = lines(bs);
   until(s -> s.i >= len(ls), s -> step(ls, s), {i: 0, out: ([] : Seq[Move])}, len(ls) + 1).out

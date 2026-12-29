@@ -27,7 +27,7 @@
 # It prints "status PHASE" lines and at the end: spent CENTS, tokens N, requests N, looks N, changes N,
 # failed N, issue WORD, detail TEXT, exit N. The result is dir/out/result.txt, as every worker writes it.
 c => exonoms.company#ddc54318ba5b95c0
-r => exonoms.relay#884f213672bbffb2
+r => exonoms.relay#f083a7368c65e628
 
 tb(t:Text) = enc(Utf8, t)
 txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
@@ -108,7 +108,8 @@ view(u:Run, k0:Text, arg:Seq[N]) : View !Io !Deny !Parse !Range @Proc =
   ws = c.words([(b == 9 ? true -> 32 | false -> b) | b <- arg]);
   w = len(ws) < 1 ? true -> [] | false -> ws[0];
   p0 = upto(w, 58);
-  f = clean(p0);
+  # What the company gave along stands in /work/in and may be read as well.
+  f = begins(p0, "/work/in/") and not r.contains(p0, tb("..")) ? true -> p0 | false -> clean(p0);
   line = tb(k0 ++ " ") ++ arg;
   # LOOK file.axc 80 220 and LOOK file.axc:80-220 ask for lines, whatever the word in front.
   k = k0 == "LOOK" and finishes(p0, ".axc") and lineasked(slice(arg, len(p0), len(arg))) ? true -> "READ" | false -> k0;
@@ -167,9 +168,16 @@ place(f:Seq[N], home:Seq[N]) : Seq[N] =
 homeof(vs:Seq[View]) : Seq[N] =
   fs = [v.file | v <- vs, finishes(v.file, ".axc"), not istest(v.file)];
   len(fs) > 0 and len([1 | f <- fs, f != fs[0]]) == 0 ? true -> fs[0] | false -> []
+# A text the task asks for in /work/out, such as an opinion (12-29: 28 answers went to one that could not
+# be saved). result.txt is made by this program itself.
+outname(p:Seq[N]) : Seq[N] =
+  n = begins(p, "/work/out/") ? true -> slice(p, 10, len(p)) | false -> [];
+  (finishes(n, ".md") or finishes(n, ".txt") or finishes(n, ".tsv")) and len([1 | b <- n, b == 47 or b <= 32]) == 0 and not begins(n, ".") and not begins(n, "relay") and not begins(n, "answer-") ? true -> n | false -> []
 edit(u:Run, m:Made, v:r.Move, home:Seq[N]) : Made !Io !Deny !Parse !Range @Proc =
-  f = place(clean(upto(v.arg, 58)), home);
-  len(f) < 1 ? true -> oops(m, v, tb("give the path of a real file in the working copy, not the path/file.axc of the example")) | false ->
+  o = v.k == "NEW" and v.shut ? true -> outname(c.trim(v.arg)) | false -> [];
+  len(o) > 0 ? true -> (o == tb("result.txt") or save(u, "out/" ++ txt(o), unlines(v.new)) ? true -> m | false -> oops(m, v, tb("it could not be saved"))) | false ->
+  (f = place(clean(upto(v.arg, 58)), home);
+   len(f) < 1 ? true -> oops(m, v, tb("give the path of a real file in the working copy, not the path/file.axc of the example")) | false ->
   (f == testing() and not r.contains(load(u, "in/brief.md"), tb("axiom.test")) and not r.contains(load(u, "in/brief.md"), testing()) ? true -> oops(m, v, tb("the checks every test uses stay as they are; the task is not about them. Use the ones that are there")) | false ->
    (not v.shut ? true -> oops(m, v, tb("its block has no <<< or no >>>" ++ "; it may have been cut off, give a shorter one")) | false ->
    (len([1 | e <- other(), finishes(f, e)]) > 0 and v.k != "CHANGE" ? true -> oops(m, v, tb("code is written only in EXONOMS (.axc)")) | false ->
@@ -180,7 +188,7 @@ edit(u:Run, m:Made, v:r.Move, home:Seq[N]) : Made !Io !Deny !Parse !Range @Proc 
         (none ? true -> {ok: false, out: old, why: tb("there is no such file")} | false -> r.patch(old, v.old, v.new, v.both)));
      not e.ok ? true -> oops(m, v, e.why) | false ->
      (w = write(u, f, r.text(finishes(f, ".axc") ? true -> r.unpinned(e.out) | false -> e.out));
-      w ? true -> {files: [x | x <- m.files, x != f] ++ [f], bad: m.bad} | false -> oops(m, v, tb("the file could not be written")))))))
+      w ? true -> {files: [x | x <- m.files, x != f] ++ [f], bad: m.bad} | false -> oops(m, v, tb("the file could not be written"))))))))
 changed(u:Run) : Seq[Seq[N]] !Io !Deny !Parse !Range @Proc =
   a = tool(u, 60, ["git", "add", "-A", "-N", "--", ".", ":(exclude,glob)**/*.orig", ":(exclude,glob)**/*.rej"], "");
   rows(tb(tool(u, 60, ["git", "diff", "--name-only", "HEAD", "--", ".", ":(exclude,glob)**/*.orig", ":(exclude,glob)**/*.rej"], "").out))
@@ -218,7 +226,8 @@ tidy(u:Run, f:Seq[N]) : B !Io !Deny !Parse !Range !Bound @Proc =
    (w = write(u, f, new);
     b = look(u, f);
     n = r.errorline(b.says, f);
-    b.ok or n == 0 or n > r.errorline(a.says, f) or not r.contains(b.says, tb(": expected ")) ? true -> true | false -> (back = write(u, f, old); false)))
+    # A strange character is found before anything else is read, so any later error is further on.
+    b.ok or n == 0 or (r.contains(a.says, tb("unexpected character")) and not r.contains(b.says, tb("unexpected character"))) or n > r.errorline(a.says, f) or not r.contains(b.says, tb(": expected ")) ? true -> true | false -> (back = write(u, f, old); false)))
 # A step with the name of a definition gets another name, and a call gets its module. A module by itself passes with it, so the
 # error can also come up in a test, about a module the change holds too.
 Spot = {f:Seq[N], n:N}
@@ -364,6 +373,7 @@ how(u:Run) : Text =
   "   Each takes the place of the definition with that name in the file; a new one is added. This is the way to change EXONOMS code: never give a whole file again.\n" ++
   "CHANGE path/file\n<<<\nthe old lines, exactly\n===\nthe new lines\n>>>\n" ++
   "NEW path/file\n<<<\nthe whole new file\n>>>\n" ++
+  "   A text the task asks for in /work/out, such as /work/out/opinion.md, is given in the same way. result.txt is made for you.\n" ++
   "DONE\n<<<\nevidence: 1: what shows acceptance condition 1 (one such line for each condition; only what really was checked)\nreflection: one sentence\nwasted: what cost you an answer that a program could have done for you, or nothing\npr_title: a short title of the change\n>>>\n" ++
   "BLOCKED reason                only when nobody could do this task as it stands\n\n" ++
   "After every change the program checks each changed .axc file and runs the tests you changed and those of a module you changed. Do not ask for that. Give DONE in the same answer as your last change when you expect it to be right: it counts only when the checks pass.\n" ++
@@ -437,6 +447,7 @@ turn(u:Run, fixed:Seq[N], s:State) : State !Io !Deny !Parse !Range !Oob !Bound @
    x = >File[u.scratch ++ "/answer-" ++ enc(Dec, s.n + 1)] txt(a.text);
    ms = r.moves(r.single(a.text));
    es = [m | m <- ms, m.k == "DEF" or m.k == "CHANGE" or m.k == "NEW"];
+   asked2 = [m | m <- es, len(outname(c.trim(m.arg))) < 1 and m.arg != tb("/work/out/result.txt")];
    made = fold({files: ([] : Seq[Seq[N]]), bad: ([] : Seq[N])}, es, (m, v) -> edit(u, m, v, homeof(s.views)));
    late = due(u, s.past) and len([1 | m <- ms, m.k != "LOOK" and m.k != "READ" and m.k != "FIND" and m.k != "RUN" and m.k != "NOTE"]) < 1 and len(ms) > 0;
    qs = late ? true -> [] | false -> slice([m | m <- ms, m.k == "LOOK" or m.k == "READ" or m.k == "FIND" or m.k == "RUN"], 0, 16);
@@ -448,7 +459,7 @@ turn(u:Run, fixed:Seq[N], s:State) : State !Io !Deny !Parse !Range !Oob !Bound @
    views = fold(fresh, got, (vs, v) -> keep(vs, v));
    ds = [m | m <- ms, m.k == "DONE"];
    bs = [m | m <- ms, m.k == "BLOCKED"];
-   lines = [l | m <- ds, l <- m.new, len(l) > 0];
+   lines = [r.numbered(l) | m <- ds, l <- m.new, len(l) > 0];
    code2 = len([f | f <- changed(u), finishes(f, ".axc")]) > 0;
    refusal = len(ds) < 1 ? true -> [] | false ->
      (not j.ok or len(made.bad) > 0 ? true -> tb("DONE does not count yet: the change is not right.\n") | false ->
@@ -460,13 +471,13 @@ turn(u:Run, fixed:Seq[N], s:State) : State !Io !Deny !Parse !Range !Oob !Bound @
      (nothing and not a.cut ? true -> tb("Your last answer held none of the lines a program can do (LOOK, READ, FIND, RUN, DEF, CHANGE, NEW, NOTE, DONE, BLOCKED).\n") | false -> []) ++
      (len(made.files) > 0 and j.ok and not done ? true -> tb("Nothing: " ++ enc(Dec, j.n) ++ " changed files are right and " ++ enc(Dec, j.tests) ++ " tests pass. Finish what the task still asks, or give DONE.\n") | false -> []);
    past = tb(enc(Dec, s.n + 1) ++ ": ") ++ (len(qs) == 0 and len(es) == 0 ? true -> tb("no look, no change") | false ->
-     slice(count(len(qs), "thing looked up", "things looked up") ++ count(len(made.files), "file changed", "files changed") ++ count(less(len(es), len(made.files)), "change that failed", "changes that failed"), 2, 400)) ++
+     slice(count(len(qs), "thing looked up", "things looked up") ++ count(len(made.files), "file changed", "files changed") ++ count(less(len(asked2), len(made.files)), "change that failed", "changes that failed"), 2, 400)) ++
      (len(made.files) > 0 ? true -> tb(j.ok ? true -> "; the checks passed" | false -> "; refused: " ++ txt(c.oneline(slice([b | b <- j.first, b < 128], 0, 120)))) | false -> []);
    nn = [slice(c.oneline(m.arg ++ [b | l <- m.new, b <- [32] ++ l]), 0, 600) | m <- ms, m.k == "NOTE"];
    kept = [o | o <- s.notes, len([1 | x <- nn, x == o]) == 0];
    again2 = len(made.files) > 0 and not j.ok and j.first == s.first;
    {n: s.n + 1, views: views, notes: slice(kept ++ nn, less(len(kept) + len(nn), 8), len(kept) + len(nn)), past: s.past ++ [past], last: last, tokens: tokens, nanos: nanos,
-    looks: s.looks + (len(es) == 0 ? true -> 1 | false -> 0), changes: s.changes + (len(made.files) > 0 ? true -> 1 | false -> 0), failed: s.failed + (len(made.files) > 0 and not j.ok or len(es) > 0 and len(made.files) == 0 ? true -> 1 | false -> 0),
+    looks: s.looks + (len(es) == 0 ? true -> 1 | false -> 0), changes: s.changes + (len(made.files) > 0 ? true -> 1 | false -> 0), failed: s.failed + (len(made.files) > 0 and not j.ok or len(asked2) > 0 and len(made.files) == 0 ? true -> 1 | false -> 0),
     idle: (nothing or late ? true -> s.idle + 1 | false -> 0), stuck: (again2 ? true -> s.stuck + 1 | false -> 0), first: j.first, ok: j.ok, checked: j.n, tests: j.tests, issue: "none", detail: "",
     end: (done ? true -> "done" | false -> (len(bs) > 0 and len(es) == 0 ? true -> "blocked" | false -> "")), result: (done ? true -> lines | false -> s.result),
     reason: (len(bs) > 0 ? true -> bs[0].arg | false -> [])})
