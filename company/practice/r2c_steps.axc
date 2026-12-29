@@ -1,0 +1,8 @@
+#task Write `rises`: how much each number of xs is higher than the one before it, and 0 where it is not higher. The first number has none before it, so the result is one shorter than xs (empty for an empty list).
+#sign rises(xs:Seq[N]) : Seq[N]
+#answer
+up(a:N, b:N) : N = b > a ? true -> b - a | false -> 0
+rises(xs:Seq[N]) : Seq[N] = [up(xs[i], xs[i + 1]) | i <- 0..len(xs) - 2]
+#check
+got() = [join([enc(Dec, v) | v <- rises([4, 9, 2, 2, 5])], " "), join([enc(Dec, v) | v <- rises([7])], " "), join([enc(Dec, v) | v <- rises([])], " ")]
+want() = ["5 0 0 3", "", ""]

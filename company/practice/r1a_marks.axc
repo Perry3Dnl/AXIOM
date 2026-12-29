@@ -1,0 +1,7 @@
+#task Write `kinds`: for every line of ls the text "note" when the line starts with the byte 35 (#), and "code" when it does not (an empty line is "code").
+#sign kinds(ls:Seq[Seq[N]]) : Seq[Text]
+#answer
+kinds(ls:Seq[Seq[N]]) : Seq[Text] = [(len(l) > 0 and slice(l, 0, 1) == [35] ? true -> "note" | false -> "code") | l <- ls]
+#check
+got() = [join(kinds([[35, 32], [97, 35], [], [35]]), " "), join(kinds([]), " ")]
+want() = ["note code code note", ""]

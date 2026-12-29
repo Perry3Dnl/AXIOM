@@ -1,0 +1,15 @@
+#task Write a test for the module practice.pick, with at least three checks: the first item, the last item, and a place that is not in the list, which fails with !Missing.
+#module practice.pick
+# practice.pick: one item of a list, or a failure when it is not there.
+export pick(xs:Seq[N], i:N) : N !Missing = need i < len(xs) !Missing; xs[i]
+#bad
+# practice.pick: one item of a list, or a failure when it is not there.
+export pick(xs:Seq[N], i:N) : N !Missing = need len(xs) > 0 !Missing; (xs[i] ? !_ -> 0 | v -> v)
+#answer
+# practice.pick: the first, the last and a missing item.
+t => axiom.test >Out
+p => practice.pick
+main = t.report("practice.pick", [
+  t.eq_int("first", p.pick([7, 8], 0), 7),
+  t.eq_int("last", p.pick([7, 8], 1), 8),
+  t.eq_text("missing", (p.pick([7, 8], 2) ? !Missing -> "refused" | v -> "a value"), "refused")])
