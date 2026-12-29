@@ -27,8 +27,8 @@
 # It prints "status PHASE" lines and at the end: spent CENTS, tokens N, requests N, looks N, changes N,
 # failed N, issue WORD, detail TEXT, exit N. The result is dir/out/result.txt, as every worker writes it.
 c => exonoms.company#ddc54318ba5b95c0
-r => exonoms.relay#49cce976bf7b9b1d
-pr => exonoms.practice#5647a38d0434f65f
+r => exonoms.relay#13168bfba17e95f1
+pr => exonoms.practice#84c60652ca2628a1
 
 tb(t:Text) = enc(Utf8, t)
 txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
@@ -239,12 +239,11 @@ spots(says:Seq[N], f:Seq[N], fs:Seq[Seq[N]]) : Seq[Spot] =
 at0(bs:Seq[N]) : N = len(bs) < 1 ? true -> 0 | false -> bs[0]
 unhid(u:Run, f:Seq[N], fs:Seq[Seq[N]], k:N) : B !Io !Deny !Parse !Range !Bound @Proc =
   a = look(u, f);
-  w = r.hidden(a.says);
   ss = spots(a.says, f, fs);
   k == 0 or a.ok or len(ss) < 1 ? true -> false | false ->
   (s = ss[0];
    old = r.lines(text(u, s.f));
-   new = len(w) > 0 ? true -> r.unhide(old, s.n, w) | false -> (r.contains(a.says, tb("slice takes 3 argument")) ? true -> r.sliced(old) | false -> r.qualified(a.says, old));
+   new = r.righted(a.says, old, s.n);
    new == old ? true -> false | false -> (x = write(u, s.f, r.text(new)); k ? 0 -> true | m -> unhid(u, f, fs, m - 1)))
 # "name axiom.x" and "header x => axiom.x#hash" of a module, or [] when the file is none.
 Id = {name:Seq[N], pin:Seq[N]}
@@ -313,7 +312,7 @@ Refused = {file:Seq[N], was:Seq[N], says:Seq[N]}
 Judged = {ok:B, n:N, tests:N, says:Seq[N], first:Seq[N], wrong:Seq[Refused]}
 judge(u:Run) : Judged !Io !Deny !Parse !Range !Oob !Bound @Proc =
   fs = [f | f <- changed(u), finishes(f, ".axc")];
-  mended = [[tidy(u, f), unhid(u, f, fs, 6)] | f <- fs, len(text(u, f)) > 0];
+  mended = [[tidy(u, f), unhid(u, f, fs, 10)] | f <- fs, len(text(u, f)) > 0];
   sp = until(s -> len(s.todo) < 1 or len(s.seen) > 60, s -> spread(u, s), {todo: [f | f <- fs, not istest(f)], seen: ([] : Seq[Seq[N]])}, 80);
   now2 = [f | f <- changed(u), finishes(f, ".axc")];
   there = [f | f <- now2, len(text(u, f)) > 0];
@@ -388,6 +387,12 @@ State = {n:N, refused:Seq[Refused], views:Seq[View], notes:Seq[Seq[N]], past:Seq
 example() : Seq[N] = tb("\n# How a test looks\n```\n# axiom.stats: the mean of whole numbers.\nt => axiom.test >Out\nstats => axiom.stats\nmain = t.report(\"stats\", [\n" ++
   "  t.eq_int(\"two numbers\", stats.mean_of([2, 4]) as I, 3),\n  t.is_true(\"a fraction\", stats.mean_of([1, 2]) == 3 / 2),\n  t.eq_text(\"empty\", (stats.mean_of([]) ? !Empty -> \"refused\" | v -> \"a value\"), \"refused\")])\n```\n" ++
   "Also in axiom.test: eq_bool, eq_ints, eq_texts, is_false, and nothing more: there is no eq_q, so compare two fractions with is_true and ==. A test is one file with one main, such as compiler/tests/axiom/stats_test.axc.\n")
+# Shown when the task is about files, folders or a program to run (12-29: three sessions asked how a test does that).
+onfiles(brief:Seq[N]) : B = len([1 | w <- ["folder", "stdout", "prints", "run_process", "company/steps", "records/"], r.contains(brief, tb(w))]) > 0
+example2(brief:Seq[N]) : Seq[N] = not onfiles(brief) ? true -> [] | false -> tb("\n# How a test makes a folder and a file, and runs a program\n```\nt => axiom.test >Out\nsh(args:Seq[Text]) = run_process(\"/usr/bin/env\", args, \"\")\nmain =\n" ++
+  "  dir = fold(\"\", sh([\"mktemp\", \"-d\"]).out, (s, c) -> (c == '\\n' ? true -> s | false -> s ++ [c]));\n  made = make_dir(dir ++ \"/items\");\n  >File[dir ++ \"/items/W-1.txt\"] enc(Utf8, \"state: open\\n\");\n" ++
+  "  names = @Dir[dir ++ \"/items\"];\n  p = sh([\"cat\", dir ++ \"/items/W-1.txt\"]);\n  gone = sh([\"rm\", \"-rf\", dir]);\n  t.report(\"folder\", [t.eq_texts(\"names\", names, [\"W-1.txt\"]), t.eq_text(\"prints\", p.out, \"state: open\\n\"), t.is_true(\"ends well\", p.exit == 0)])\n```\n" ++
+  "A test can not call the definitions of a program. So put the work in a module, such as company/modules/exonoms/NAME.axc, with functions that get the texts of the files and give back the lines; test those. The program itself only reads the files, calls the module and prints.\n")
 # Said again at the end of every request, because what stands last is followed best.
 shape(home:Seq[N]) : Text =
   file = len(home) < 1 ? true -> "path/file.axc" | false -> txt(home);
@@ -404,8 +409,10 @@ looking(past:Seq[Seq[N]]) : N =
   len(tried) < 1 ? true -> len(past) | false -> less(len(past), tried[len(tried) - 1] + 1)
 # After so many of them an answer without a change does nothing any more (12-29: the first real sessions
 # gave 19 answers with only lookups, and not one change).
-patience() = 4
-due(u:Run, past:Seq[Seq[N]]) : B = u.work and looking(past) >= patience()
+# Once a change was tried, two such answers are enough: what it still lacks stands in the errors (12-29:
+# sessions of 14 answers with one to three changes).
+patience(past:Seq[Seq[N]]) : N = looking(past) < len(past) ? true -> 2 | false -> 4
+due(u:Run, past:Seq[Seq[N]]) : B = u.work and looking(past) >= patience(past)
 # The commands of an earlier session that only read are done again, so nobody asks for them twice.
 reads(v:Seq[N]) : B =
   not begins(v, "RUN ") or
@@ -531,7 +538,7 @@ session(u:Run) =
   brief = load(u, "in/brief.md");
   need len(brief) > 0 !Setup;
   sheet = tb(tool(u, 30, ["git", "show", "HEAD:docs/ai/SHEET.md"], "").out);
-  fixed = tb(how(u)) ++ [10] ++ sheet ++ example() ++ instructions(u) ++ head("The task") ++ cutend(brief, 24000);
+  fixed = tb(how(u)) ++ [10] ++ sheet ++ example() ++ example2(brief) ++ instructions(u) ++ head("The task") ++ cutend(brief, 24000);
   say = >Out "status looking up what the task names\n";
   z = ledger(u, 0, 0);
   s = until(s -> over(u, s), s -> (t = turn(u, fixed, s); l = leave(u, t); t), start(u, brief), u.most + 2);

@@ -464,11 +464,11 @@ inrecord(ts:Seq[Tok], j:N) : B =
 export unhide(fl:Seq[Seq[N]], n:N, w:Seq[N]) : Seq[Seq[N]] !Bound =
   ds = [i | i <- 0..len(fl) - 1, i < n, len(name(fl[i])) > 0];
   len(ds) < 1 or len(w) < 1 ? true -> fl | false ->
-  (d = ds[len(ds) - 1]; e = stop(fl, d);
+  (d = ds[len(ds) - 1]; e = stop(fl, d); alias = len([1 | l <- fl, header(l), name(l) == w]) > 0;
    bs = text(slice(fl, d, e));
    read = until(s -> s.i >= len(bs), s -> cut(bs, s), {i: 0, gap: 0, out: ([] : Seq[Tok])}, len(bs) + 1);
    ts = read.out;
-   calls = len([1 | i <- 0..len(ts) - 1, ts[i].s == w and is(ts, i + 1, "(") and len(tok(ts, i + 1).gap) == 0]) > 0;
+   calls = len([1 | i <- 0..len(ts) - 1, ts[i].s == w and ((is(ts, i + 1, "(") and len(tok(ts, i + 1).gap) == 0) or (alias and is(ts, i + 1, ".") and not was(ts, i, ".")))]) > 0;
    calls ? true -> fl | false ->
    (new = [b | i <- 0..len(ts) - 1, b <- (t = ts[i];
       t.gap ++ t.s ++ (t.s == w and not was(ts, i, ".") and not (is(ts, i + 1, ":") and inrecord(ts, i)) ? true -> [49] | false -> []))];
@@ -477,7 +477,7 @@ export unhide(fl:Seq[Seq[N]], n:N, w:Seq[N]) : Seq[Seq[N]] !Bound =
 export hidden(says:Seq[N]) : Seq[N] =
   p = tb("local name '");
   is2 = [i | i <- 0..len(says) - 1, says[i] == 108, slice(says, i, i + len(p)) == p];
-  len(is2) < 1 or not contains(says, tb("hides the definition")) ? true -> [] | false ->
+  len(is2) < 1 or not (contains(says, tb("hides the definition")) or contains(says, tb("hides the header alias"))) ? true -> [] | false ->
   (a = is2[0] + len(p); slice(says, a, first([a + k | k <- 0..80, at(says, a + k) == 39], a)))
 
 # "'trim' is not defined in this file; it is exported by a header module, so write text.trim": the
@@ -495,6 +495,39 @@ export qualified(says:Seq[N], fl:Seq[Seq[N]]) : Seq[Seq[N]] !Bound =
     read = until(s -> s.i >= len(bs), s -> cut(bs, s), {i: 0, gap: 0, out: ([] : Seq[Tok])}, len(bs) + 1);
     ts = read.out;
     lines([b | i <- 0..len(ts) - 1, b <- (t = ts[i]; t.gap ++ (t.s == w and is(ts, i + 1, "(") and not was(ts, i, ".") ? true -> full | false -> t.s))] ++ slice(bs, read.gap, len(bs)))))
+
+# "'a => axiom.text' is not used; remove the line": those header lines are left out.
+export dropped(says:Seq[N], fl:Seq[Seq[N]]) : Seq[Seq[N]] =
+  ms = [slice(l, 0, first([i | i <- 0..len(l) - 1, startsw(after(l, i), tb("' is not used; remove the line"))], 0)) | l <- lines(says), begins(l, "  line ")];
+  hs = [after(m, first([i | i <- 0..len(m) - 1, m[i] == 39], len(m)) + 1) | m <- ms, len(m) > 0];
+  [l | l <- fl, not header(l) or len([1 | h <- hs, len(h) > 0, startsw(trim(l), h)]) == 0]
+
+# Small helpers that nearly every company file has, so that models use them as if they were built in.
+# When the checker does not know one, its definition is put in; what that one needs comes next.
+helpers() : Seq[Text] = [
+  "tb(tx:Text) : Seq[N] = enc(Utf8, tx)",
+  "txt(bs:Seq[N]) : Text = dec(Utf8, [(b as U8) | b <- bs])",
+  "startsw(bs:Seq[N], p:Seq[N]) : B = len(p) <= len(bs) and slice(bs, 0, len(p)) == p",
+  "begins(bs:Seq[N], p:Text) : B = (q = enc(Utf8, p); len(q) <= len(bs) and slice(bs, 0, len(q)) == q)",
+  "contains(bs:Seq[N], p:Seq[N]) : B = len(p) <= len(bs) and len([i | i <- 0..len(bs) - len(p), slice(bs, i, i + len(p)) == p]) > 0",
+  "unlines(ls:Seq[Seq[N]]) : Seq[N] = [b | l <- ls, b <- l ++ [10]]"]
+export supplied(says:Seq[N], fl:Seq[Seq[N]]) : Seq[Seq[N]] =
+  ds = [tb(h) | h <- helpers(), contains(says, tb("unknown capability '") ++ name(tb(h)) ++ [39])];
+  any = [i | i <- 0..len(fl) - 1, len(name(fl[i])) > 0, not header(fl[i])];
+  len(ds) < 1 or len(any) < 1 or len([1 | l <- fl, name(l) == name(line(ds, 0))]) > 0 ? true -> fl | false ->
+  (d = first(any, 0); up = above(fl, d);
+   # Notes at the beginning of a file are about the file, not about its first definition.
+   from = up == 0 ? true -> d | false -> up;
+   slice(fl, 0, from) ++ [line(ds, 0)] ++ slice(fl, from, len(fl)))
+
+# What the checker says about line n, put right where only one answer is possible; the same lines when not.
+export righted(says:Seq[N], fl:Seq[Seq[N]], n:N) : Seq[Seq[N]] !Bound =
+  w = hidden(says); hs = rightheader(says);
+  len(w) > 0 ? true -> unhide(fl, n, w) | false ->
+  (len(hs) > 0 ? true -> withheader(fl, hs) | false ->
+   (contains(says, tb("is not used; remove the line")) ? true -> dropped(says, fl) | false ->
+    (contains(says, tb("slice takes 3 argument")) ? true -> sliced(fl) | false ->
+     (contains(says, tb("unknown capability '")) ? true -> supplied(says, fl) | false -> qualified(says, fl)))))
 
 # ============================================================== how an error is mended
 # What the checker says, and how it is written instead: for errors a model met more than once in one
@@ -514,6 +547,9 @@ mends() : Seq[Mend] = [
   {says: "outside the subject's domain Seq", how: "The choice stands behind the whole list, so it asks the list. To choose for each item, put the choice in front, inside the list: [(test(x) ? true -> a | false -> b) | x <- xs]."},
   {says: "expected 'name', found '?'", how: "Here a choice stands where a pattern of the choice before it must stand. Put the inner choice between parentheses, and to choose for each item of a list put the choice in front, inside the list: [(test(x) ? true -> a | false -> b) | x <- xs]."},
   {says: "expected 'name', found ']'", how: "There is a ] too many, or arms of a choice stand behind a list. For each item: [(test(x) ? true -> a | false -> b) | x <- xs]."},
+  {says: "unknown capability 'num'", how: "The number in a Text is dec(Dec, t) as N, once you know that it holds only digits; the text of a number is enc(Dec, n)."},
+  {says: "sort keys must be numbers or Text, got", how: "Sort by a number or a Text, never by bytes or a record: sort(x -> x.name, xs), with name:Text."},
+  {says: "'*' expects numbers, got Text", how: "A text is repeated with fold: fold(\"\", 1..16, (s, _) -> s ++ \"00\")."},
   {says: "cannot compare B with N", how: "A test is true or false, not 0 or 1: write b, or not b."}]
 export mend(says:Seq[N]) : Seq[N] = [b | m <- mends(), contains(says, tb(m.says)), b <- tb(m.how ++ "\n")]
 
