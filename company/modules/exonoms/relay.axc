@@ -51,9 +51,18 @@ bare(l:Seq[N]) : Seq[N] =
   es = [i | i <- 0..len(s) - 1, not (isws(s[i]) or s[i] == 96 or s[i] == 42)];
   len(es) < 1 ? true -> [] | false -> slice(s, 0, es[len(es) - 1] + 1)
 Word = {k:Text, arg:Seq[N]}
+# Every p in bs becomes w.
+exchange(bs:Seq[N], p:Seq[N], w:Seq[N]) : Seq[N] =
+  fold({out: ([] : Seq[N]), skip: 0}, [i | i <- 0..len(bs) - 1], (s, i) ->
+    (s.skip > 0 ? true -> {out: s.out, skip: s.skip - 1} | false ->
+     (len(p) > 0 and slice(bs, i, i + len(p)) == p ? true -> {out: s.out ++ w, skip: len(p) - 1} | false -> {out: s.out ++ [at(bs, i)], skip: 0}))).out
+# What some models put around a command: a <br> behind it, and more commands on one line, "RUN a; RUN b".
+neat(w:Text, bs:Seq[N]) : Seq[N] =
+  a = fold(bs, ["</br>", "<br>", "<br/>"], (a, e) -> (t = trim(a); p = tb(e); len(t) >= len(p) and slice(t, len(t) - len(p), len(t)) == p ? true -> slice(t, 0, len(t) - len(p)) | false -> a));
+  w == "RUN" ? true -> exchange(a, tb("; RUN "), tb("; ")) | false -> a
 word(l:Seq[N]) : Seq[Word] =
   b = bare(l);
-  [{k: w, arg: trim((begins(s, "**") ? true -> after(s, 2) | false -> (begins(s, ":") ? true -> after(s, 1) | false -> s)))} |
+  [{k: w, arg: trim(neat(w, (begins(s, "**") ? true -> after(s, 2) | false -> (begins(s, ":") ? true -> after(s, 1) | false -> s))))} |
     w <- words(), begins(b, w), not letter(at(b, len(w))), s <- [[(c == 96 and w != "RUN" ? true -> 32 | false -> c) | c <- after(b, len(w))]]]
 fence(l:Seq[N]) : B = begins(trim(l), "```")
 opens(l:Seq[N]) : B = begins(trim(l), "<<<") or fence(l)
@@ -473,7 +482,11 @@ mends() : Seq[Mend] = [
   {says: "does not accept Seq[N]", how: "The Text of bytes is dec(Utf8, [(b as U8) | b <- bs]); the text of one number is enc(Dec, n)."},
   {says: "must be N, got I", how: "The checker can not see that this difference stays 0 or more. Use a counter: go(t, n:N) = n ? 0 -> t | m -> go(rest, m - 1). Here m is n and at least 1, so m - 1 is fine. The counter is only a limit: start it with len(t) and lower it by 1 at each step, also when a step takes more than one."},
   {says: "unknown escape", how: "The escapes are \\n, \\t, \\\\, \\\" and \\'. Leave any other one out."},
-  {says: "no strictly decreasing N measure", how: "Give the recursion a counter that is lowered by 1 at each step: go(t, n:N) = n ? 0 -> t | m -> go(rest, m - 1), started with len(t). Or go along a list with fold: fold(start, xs, (s, x) -> next)."}]
+  {says: "no strictly decreasing N measure", how: "Give the recursion a counter that is lowered by 1 at each step: go(t, n:N) = n ? 0 -> t | m -> go(rest, m - 1), started with len(t). Or go along a list with fold: fold(start, xs, (s, x) -> next)."},
+  {says: "outside the subject's domain Seq", how: "The choice stands behind the whole list, so it asks the list. To choose for each item, put the choice in front, inside the list: [(test(x) ? true -> a | false -> b) | x <- xs]."},
+  {says: "expected 'name', found '?'", how: "Here a choice stands where a pattern of the choice before it must stand. Put the inner choice between parentheses, and to choose for each item of a list put the choice in front, inside the list: [(test(x) ? true -> a | false -> b) | x <- xs]."},
+  {says: "expected 'name', found ']'", how: "There is a ] too many, or arms of a choice stand behind a list. For each item: [(test(x) ? true -> a | false -> b) | x <- xs]."},
+  {says: "cannot compare B with N", how: "A test is true or false, not 0 or 1: write b, or not b."}]
 export mend(says:Seq[N]) : Seq[N] = [b | m <- mends(), contains(says, tb(m.says)), b <- tb(m.how ++ "\n")]
 
 # ============================================================== more than one error for each request

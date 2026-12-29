@@ -27,7 +27,7 @@
 # It prints "status PHASE" lines and at the end: spent CENTS, tokens N, requests N, looks N, changes N,
 # failed N, issue WORD, detail TEXT, exit N. The result is dir/out/result.txt, as every worker writes it.
 c => exonoms.company#ddc54318ba5b95c0
-r => exonoms.relay#f083a7368c65e628
+r => exonoms.relay#b815ea20cdea5539
 
 tb(t:Text) = enc(Utf8, t)
 txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
@@ -340,7 +340,8 @@ again(u:Run, body:Text, started:B, t:Try) : Try !Io !Deny !Parse @Proc @File =
   what = k == 200 ? true -> "none" | false -> r.issue(k, tb(t.p.out), u.family == "gemini", started);
   w = k == 200 ? true -> 0 | false -> r.pause(what, k, tb(t.p.out), [b | b <- @Bytes[u.scratch ++ "/response.json.headers"]], t.n);
   w < 1 ? true -> {p: t.p, n: t.n, end: true} | false -> (z = sh(["sleep", enc(Dec, w)], ""); {p: post(u, body), n: t.n + 1, end: false})
-# quiet: the last answer was thought away. GLM thinks past any limit, so Z.ai is then asked to answer at once.
+# quiet: an answer for this task was thought away. GLM thinks past any limit, and does it again after one quiet answer
+# (12-29: 5 of 13 answers were empty), so Z.ai is asked to answer at once from then on.
 ask(u:Run, prompt:Seq[N], started:B, quiet:B) : Answer !Io !Deny !Parse !Range !Oob !Bound @Proc @File >File =
   x = >File[u.scratch ++ "/request"] txt(prompt);
   plain = enc(Json, {model: u.model, messages: [{role: "user", content: txt(prompt)}], max_tokens: 16000, stream: false});
@@ -438,7 +439,7 @@ leave(u:Run, s:State) : B !Io !Deny !Parse !Range @Proc =
 evidence(ls:Seq[Seq[N]]) : N = len([1 | l <- ls, begins(l, "evidence: ")])
 turn(u:Run, fixed:Seq[N], s:State) : State !Io !Deny !Parse !Range !Oob !Bound @Proc @File >File >Out =
   say = >Out "status model request " ++ enc(Dec, s.n + 1) ++ "\n";
-  a = ask(u, prompt(u, fixed, s), s.n > 0, s.idle > 0);
+  a = ask(u, prompt(u, fixed, s), s.n > 0, len([1 | x <- s.past, r.contains(x, tb("no look, no change"))]) > 0);
   nanos = s.nanos + a.nanos; tokens = s.tokens + a.tokens;
   w = ledger(u, nanos, tokens);
   a.issue != "none" ? true ->
