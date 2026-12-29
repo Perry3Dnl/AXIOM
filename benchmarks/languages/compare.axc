@@ -1,6 +1,7 @@
-# EXONOMS (AXIOM native, built by axs) against C, Rust, Go, Java and JavaScript on one
+# EXONOMS (AXIOM native, built by axs) against C, Rust, Go, Java, JavaScript and Blood on one
 # ARM64 worker. Every language runs the same algorithm as the C references of
-# benchmarks/{segmented-sieve,nqueens,matrix-product}; see README.md here.
+# benchmarks/{segmented-sieve,nqueens,matrix-product}; see README.md here. The plain odd sieve of
+# benchmarks/prime-count has a C reference only.
 # Method: every program runs once untimed, then R timed runs in rotating order. Wall time per
 # process, so start-up (JVM, Node) and output are included for all. Every output is
 # checked against the known answer. A program past the time limit is recorded as over the limit
@@ -90,24 +91,34 @@ bx_record(work:Text, title:Text, n:I, want:I, ps:Seq[Prog], a:Acc, skipped:Seq[T
   ", \"samples_ms\": {" ++ txt(joinb([tb(bx_jstr(ps[k].name) ++ ": [" ++ txt(joinb([tb(bx_ms(v)) | v <- a.samples[k]], tb(", "))) ++ "]") | k <- 0..len(ps) - 1, len(a.samples[k]) > 0], tb(", "))) ++ "}}"
 
 # ---- The references and the workloads -----------------------------------------------------------
-Refs = {sieve:Text, queens:Text, matrix:Text, rust:Text, go:Text, java:Seq[Text], node:Seq[Text]}
+Refs = {sieve:Text, odd:Text, queens:Text, matrix:Text, rust:Text, go:Text, java:Seq[Text], node:Seq[Text], blood:Text}
 bx_cc(c:Cfg, cc:Text, src:Text, name:Text, extra:Seq[Text]) : Text =
   exe = c.build ++ "/" ++ name;
   r = bx_must(bx_sh([cc, "-O3", "-march=native", "-std=c11"] ++ extra ++ [c.root ++ "/" ++ src, "-o", exe], ""), "cc " ++ src);
   exe
+# Blood builds packages, not single files: a folder with the source and a manifest. Its own release
+# defaults (LLVM -O3, overflow and bounds checks on) for this machine's CPU, as cc and rustc get.
+bx_blood(c:Cfg, blood:Text) : N =
+  dir = c.build ++ "/blood";
+  r1 = bx_must(bx_sh(["mkdir", "-p", dir], ""), "mkdir blood");
+  r2 = bx_must(bx_sh(["cp", c.root ++ "/benchmarks/languages/reference.blood", dir], ""), "copy reference.blood");
+  w = (>File[dir ++ "/package.blood"] "Package {\n    name: \"reference\"\n    src: \".\"\n    entry: \"reference.main\"\n    deps: []\n}\n"; 0);
+  bx_must(bx_sh(["-C", dir, "BLOOD_CPU=native", blood, "build", "reference.main", "--release", "-o", c.build ++ "/blood_ref"], ""), "blood build")
 bx_refs(c:Cfg, t:Seq[Text]) : Refs =
   h = c.root ++ "/benchmarks/languages/";
   rs1 = (not bx_inc(c, "Rust") ? true -> 0 | false -> bx_must(bx_sh([t[1], "-C", "opt-level=3", "-C", "target-cpu=native", "-o", c.build ++ "/rust_ref", h ++ "reference.rs"], ""), "rustc"));
   go1 = (not bx_inc(c, "Go") ? true -> 0 | false -> bx_must(bx_sh(["GOFLAGS=-trimpath", "CGO_ENABLED=0", t[2], "build", "-o", c.build ++ "/go_ref", h ++ "reference.go"], ""), "go build"));
   jv1 = (not bx_inc(c, "Java") ? true -> 0 | false -> bx_must(bx_sh([t[3], "-d", c.build, h ++ "Reference.java"], ""), "javac"));
+  bl1 = (not bx_inc(c, "Blood") ? true -> 0 | false -> bx_blood(c, t[6]));
   {sieve: bx_cc(c, t[0], "benchmarks/segmented-sieve/reference.c", "c_sieve", ([] : Seq[Text])),
+   odd: bx_cc(c, t[0], "benchmarks/prime-count/reference.c", "c_primes", ([] : Seq[Text])),
    queens: bx_cc(c, t[0], "benchmarks/nqueens/reference.c", "c_queens", ["-pthread"]),
    matrix: bx_cc(c, t[0], "benchmarks/matrix-product/reference.c", "c_matrix", ([] : Seq[Text])),
    rust: c.build ++ "/rust_ref", go: c.build ++ "/go_ref", java: [t[4], "-cp", c.build, "Reference"],
-   node: [t[5], h ++ "reference.mjs"]}
+   node: [t[5], h ++ "reference.mjs"], blood: c.build ++ "/blood_ref"}
 bx_others(f:Refs, args:Seq[Text]) : Seq[Prog] =
   [{name: "Rust", cmd: [f.rust] ++ args, word: 0}, {name: "Go", cmd: [f.go] ++ args, word: 0}, {name: "Java", cmd: f.java ++ args, word: 0},
-   {name: "JavaScript", cmd: f.node ++ args, word: 0}]
+   {name: "JavaScript", cmd: f.node ++ args, word: 0}, {name: "Blood", cmd: [f.blood] ++ args, word: 0}]
 bx_pin(c:Cfg, m:Text) : Text =
   r = bx_sh(c.run ++ [c.axcheck, "--modules=" ++ c.root ++ "/compiler/modules", "--interface", m], "");
   ls = [l | l <- splitb(tb(r.out), 10), starts(l, tb("module identity "))];
@@ -116,15 +127,21 @@ Work = {id:Text, title:Text, sizes:Seq[I], quick:Seq[I]}
 works() : Seq[Work] =
   [{id: "sieve-bytes", title: "Segmented prime count, 32 KiB byte window", sizes: [1000000, 10000000, 100000000, 10000000000], quick: [1000000]},
    {id: "sieve-bits", title: "Segmented prime count, 4 KiB bit window", sizes: [10000000, 100000000, 10000000000], quick: [10000000]},
+   {id: "sieve-odd", title: "Prime count, one table of all odd numbers", sizes: [10000000], quick: [1000000]},
    {id: "queens", title: "N-Queens, eight-way symmetry, one thread", sizes: [8, 12, 14, 16, 17], quick: [8, 12]},
    {id: "matrix", title: "Exact integer matrix product, rank 4 factors", sizes: [64, 128, 256, 512, 1024], quick: [64]}]
 primes(n:I) : I = n ? 1000000 -> 78498 | 10000000 -> 664579 | 100000000 -> 5761455 | _ -> 455052511
 queens(n:I) : I = n ? 8 -> 92 | 10 -> 724 | 12 -> 14200 | 14 -> 365596 | 15 -> 2279184 | 16 -> 14772512 | _ -> 95815104
-Srcs = {sieve:Text, queens:Text, matrix:Text, ntpin:Text}
+Srcs = {sieve:Text, odd:Text, queens:Text, matrix:Text, ntpin:Text}
 BxCase = {want:I, progs:Seq[Prog]}
+bx_eam(c:Cfg, s:Srcs, nn:Text) : Prog =
+  {name: "EXONOMS + EAM", cmd: bx_axiom(c, "eam", "nt => axiom.number_theory#" ++ s.ntpin ++ "\nmain = >Out enc(Dec, nt.prime_count(" ++ nn ++ "))\n"), word: 0}
 bx_case(c:Cfg, s:Srcs, f:Refs, w:Work, n:I) : BxCase =
   nn = enc(Dec, n);
-  w.id == "queens" ? true ->
+  w.id == "sieve-odd" ? true ->
+    {want: primes(n), progs: [{name: "EXONOMS", cmd: bx_axiom(c, "ax", s.odd ++ "\nmain = >Out enc(Dec, odd(" ++ nn ++ "))\n"), word: 0}, bx_eam(c, s, nn),
+                              {name: "C", cmd: [f.odd, "odd", nn], word: 0}]}
+  | false -> (w.id == "queens" ? true ->
     {want: queens(n), progs: [{name: "EXONOMS", cmd: bx_axiom(c, "ax", s.queens ++ "\nmain = >Out enc(Dec, nqsym(" ++ nn ++ "))\n"), word: 0},
                               {name: "EXONOMS + EAM", cmd: bx_axiom(c, "eam", s.queens ++ "\nmain = >Out enc(Dec, nqsym_aam(" ++ nn ++ "))\n"), word: 0},
                               {name: "C", cmd: [f.queens, nn, "sym"], word: 1}] ++ bx_others(f, ["queens", nn])}
@@ -140,8 +157,8 @@ bx_case(c:Cfg, s:Srcs, f:Refs, w:Work, n:I) : BxCase =
     (bits = w.id == "sieve-bits"; win = (bits ? true -> "512" | false -> "32768"); kind = (bits ? true -> "bits" | false -> "bytes");
      {want: primes(n),
       progs: [{name: "EXONOMS", cmd: bx_axiom(c, "ax", s.sieve ++ "\nmain = >Out enc(Dec, " ++ (bits ? true -> "segbits(" | false -> "segbytes(") ++ nn ++ ", " ++ win ++ "))\n"), word: 0},
-              {name: "EXONOMS + EAM", cmd: bx_axiom(c, "eam", "nt => axiom.number_theory#" ++ s.ntpin ++ "\nmain = >Out enc(Dec, nt.prime_count(" ++ nn ++ "))\n"), word: 0},
-              {name: "C", cmd: [f.sieve, kind, nn, win], word: 0}] ++ bx_others(f, [kind, nn, win])}))
+              bx_eam(c, s, nn),
+              {name: "C", cmd: [f.sieve, kind, nn, win], word: 0}] ++ bx_others(f, [kind, nn, win])})))
 BxRun = {lines:Seq[Text], skipped:Seq[Text]}
 bx_size(c:Cfg, s:Srcs, f:Refs, w:Work, r:BxRun, n:I) : BxRun =
   cs = bx_case(c, s, f, w, n);
@@ -169,16 +186,16 @@ main =
        only: bx_csv(bx_opt(args, "--only=", "")), work: bx_csv(bx_opt(args, "--work=", "")),
        sizes: [bx_int(x) | x <- bx_csv(bx_opt(args, "--sizes=", ""))]};
   need len(c.runner) > 0 or here == "aarch64" or here == "arm64" !Failed;
-  names = ["cc", "rustc", "go", "javac", "java", "node"];
+  names = ["cc", "rustc", "go", "javac", "java", "node", "blood"];
   tools = [bx_which(t) | t <- names];
-  needs = ["C", "Rust", "Go", "Java", "Java", "JavaScript"];
+  needs = ["C", "Rust", "Go", "Java", "Java", "JavaScript", "Blood"];
   missing = [names[k] | k <- 0..len(names) - 1, tools[k] == "", bx_inc(c, needs[k])];
   m0 = (>Out (len(missing) > 0 ? true -> "missing tools: " ++ txt(joinb([tb(x) | x <- missing], tb(", "))) ++ "\n" | false -> ""); 0);
   need len(missing) == 0 !Failed;
   f = bx_refs(c, tools);
-  lang = ["C", "Rust", "Go", "Java", "JavaScript"]; ti = [0, 1, 2, 4, 5]; vflag = ["--version", "--version", "version", "-version", "--version"];
-  vs = [[lang[k], bx_line1((r.out == "" ? true -> r.err | false -> r.out))] | k <- 0..4, bx_inc(c, lang[k]), r <- [bx_sh([tools[ti[k]], vflag[k]], "")]];
-  s = {sieve: tb_text(root ++ "/benchmarks/segmented-sieve/solver.axc"), queens: tb_text(root ++ "/benchmarks/nqueens/nqueens.axc"),
+  lang = ["C", "Rust", "Go", "Java", "JavaScript", "Blood"]; ti = [0, 1, 2, 4, 5, 6]; vflag = ["--version", "--version", "version", "-version", "--version", "--version"];
+  vs = [[lang[k], bx_line1((r.out == "" ? true -> r.err | false -> r.out))] | k <- 0..5, bx_inc(c, lang[k]), r <- [bx_sh([tools[ti[k]], vflag[k]], "")]];
+  s = {sieve: tb_text(root ++ "/benchmarks/segmented-sieve/solver.axc"), odd: tb_text(root ++ "/benchmarks/prime-count/solver.axc"), queens: tb_text(root ++ "/benchmarks/nqueens/nqueens.axc"),
        matrix: tb_text(root ++ "/benchmarks/matrix-product/solver.axc"), ntpin: bx_pin(c, "axiom.number_theory")};
   allres = fold({lines: ([] : Seq[Text]), skipped: ([] : Seq[Text])}, [w | w <- works(), len(c.work) == 0 or len([1 | x <- c.work, x == w.id]) > 0], (all, w) ->
           (r = fold({lines: ([] : Seq[Text]), skipped: ([] : Seq[Text])}, [n | n <- (c.quick ? true -> w.quick | false -> w.sizes), len(c.sizes) == 0 or len([1 | x <- c.sizes, x == n]) > 0], (acc, n) -> bx_size(c, s, f, w, acc, n));

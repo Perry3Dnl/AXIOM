@@ -10,7 +10,9 @@ classic benchmark: the record is Q(27) (TU Dresden on FPGAs, 2016; checked in 20
   split into independent tasks (first-row choice x second-row choice) and summed with `fold`, which the
   native realization runs on all cores (the former docs/NATIVE.md (removed under native-only, #168; see Git history), "Parallel realization").
 - `reference.c`: the same algorithms in C (`mirror`, `sym`, and `sym-mt` with pthreads over the same tasks).
-- `direct_arm64.py`: compiles the AXIOM solvers to ARM64 machine code and compares them with C.
+- `nqueens_test.axc`: all solvers against the published counts.
+- Current numbers, EXONOMS built by axs next to C and other languages: [../languages](../languages/README.md).
+- `direct_arm64.py`: the same comparison with the old Python-written compiler.
 
 ## Results (2026-12-02, Linux cloud sandbox, 4 cores, gcc 13, C with -O3 -march=native, best of 3)
 

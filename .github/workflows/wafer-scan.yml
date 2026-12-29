@@ -8,11 +8,9 @@ concurrency:
   cancel-in-progress: true
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - name: Build hosted engine only
-        run: make -C axiom_adapter axiom-host
-      - name: Compile and execute wafer fixtures
-        run: env -u DISPLAY sh benchmarks/wafer-scan/verify.sh
+      - name: The example plan and the checks, compiled by axs
+        run: sh benchmarks/wafer-scan/verify.sh

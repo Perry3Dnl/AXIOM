@@ -1,0 +1,355 @@
+/// Blood port of the C references in benchmarks/{segmented-sieve,nqueens,matrix-product}.
+/// Same algorithms, same data layout, same output. No `unsafe`, no FFI. Reference only.
+///   reference bytes N SPAN | bits N WORDS | queens N | matrix N R SEED
+namespace reference
+
+const ALL: u64 = 0xffff_ffff_ffff_ffff
+
+fn isqrt64(n: u64) -> u64 {
+    let x: u64 = 0
+    while (x + 1) * (x + 1) <= n { x += 1 }
+    x
+}
+
+struct Primes {
+    pr: Vec<u64>
+    off: Vec<u64>
+}
+
+fn base_primes(n: u64) -> Primes {
+    let r = isqrt64(n)
+    let rk: u64 = if r >= 3 { (r - 1) / 2 } else { 0 }
+    let c: Vec<u8> = Vec.filled<u8>(rk + 1, 0)
+    let pr: Vec<u64> = []
+    let off: Vec<u64> = []
+    for i in 1..rk + 1 {
+        if c[i] == 0 {
+            let p = 2 * i + 1
+            let j = (p * p - 1) / 2
+            while j <= rk {
+                c[j] = 1
+                j += p
+            }
+            pr.push(p)
+            off.push((p * p - 1) / 2)
+        }
+    }
+    Primes { pr, off }
+}
+
+fn sieve_bytes(n: u64, span: u64) -> u64 {
+    if n < 2 { return 0 }
+    let k = (n - 1) / 2
+    let b = base_primes(n)
+    let count: u64 = 1
+    let f: Vec<u8> = Vec.filled<u8>(span, 0)
+    let lo: u64 = 0
+    while lo <= k {
+        let hi = if lo + span - 1 < k { lo + span - 1 } else { k }
+        f.items.fill(0)
+        for q in 0..b.pr.len() {
+            let p = b.pr[q]
+            let j = b.off[q]
+            while j <= hi {
+                f[j - lo] = 1
+                j += p
+            }
+            b.off[q] = j
+        }
+        let marked: u64 = 0
+        for x in f { marked += x.to_u64() }
+        count += hi - lo + 1 - marked
+        if lo == 0 { count -= 1 }
+        lo += span
+    }
+    count
+}
+
+fn sieve_bits(n: u64, words: u64) -> u64 {
+    if n < 2 { return 0 }
+    let k = (n - 1) / 2
+    let b = base_primes(n)
+    let count: u64 = 1
+    let span = 64 * words
+    let w: Vec<u64> = Vec.filled<u64>(words, 0)
+    let lo: u64 = 0
+    while lo <= k {
+        let hi = if lo + span - 1 < k { lo + span - 1 } else { k }
+        w.items.fill(0)
+        if lo == 0 { w[0] = 1 }
+        for q in 0..b.pr.len() {
+            let p = b.pr[q]
+            let j = b.off[q]
+            while j <= hi {
+                let t = j - lo
+                w[t >> 6] |= 1 << (t & 63)
+                j += p
+            }
+            b.off[q] = j
+        }
+        let bits = hi - lo + 1
+        let full = bits >> 6
+        for i in 0..full { count += 64 - w[i].popcount() }
+        if (bits & 63) != 0 {
+            count += (bits & 63) - (w[full] & ((1 << (bits & 63)) - 1)).popcount()
+        }
+        lo += span
+    }
+    count
+}
+
+struct Search {
+    mask: u64
+    topbit: u64
+    sidemask: u64 = 0
+    lastmask: u64 = 0
+    endbit: u64 = 0
+    bound1: u64 = 0
+    bound2: u64 = 0
+    sizee: u64
+    board: [u64; 64]
+    c8: u64 = 0
+    c4: u64 = 0
+    c2: u64 = 0
+}
+
+/// Counts one board once for its class of 8, 4 or 2 symmetric boards.
+fn check(mut s: Search) {
+    let be = s.sizee
+    if s.board[s.bound2] == 1 {
+        let ptn: u64 = 2
+        let own: u64 = 1
+        while own <= be {
+            let bit: u64 = 1
+            let you = be
+            while s.board[you] != ptn && s.board[own] >= bit {
+                bit <<= 1
+                you = you.wrapping_sub(1)
+            }
+            if s.board[own] > bit { return }
+            if s.board[own] < bit { break }
+            own += 1
+            ptn <<= 1
+        }
+        if own > be {
+            s.c2 += 1
+            return
+        }
+    }
+    if s.board[be] == s.endbit {
+        let you = be - 1
+        let own: u64 = 1
+        while own <= be {
+            let bit: u64 = 1
+            let ptn = s.topbit
+            while ptn != s.board[you] && s.board[own] >= bit {
+                bit <<= 1
+                ptn >>= 1
+            }
+            if s.board[own] > bit { return }
+            if s.board[own] < bit { break }
+            own += 1
+            you = you.wrapping_sub(1)
+        }
+        if own > be {
+            s.c4 += 1
+            return
+        }
+    }
+    if s.board[s.bound1] == s.topbit {
+        let ptn = s.topbit >> 1
+        let own: u64 = 1
+        while own <= be {
+            let bit: u64 = 1
+            let you: u64 = 0
+            while s.board[you] != ptn && s.board[own] >= bit {
+                bit <<= 1
+                you += 1
+            }
+            if s.board[own] > bit { return }
+            if s.board[own] < bit { break }
+            own += 1
+            ptn >>= 1
+        }
+    }
+    s.c8 += 1
+}
+
+fn bt2(mut s: Search, y: u64, l: u64, d: u64, r: u64) {
+    let bm = s.mask & (ALL ^ (l | d | r))
+    if y == s.sizee {
+        if bm != 0 && (bm & s.lastmask) == 0 {
+            s.board[y] = bm
+            check(mut s)
+        }
+        return
+    }
+    if y < s.bound1 {
+        bm &= ALL ^ s.sidemask
+    } else if y == s.bound2 {
+        if (d & s.sidemask) == 0 { return }
+        if (d & s.sidemask) != s.sidemask { bm &= s.sidemask }
+    }
+    while bm != 0 {
+        let bit = bm & bm.wrapping_neg()
+        s.board[y] = bit
+        bm ^= bit
+        bt2(mut s, y + 1, (l | bit) << 1, d | bit, (r | bit) >> 1)
+    }
+}
+
+fn bt1(mut s: Search, y: u64, l: u64, d: u64, r: u64) {
+    let bm = s.mask & (ALL ^ (l | d | r))
+    if y == s.sizee {
+        if bm != 0 { s.c8 += 1 }
+        return
+    }
+    if y < s.bound1 { bm &= ALL ^ 2 }
+    while bm != 0 {
+        let bit = bm & bm.wrapping_neg()
+        bm ^= bit
+        bt1(mut s, y + 1, (l | bit) << 1, d | bit, (r | bit) >> 1)
+    }
+}
+
+fn sym_task(n: u64, t: u64) -> u64 {
+    let s = Search {
+        mask: (1 << n) - 1
+        topbit: 1 << (n - 1)
+        sizee: n - 1
+        board: [0; 64]
+    }
+    let first = t / n
+    let k = t % n
+    if first + 3 < n {
+        s.bound1 = first + 2
+        let bit: u64 = 1 << s.bound1
+        s.board[0] = 1
+        s.board[1] = bit
+        let l = (2 | bit) << 1
+        let d = 1 | bit
+        let r = bit >> 1
+        let bm = s.mask & (ALL ^ (l | d | r))
+        if 2 < s.bound1 { bm &= ALL ^ 2 }
+        let i: u64 = 0
+        while i < k && bm != 0 {
+            bm &= bm - 1
+            i += 1
+        }
+        if bm == 0 { return 0 }
+        let b = bm & bm.wrapping_neg()
+        if 2 == s.sizee {
+            s.c8 += 1
+        } else {
+            bt1(mut s, 3, (l | b) << 1, d | b, (r | b) >> 1)
+        }
+        return 8 * s.c8
+    }
+    let b1 = first + 1 - (n - 3)
+    s.sidemask = s.topbit | 1
+    s.lastmask = s.sidemask
+    s.endbit = s.topbit >> 1
+    for _i in 1..b1 {
+        s.lastmask |= (s.lastmask >> 1) | (s.lastmask << 1)
+        s.endbit >>= 1
+    }
+    s.bound1 = b1
+    if n - 1 <= b1 { return 0 }
+    s.bound2 = n - 1 - b1
+    if s.bound1 >= s.bound2 { return 0 }
+    let bit: u64 = 1 << b1
+    s.board[0] = bit
+    let l = bit << 1
+    let d = bit
+    let r = bit >> 1
+    let bm = s.mask & (ALL ^ (l | d | r))
+    if 1 == s.sizee { return 0 }
+    if 1 < s.bound1 {
+        bm &= ALL ^ s.sidemask
+    } else if 1 == s.bound2 {
+        if (d & s.sidemask) == 0 { return 0 }
+        if (d & s.sidemask) != s.sidemask { bm &= s.sidemask }
+    }
+    let i: u64 = 0
+    while i < k && bm != 0 {
+        bm &= bm - 1
+        i += 1
+    }
+    if bm == 0 { return 0 }
+    let b = bm & bm.wrapping_neg()
+    s.board[1] = b
+    bt2(mut s, 2, (l | b) << 1, d | b, (r | b) >> 1)
+    8 * s.c8 + 4 * s.c4 + 2 * s.c2
+}
+
+/// Answers for 4 <= n <= 32, the sizes of the benchmark.
+fn queens(n: u64) -> u64 {
+    if n < 4 { return if n == 1 { 1 } else { 0 } }
+    let tasks = (n - 3 + (n - 1) / 2) * n
+    let total: u64 = 0
+    for t in 0..tasks { total += sym_task(n, t) }
+    total
+}
+
+fn matrix(n: u64, r: u64, seed: i64) -> i64 {
+    let u: Vec<i64> = Vec.filled<i64>(n * r, 0)
+    let v: Vec<i64> = Vec.filled<i64>(n * r, 0)
+    let a: Vec<i64> = Vec.filled<i64>(n * n, 0)
+    let bt: Vec<i64> = Vec.filled<i64>(n * n, 0)
+    let out: Vec<i64> = Vec.filled<i64>(n * n, 0)
+    for i in 0..n * r {
+        let x = i.to_i64()
+        u[i] = (x * 7 + seed * 3) % 17 - 8
+        v[i] = (x * 11 + seed * 5) % 19 - 9
+    }
+    for i in 0..n {
+        for j in 0..n { bt[j * n + i] = ((i * n + j).to_i64() * 13 + seed * 7) % 23 - 11 }
+    }
+    for i in 0..n {
+        for j in 0..n {
+            let s: i64 = 0
+            for t in 0..r { s += u[i * r + t] * v[j * r + t] }
+            a[i * n + j] = s
+        }
+    }
+    for i in 0..n {
+        for j in 0..n {
+            let s: i64 = 0
+            for k in 0..n { s += a[i * n + k] * bt[j * n + k] }
+            out[i * n + j] = s
+        }
+    }
+    let sum: i64 = 0
+    for i in 0..n * n { sum += out[i] * (1 + (i % 97).to_i64()) }
+    sum
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemEnv, std.sys.SystemStdio } {
+        let args = std.os.args()
+        if args.len() < 2 { return 2 }
+        let x: Vec<u64> = [1, 1, 1]
+        for i in 1..args.len() {
+            if i <= 3 { x[i - 1] = std.num.parse_u64(args[i]) ?? 0 }
+        }
+        let out: str = ""
+        if args[0] == "bytes" {
+            out.push_u64(sieve_bytes(x[0], x[1]))
+        } else if args[0] == "bits" {
+            out.push_u64(sieve_bits(x[0], x[1]))
+        } else if args[0] == "queens" {
+            out.push_u64(queens(x[0]))
+        } else if args[0] == "matrix" {
+            out.push_i64(matrix(x[0], x[1], x[2].to_i64()))
+        } else {
+            return 2
+        }
+        out.push("\n")
+        try {
+            std.sys.Stdio.write_out(out)?
+            0
+        } catch {
+            std.sys.IoError { .. } => 1,
+        }
+    }
+}

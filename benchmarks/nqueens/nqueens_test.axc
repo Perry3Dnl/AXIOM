@@ -1,0 +1,8 @@
+vt => axiom.test#fffa9012b3381fdb >Out
+#with benchmarks/nqueens/nqueens.axc
+# The three searches against the published numbers of solutions.
+main =
+  want = [1, 0, 0, 2, 10, 4, 40, 92, 352, 724, 2680];
+  vt.report("n-queens",
+    [vt.eq_ints("mirror", [nqmirror(n) | n <- 1..11], want), vt.eq_ints("eight symmetries", [nqsym(n) | n <- 1..11], want),
+     vt.eq_ints("eight symmetries, two rows at once", [nqsym_aam(n) | n <- 1..11], want), vt.eq_int("12 queens", nqsym(12), 14200)])

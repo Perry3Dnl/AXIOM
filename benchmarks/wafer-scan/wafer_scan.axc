@@ -1,6 +1,6 @@
 # V4: exact motion transition, owned route table, cached exact leg enclosures.
-use "exact_math.axc" (Bounds, abs_q, sqrt_bounds, root4_bounds, add_bounds, round_units)
-use "exact_format.axc" (format_units)
+# Definitions only; wafer_test.axc runs the example plan and the checks (axiom-test, "#with").
+text => axiom.text#947c1553f9400ebd
 
 Field = {id:N, x:Q, y:Q, width:Q, height:Q, settle_ms:Q}
 MotionConfig = {max_vel_mm_s:Q, max_accel_mm_s2:Q}
@@ -130,16 +130,46 @@ plan_wafer_scan(fields:Seq[Field], cfg:MotionConfig, start:Point, return_home:B)
 sequence_ids(fields:Seq[Field], order:Seq[N]) =
   join([enc(Dec,fields[i].id) | i <- order]," -> ")
 
-main =
-  cfg = {max_vel_mm_s:800,max_accel_mm_s2:16000};
-  fields = [
-    {id:101,x:-45,y:30,width:26,height:33,settle_ms:12},
-    {id:102,x:15,y:-25,width:26,height:33,settle_ms:10},
-    {id:103,x:55,y:35,width:26,height:33,settle_ms:14},
-    {id:104,x:-10,y:40,width:26,height:33,settle_ms:11},
-    {id:105,x:42,y:-30,width:26,height:33,settle_ms:12},
-    {id:106,x:-50,y:-35,width:26,height:33,settle_ms:15}
-  ];
-  report = plan_wafer_scan(fields,cfg,{x:0,y:0},false);
-  >Out "Total wafer scan time: " ++ report.ms ++ " ms\n";
-  >Out "Sequence: " ++ sequence_ids(fields,report.order) ++ "\n"
+Bounds = {lo:Q, hi:Q}
+abs_q(value:Q) : Q = value < 0 ? true -> -value | false -> value
+floor_nonnegative(value:Q, max_growth:N) : N !Range !Bound =
+  need value >= 0 !Range;
+  upper = until(h -> h > value, h -> h*2, 1, max_growth);
+  result = until(s -> s.hi-s.lo <= 1, s -> (
+    middle = (s.lo+s.hi)//2;
+    middle <= value ? true -> {lo:middle,hi:s.hi}
+    | false -> {lo:s.lo,hi:middle}
+  ), {lo:0,hi:upper}, bitlen(upper)+1);
+  result.lo as N
+sqrt_bounds(value:Q, precision:N, max_growth:N) : Bounds !Range !Bound =
+  need value >= 0 !Range;
+  scale = shl(1,precision);
+  need scale > 0 !Range;
+  scaled = value*scale*scale;
+  k = isqrt(floor_nonnegative(scaled,max_growth));
+  lo = k/scale;
+  {lo:lo,hi:(k*k == scaled ? true -> lo | false -> (k+1)/scale)}
+root4_bounds(value:Q, precision:N, max_growth:N) : Bounds !Range !Bound =
+  need value >= 0 !Range;
+  scale = shl(1,precision);
+  need scale > 0 !Range;
+  scale2 = scale*scale;
+  scaled = value*scale2*scale2;
+  k = isqrt(isqrt(floor_nonnegative(scaled,max_growth)));
+  lo = k/scale;
+  {lo:lo,hi:(k*k*k*k == scaled ? true -> lo | false -> (k+1)/scale)}
+round_units(value:Q, scale:N, max_growth:N) : N !Range !Bound =
+  need value >= 0 and scale > 0 !Range;
+  scaled = value*scale;
+  whole = floor_nonnegative(scaled,max_growth);
+  fraction = scaled-whole;
+  fraction > 1/2 or (fraction == 1/2 and even(whole) == false) ?
+    true -> whole+1 | false -> whole
+add_bounds(a:Bounds,b:Bounds) : Bounds =
+  {lo:a.lo+b.lo,hi:a.hi+b.hi}
+format_units(units:N, places:N) : Text !Range =
+  scale = fold(1,1..places,(v,i) -> v*10);
+  need scale > 0 !Range;
+  places == 0 ? true -> enc(Dec,units) | false -> (
+    enc(Dec,units//scale) ++ "." ++
+    text.pad_left(enc(Dec,units%scale),places,'0'))

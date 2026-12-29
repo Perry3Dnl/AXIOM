@@ -1,0 +1,29 @@
+vt => axiom.test#fffa9012b3381fdb >Out
+#with benchmarks/rational-triangle-physics/solver.axc
+# The exact frames of solver.axc, all three ways to compute them, against a plain step written here from
+# SPECIFICATION.md: forces first, one mass per point, nothing worked out beforehand.
+# Two frames only for a single point, to keep the test short.
+free_step(t:State, area:Q, tilted:B) : State =
+  h = 1 / 10; m = 800 * area * h; wet = t.p.y <= 0;
+  rho = (wet ? true -> 1025 / 1 | false -> 1225 / 1000);
+  mu = (wet ? true -> 109 / 100000 | false -> 181 / 10000000);
+  k = mu * area / (h + 1 / 100) + rho * area * (t.v.x * t.v.x + t.v.y * t.v.y + t.v.z * t.v.z) / 2;
+  up = (wet and not tilted ? true -> 1025 * (981 / 100) * area * h * (0 - t.p.y) / (10 - t.p.y) | false -> 0 / 1);
+  v = {x: t.v.x - k * t.v.x / m / 100, y: t.v.y + (up - m * (981 / 100) - k * t.v.y) / m / 100, z: t.v.z - k * t.v.z / m / 100};
+  {p: {x: t.p.x + v.x / 100, y: t.p.y + v.y / 100, z: t.p.z + v.z / 100}, v: v}
+corners(r:N) : Seq[Seq[Q]] = r == 1 ? true -> [[1 / 3, 1 / 3]] | false -> [[b / 3, (3 - a - b) / 3] | a <- 0..3, b <- 0..3 - a]
+start(n:N, r:N, tilted:B) : Seq[State] =
+  [{p: {x: 3 * c[0], y: (i % 5 - 2) / 1 + (tilted ? true -> 4 * c[1] | false -> 0 / 1), z: (tilted ? true -> 0 / 1 | false -> 4 * c[1])},
+    v: {x: 1 / 10, y: -1 / 10, z: 0 / 1}} | i <- 0..n - 1, c <- corners(r)]
+wrong(n:N, r:N, tilted:B, frames:N) : N =
+  need r >= 1 !Range;
+  want = fold(start(n, r, tilted), 1..frames, (ts, f) -> [free_step(t, 6 / r, tilted) | t <- ts]);
+  len([1 | mode <- 0..2, not (states(run(n, r, tilted, mode as N, frames)) == want)])
+main =
+  vt.report("triangle physics",
+    [vt.eq_int("one triangle, 0 and 1 frames, both ways up", sum([wrong(1, r, t, f as N) | r <- [1, 10], t <- [false, true], f <- 0..1]), 0),
+     vt.eq_int("one point, two frames, both ways up", sum([wrong(1, 1, t, 2) | t <- [false, true]]), 0),
+     vt.eq_int("ten triangles, one frame", wrong(10, 10, true, 1), 0),
+     vt.is_true("mass stays", mass_total(10, 1) == 4800 and mass_total(10, 10) == 4800),
+     vt.is_true("area stays", area_total(10, 1) == 60 and area_total(10, 10) == 60),
+     vt.is_true("runs on after a spent budget", recover())])
