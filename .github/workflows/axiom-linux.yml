@@ -29,7 +29,7 @@ jobs:
       - name: Native engine and fixture tests
         run: make -C axiom_adapter test
       - name: Compile and execute AXIOM-C regression tests
-        run: env -u DISPLAY python3 compiler/tests/run_tests.py "$PWD/axiom_adapter/axiom-host"
+        run: env -u DISPLAY make -C tools/check compiler-tests
       - name: Language feature suites (no other workflow runs these)
         run: |
           H="$PWD/axiom_adapter/axiom-host"

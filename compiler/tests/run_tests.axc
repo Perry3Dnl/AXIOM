@@ -1,0 +1,73 @@
+# AXIOM replacement for compiler/tests/run_tests.py.
+# step1/step2 and deep run isolated through run_program. The rnd and screen checks need the
+# host Rnd/Scr services that run_program denies, so this host-run program performs those checks
+# directly with the same AXIOM sample/shuffle/@scr0 expressions used by rnd.axc and step3.axc.
+# Any wrong check ends main with !Failed, so the host exits non-zero.
+countin(t:Text, g:Text) = len([1 | c <- t, len([1 | x <- g, x == c]) > 0])
+password() =
+  U = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";  L = "abcdefghijklmnopqrstuvwxyz";
+  D = "0123456789";                  S = "!@#$%^&*()-_=+";
+  shuffle(sample(U, 2) ++ sample(L, 2) ++ sample(D, 2) ++ sample(S, 2) ++ sample(U ++ L ++ D ++ S, 24))
+digit_counts(ds:Text) = [len([1 | c <- ds, c == d]) | d <- "0123456789"]
+pw_ok(p:Text) =
+  U = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";  L = "abcdefghijklmnopqrstuvwxyz";
+  D = "0123456789";                  S = "!@#$%^&*()-_=+";
+  len(p) == 32 and countin(p, U ++ L ++ D ++ S) == 32 and
+  countin(p, U) >= 2 and countin(p, L) >= 2 and countin(p, D) >= 2 and countin(p, S) >= 2
+rnd_go(k:N, bad:N, counts:Seq[N]) : {bad:N, counts:Seq[N]} =
+  k ? 0 → {bad: bad, counts: counts} | m → (
+    p = password();
+    ds = sample("0123456789", 2000);
+    cs = digit_counts(ds);
+    okd = len(ds) == 2000 and sum(cs) == 2000;
+    okp = pw_ok(p);
+    rnd_go(m - 1, bad + (okp and okd ? true → 0 | false → 1),
+            okd ? true → [counts[i] + cs[i] | i <- 0..9] | false → counts))
+run_prog_check(name:Text, prog:Text, exp:Text) =
+  want = @File[exp];
+  r = run_program(prog, "", 1000000, 10000000);
+  ok = r.status == "ok" and r.out == want;
+  >Out name ++ ": " ++ (ok ? true → "PASS" | false → "FAIL status " ++ r.status) ++ "\n";
+  ok
+begins(t:Text, w:Text) = len(t) >= len(w) and len([1 | i <- 0..len(w) - 1, t[i] == w[i]]) == len(w)
+deep_check() =
+  r = run_program("compiler/tests/deep.axiom", "", 100000000, 100000000);
+  ok = r.status == "F_RESOURCE_LIMIT" and begins(r.out, "1000 ");
+  >Out "deep recursion ends cleanly: " ++ (ok ? true → "PASS" | false → "FAIL status " ++ r.status ++ " out " ++ r.out) ++ "\n";
+  ok
+lum(c:Rgb) = (c.r*299 + c.g*587 + c.b*114) / 1000
+evenpx(s:Scr) = @s[0..s.w*s.h-1 by 2]
+spot(s:Scr, x:N, y:N) = mean([lum(c) | c <- @s[x..x+2, y..y+2]])
+px(s:Scr, x:N, y:N) = @s[x, y]
+rgb(c:Rgb) = enc(Dec, c.r) ++ "," ++ enc(Dec, c.g) ++ "," ++ enc(Dec, c.b)
+screen_lines() : Text =
+  w = @scr0.w; h = @scr0.h;
+  ps = evenpx(scr0);
+  need len(ps) > 0 !NoPixels;
+  enc(Dec, w) ++ "x" ++ enc(Dec, h) ++ "\n" ++
+  enc(Dec, len(ps)) ++ " " ++ rgb(ps[0]) ++ " " ++ rgb(ps[1]) ++ " " ++ rgb(ps[len(ps) - 1]) ++ "\n" ++
+  rgb(px(scr0, 3, 4)) ++ " " ++ enc(Dec, spot(scr0, 10, 20)) ++ "\n" ++
+  (px(scr0, 9999, 0) ? c → rgb(c) | !Oob → "off-screen: !Oob" | !Deny → "no screen: !Deny")
+screen_check() =
+  screen_lines() ? lines → (
+    want = @File["compiler/tests/step3_screen.expected"];
+    ok = lines ++ "\n" == want;
+    >Out "step3 screen: " ++ (ok ? true → "PASS" | false → "FAIL got " ++ lines) ++ "\n";
+    ok)
+  | !Deny → (>Out "step3 screen: SKIP (no DISPLAY)\n"; true)
+  | !_ → (>Out "step3 screen: FAIL\n"; false)
+main =
+  ok1 = run_prog_check("step1", "compiler/tests/step1.axiom", "compiler/tests/step1.expected");
+  ok2 = run_prog_check("step2", "compiler/tests/step2.axiom", "compiler/tests/step2.expected");
+  okd = deep_check();
+  rs = rnd_go(100, 0, [0 | _ <- 0..9]);
+  n = sum(rs.counts);
+  ex = n // 10;
+  sq = ex > 0 ? true → sum([(c - ex) * (c - ex) | c <- rs.counts]) | false → 0;
+  chi10 = ex > 0 ? true → (sq * 10) // ex | false → 0;
+  chipass = ex > 0 and sq * 10 < 279 * ex;
+  >Out "password and digit output rules: " ++ (rs.bad == 0 ? true → "PASS" | false → "FAIL") ++ " (" ++ enc(Dec, rs.bad) ++ "/100 violations)\n";
+  >Out "digit chi-square (9 df, n=" ++ enc(Dec, n) ++ "): " ++ enc(Dec, chi10 // 10) ++ "." ++ enc(Dec, chi10 % 10) ++ " (" ++ (chipass ? true → "PASS" | false → "CHECK") ++ "; informational)\n";
+  oks = screen_check();
+  need ok1 and ok2 and okd and rs.bad == 0 and oks !Failed;
+  >Out "all compiler/tests checks passed\n"
