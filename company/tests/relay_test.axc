@@ -1,6 +1,6 @@
 # exonoms.relay: reading a model's answer, putting its change into a file, and the errors of providers.
 t => axiom.test#fffa9012b3381fdb >Out
-r => exonoms.relay#d082e93c2969f4b6
+r => exonoms.relay#49cce976bf7b9b1d
 
 tb(s:Text) = enc(Utf8, s)
 txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
@@ -94,4 +94,7 @@ main = t.report("exonoms.relay", [
   t.eq_text("a choice behind a list", txt(r.mend(tb("x.axc: line 9:47: expected 'name', found '?'"))) == "" ? true -> "no hint" | false -> "a hint", "a hint"),
   t.eq_text("thinking before the answer", kinds("LOOK a.b\nRUN x</think>LOOK a.c\nRUN y"), "LOOK RUN"),
   t.eq_text("marks of a tool call", txt(one("RUN ls a</｜DSML｜ parameter>\nLOOK b").arg), "ls a"),
-  t.eq_text("a block closed the wrong way", kinds("NEW a.axc\n<<<\nf() = 1\n<<<\nCHANGE b.axc\n<<<\nx\n===\ny\n>>>\nDONE") ++ " " ++ txt(r.text(one("NEW a.axc\n<<<\nf() = 1\n<<<\nLOOK b").new)), "NEW CHANGE DONE f() = 1\n")])
+  t.eq_text("a block closed the wrong way", kinds("NEW a.axc\n<<<\nf() = 1\n<<<\nCHANGE b.axc\n<<<\nx\n===\ny\n>>>\nDONE") ++ " " ++ txt(r.text(one("NEW a.axc\n<<<\nf() = 1\n<<<\nLOOK b").new)), "NEW CHANGE DONE f() = 1\n"),
+  t.eq_text("evidence of three conditions on one line", txt(r.text(r.evidences(tb("evidence: 1: log 16:24:30Z; ended 2: x; 2: line 24; passes. 3: report")))), "evidence: 1: log 16:24:30Z; ended 2: x\nevidence: 2: line 24; passes\nevidence: 3: report\n"),
+  t.eq_text("other lines of DONE stay", txt(r.text(r.evidences(tb("reflection: a; 2: b")))), "reflection: a; 2: b\n"),
+  t.eq_int("the conditions of the item only", r.conditions(tb("## The work item\n```\naccept: a\naccept: b\n```\n## Its objective\naccept: c\n")), 2)])
