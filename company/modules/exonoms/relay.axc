@@ -82,6 +82,8 @@ last(ls:Seq[Seq[N]]) : Seq[N] = len(ls) < 1 ? true -> [] | false -> ls[len(ls) -
 inner(ls:Seq[Seq[N]]) : Seq[Seq[N]] =
   n = len(ls);
   n >= 2 and fence(line(ls, 0)) and fence(last(ls)) ? true -> [ls[i] | i <- 1..n - 2] | false -> ls
+# A block closed with <<< by mistake: a command follows it.
+reopened(ls:Seq[Seq[N]], j:N) : B = trim(line(ls, j)) == tb("<<<") and len(word(line(ls, j + 1))) > 0
 # The next block starts here although the one before was not closed.
 forgot(ls:Seq[Seq[N]], j:N) : B = begins(trim(line(ls, j + 1)), "<<<") and len([1 | w <- word(line(ls, j)), blocked(w.k)]) > 0
 Walk = {i:N, out:Seq[Move]}
@@ -93,13 +95,13 @@ step(ls:Seq[Seq[N]], s:Walk) : Walk =
    not blocked(w.k) or o >= len(ls) or not opens(line(ls, o)) ? true ->
      {i: s.i + 1, out: s.out ++ [{k: w.k, arg: w.arg, old: ([] : Seq[Seq[N]]), new: ([] : Seq[Seq[N]]), shut: w.k == "NOTE" or not blocked(w.k), both: false}]} | false ->
    (f = fence(line(ls, o));
-    e = first([j | j <- 0..len(ls) - 1, j > o, closes(ls[j], f) or (not f and forgot(ls, j))], len(ls));
+    e = first([j | j <- 0..len(ls) - 1, j > o, closes(ls[j], f) or (not f and (forgot(ls, j) or reopened(ls, j)))], len(ls));
     body0 = inner([rtrim(ls[j]) | j <- 0..len(ls) - 1, j > o, j < e]);
     body = w.k == "CHANGE" ? true -> undiff(body0) | false -> body0;
     m = w.k == "CHANGE" ? true -> first([j | j <- 0..len(body) - 1, parts(body[j])], first([j | j <- 0..len(body) - 1, dashes(body[j])], len(body))) | false -> 0;
     v = w.k == "CHANGE" ? true -> {k: w.k, arg: w.arg, old: slice(body, 0, m), new: slice(body, m + 1, len(body)), shut: e < len(ls), both: m < len(body)} | false ->
       {k: w.k, arg: w.arg, old: ([] : Seq[Seq[N]]), new: body, shut: e < len(ls), both: false};
-    {i: (closes(line(ls, e), f) ? true -> e + 1 | false -> e), out: s.out ++ [v]}))
+    {i: (closes(line(ls, e), f) or (not f and reopened(ls, e)) ? true -> e + 1 | false -> e), out: s.out ++ [v]}))
 # Some providers give the whole answer twice, one straight after the other.
 export single(bs:Seq[N]) : Seq[N] =
   h = len(bs) // 2;
@@ -111,8 +113,16 @@ export numbered(l:Seq[N]) : Seq[N] =
   d = begins(t, "evidence ") ? true -> after(t, 9) | false -> [];
   ks = [i | i <- 0..len(d) - 1, d[i] < 48 or d[i] > 57];
   len(ks) > 0 and ks[0] > 0 and at(d, ks[0]) == 58 ? true -> tb("evidence: ") ++ d | false -> t
+# What some models leave around their lines: their thinking before </think>, and marks of their own tool calls (</|DSML| ..., with wide bars).
+export tagless(bs:Seq[N]) : Seq[N] =
+  p = tb("</think>"); m = tb("</") ++ [239, 189, 156];
+  ts = [i | i <- 0..len(bs) - len(p), at(bs, i) == 60, slice(bs, i, i + len(p)) == p];
+  a = len(ts) < 1 ? true -> bs | false -> (r = after(bs, lastof(ts) + len(p)); len(trim(r)) > 0 ? true -> r | false -> exchange(bs, p, []));
+  not contains(a, m) ? true -> a | false ->
+  text([(cs = [i | i <- 0..len(l) - len(m), at(l, i) == 60, slice(l, i, i + len(m)) == m]; len(cs) < 1 ? true -> l | false -> slice(l, 0, first(cs, 0))) | l <- lines(a)])
+lastof(ns:Seq[N]) : N = fold(0, ns, (s, n) -> n)
 export moves(bs:Seq[N]) : Seq[Move] !Bound =
-  ls = lines(bs);
+  ls = lines(tagless(bs));
   until(s -> s.i >= len(ls), s -> step(ls, s), {i: 0, out: ([] : Seq[Move])}, len(ls) + 1).out
 
 # ============================================================== a change by its lines

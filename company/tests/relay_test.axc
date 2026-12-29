@@ -1,6 +1,6 @@
 # exonoms.relay: reading a model's answer, putting its change into a file, and the errors of providers.
 t => axiom.test#fffa9012b3381fdb >Out
-r => exonoms.relay#b815ea20cdea5539
+r => exonoms.relay#d082e93c2969f4b6
 
 tb(s:Text) = enc(Utf8, s)
 txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
@@ -91,4 +91,7 @@ main = t.report("exonoms.relay", [
   t.eq_text("evidence with its number behind it", txt(r.numbered(tb("evidence 12: seen")) ++ tb("|") ++ r.numbered(tb("evidence: 1: seen"))), "evidence: 12: seen|evidence: 1: seen"),
   t.eq_text("commands on one line", one("RUN ls a; RUN wc -l b</br>").k ++ " " ++ txt(one("RUN ls a; RUN wc -l b</br>").arg), "RUN ls a; wc -l b"),
   t.eq_text("a look keeps its text", txt(one("LOOK Seq; RUN x").arg), "Seq; RUN x"),
-  t.eq_text("a choice behind a list", txt(r.mend(tb("x.axc: line 9:47: expected 'name', found '?'"))) == "" ? true -> "no hint" | false -> "a hint", "a hint")])
+  t.eq_text("a choice behind a list", txt(r.mend(tb("x.axc: line 9:47: expected 'name', found '?'"))) == "" ? true -> "no hint" | false -> "a hint", "a hint"),
+  t.eq_text("thinking before the answer", kinds("LOOK a.b\nRUN x</think>LOOK a.c\nRUN y"), "LOOK RUN"),
+  t.eq_text("marks of a tool call", txt(one("RUN ls a</｜DSML｜ parameter>\nLOOK b").arg), "ls a"),
+  t.eq_text("a block closed the wrong way", kinds("NEW a.axc\n<<<\nf() = 1\n<<<\nCHANGE b.axc\n<<<\nx\n===\ny\n>>>\nDONE") ++ " " ++ txt(r.text(one("NEW a.axc\n<<<\nf() = 1\n<<<\nLOOK b").new)), "NEW CHANGE DONE f() = 1\n")])
