@@ -1,0 +1,6 @@
+{
+  "app_calls": [
+    {"code": 1, "name": "device_example", "arity": 1,
+     "effects": ["@Screen"], "fails": ["Range"]}
+  ]
+}

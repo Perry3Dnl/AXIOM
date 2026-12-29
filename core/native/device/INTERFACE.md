@@ -285,3 +285,37 @@ GPS, permission prompts, Windows and Apple backends remain outside this first PR
 |---|---|---|---|---|---|
 | Android (ARM64) | ASensorManager on the main looper | AConfiguration, window size; turns with the device | Linux syscalls in internalDataPath | LocationManager + permission prompt through JNI framework calls (no app Java) | built; emulator-checked |
 | Windows 11 (x86-64) | most PCs: none (answers 0); Windows sensor API later | window size, DPI, landscape/portrait from the window | Win32 files under `%LOCALAPPDATA%` | Windows location API later (answers 0) | planned |
+
+## Metadata migration
+
+The pinned EXONOMS module [`axiom.device_metadata`](../../../compiler/modules/axiom/device_metadata.axc)
+provides build-time metadata, not runtime device access. The device API remains `axiom.device`.
+
+| Existing Python definition | EXONOMS replacement |
+|---|---|
+| `interface.py`: `CALLS`, `EFFECTS` | `device_calls(registry_text)` projects all `device_*` app calls from `registry/registry.json`; `device_effects(calls)` derives distinct effects from the same calls. As in Python, a call exposes its first registry effect. |
+| `interface.py`: `STATE`, `SENSORS`, `SENSOR_KINDS`, `SCREEN` | `state_codes()`, `sensors()`, `sensor_kinds()`, `screen_selectors()` preserve indexes/IDs, names, and units. |
+| `interface.py`: `FILE_LIMIT`, `WORD_LIMIT` | `file_limit()`, `word_limit()`, with inclusive file numbers, exclusive word indexes, and `file_cursor_valid` allowing the `device_file_next` starting cursor `-1`. |
+| `interface.py`: `UI_OPTIONAL_ARITY` | `optional_callbacks()` lists each name and arity. |
+| `android/device.py`: `ANDROID_TYPE`, `ANDROID_TYPES`, map assertion | `android_sensor_map()`, `android_type_slots()`, `android_mapping_valid(mapping)` cover the same IDs, key coverage and bound, and reject ambiguous reverse mappings. The emitter still uses its existing definitions. |
+| `core/native/device/__init__.py` | Empty Python package marker; no behavior to port. The EXONOMS module is resolved by its pinned name, not through a package initializer. |
+
+The registry is authoritative for capability names, arities and effects. Until axs supports
+native typed JSON decoding, the EXONOMS projection reads the checked-in `app_calls` layout
+(one object per line, starting with `code`, `name`, `arity`, `effects` in that order); it is
+not a general JSON parser. The reader takes registry text so the caller owns the declared file
+read. The native test suite reads the live registry and compares results with an independent
+snapshot of the Python contract and Android mapping. If the contract changes intentionally,
+review the snapshot and both implementations together until cutover.
+
+The **Device metadata parity** CI job runs the EXONOMS metadata tests and the existing shared
+checker fixtures. From the repository root, with the tools built by `sh tools/test/build.sh`:
+
+```sh
+tools/test/build/axiom-test --timeout=30 core/native/device
+tools/test/build/axiom-test --checker core/native/self/checks
+```
+
+Keep `interface.py` and the empty `__init__.py` until the Android caller cutover: `android/device.py`
+still imports `interface`, and `android/direct.py` still reads `device.ax.UI_OPTIONAL_ARITY`.
+This slice does not change the Android emitter or the self-hosting runner.

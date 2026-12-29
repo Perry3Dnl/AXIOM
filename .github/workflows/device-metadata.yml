@@ -1,0 +1,32 @@
+name: Device metadata parity
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/device-metadata.yml'
+      - 'compiler/modules/axiom/device*.axc'
+      - 'compiler/modules/axiom/test.axc'
+      - 'core/native/device/**'
+      - 'core/native/android/device.py'
+      - 'core/native/self/axcheck.axc'
+      - 'core/native/self/axs.axc'
+      - 'core/native/self/checks/**'
+      - 'registry/registry.json'
+      - 'tools/test/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: device-metadata-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  parity:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the shared checker and native test runner
+        run: sh tools/test/build.sh
+      - name: Run EXONOMS device metadata parity and layout tests
+        run: tools/test/build/axiom-test --timeout=30 core/native/device
+      - name: Run the shared checker fixtures (including app and device cases)
+        run: tools/test/build/axiom-test --checker core/native/self/checks
