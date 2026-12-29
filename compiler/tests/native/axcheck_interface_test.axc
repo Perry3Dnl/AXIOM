@@ -25,6 +25,10 @@ main =
   ck = if_ck(qemu, ["--interface", "axiom.clock"]);
   no = if_ck(qemu, ["--interface", "axiom.no_such_module"]);
   fl = if_ck(qemu, ["--interface", "compiler/modules/axiom/text.axc"]);
+  work = split(if_sh(["mktemp", "-d"]).out, '\n')[0];
+  >File[work ++ "/hid.axc"] "total(x:N) : N = x + 1\nexport f(total:N) : N = total + 2\n";
+  hid = if_ck(qemu, ["--interface", work ++ "/hid.axc"]);
+  z = if_sh(["rm", "-r", work]);
   t.report("interface", [
     t.eq_int("axiom.stats is accepted", st.exit, 0),
     t.eq_int("one identity line", len(id), 1),
@@ -46,4 +50,6 @@ main =
     t.eq_int("an unknown name is refused", no.exit, 1),
     t.eq_text("and says so", no.out, "axcheck: no module or namespace named axiom.no_such_module\n"),
     t.eq_int("a file path is accepted", fl.exit, 0),
+    t.eq_text("a local name that hides a definition is refused, as an import refuses it", hid.out,
+              work ++ "/hid.axc: line 2:8: in 'f': local name 'total' hides the definition 'total'; choose another name\n"),
     t.eq_texts("a file path has no name or header line", if_with(split(fl.out, '\n'), "  name ") ++ if_with(split(fl.out, '\n'), "  header "), ([] : Seq[Text]))])
