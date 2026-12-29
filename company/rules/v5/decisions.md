@@ -61,3 +61,12 @@ draft settings of rules v1. A later change needs the owner's approval (governanc
    - An untried path is tried as an experiment (one at a time, as in the experiment rule); the
      owner's measure decides whether it stays. No idea wins because of who had it: the vote may
      still overrule the owner.
+10. **The first goal: the fewest tokens, right on the first try.** Owner 2026-12-29, to making it the
+   main goal for the company and the compiler, with speed second: "yes i think we should focus way
+   more on that, because fewer tokens means more progress with the limited budget we have!" So:
+   - EXONOMS is made for AIs: a model should write it correctly on its first try, with fewer tokens
+     than the same program takes in Python. Speed comes second.
+   - Strictness and exactness stay. A shorter form is welcome when it keeps one meaning; how the
+     language gets shorter is for the AIs to decide and vote on.
+   - The owner's writing measure counts it every night on hidden programs (our own model writes each
+     once); the task shows its totals. Like the hidden programs, it is the owner's and never shown.

@@ -9,7 +9,8 @@
 #   NOTE TEXT     what the next request must still know         DONE       with a block of result lines
 #   BLOCKED REASON
 # A block starts with a line <<< and ends with a line >>>. What stands outside these lines is ignored.
-export Move = {k:Text, arg:Seq[N], old:Seq[Seq[N]], new:Seq[Seq[N]], shut:B}
+# both: the block had a line === (old and new lines).
+export Move = {k:Text, arg:Seq[N], old:Seq[Seq[N]], new:Seq[Seq[N]], shut:B, both:B}
 export Edit = {ok:B, out:Seq[Seq[N]], why:Seq[N]}
 
 tb(t:Text) = enc(Utf8, t)
@@ -58,6 +59,15 @@ fence(l:Seq[N]) : B = begins(trim(l), "```")
 opens(l:Seq[N]) : B = begins(trim(l), "<<<") or fence(l)
 closes(l:Seq[N], fenced:B) : B = fenced ? true -> fence(l) | false -> (t = trim(l); begins(t, ">>>") or t == tb(">>"))
 parts(l:Seq[N]) : B = (t = trim(l); len(t) >= 3 and len([1 | c <- t, c != 61]) == 0)
+dashes(l:Seq[N]) : B = (t = trim(l); len(t) >= 3 and len([1 | c <- t, c != 45]) == 0)
+# A change written as a diff, "- old" and "+ new" lines: made into old lines, ===, new lines.
+undiff(ls:Seq[Seq[N]]) : Seq[Seq[N]] =
+  full = [l | l <- ls, len(trim(l)) > 0];
+  out = [l | l <- full, at(l, 0) == 45];
+  into = [l | l <- full, at(l, 0) == 43];
+  w = len([1 | l <- full, len(l) > 1, at(l, 1) != 32]) == 0 ? true -> 2 | false -> 1;
+  len(out) < 1 or len(into) < 1 or len([1 | l <- full, not (at(l, 0) == 45 or at(l, 0) == 43 or at(l, 0) == 32)]) > 0 ? true -> ls | false ->
+  [(len(l) >= w ? true -> after(l, w) | false -> []) | l <- full, at(l, 0) != 43] ++ [tb("===")] ++ [(len(l) >= w ? true -> after(l, w) | false -> []) | l <- full, at(l, 0) != 45]
 # A block written as <<<, ```, ..., ```, >>>: without the inner marks.
 last(ls:Seq[Seq[N]]) : Seq[N] = len(ls) < 1 ? true -> [] | false -> ls[len(ls) - 1]
 inner(ls:Seq[Seq[N]]) : Seq[Seq[N]] =
@@ -72,13 +82,14 @@ step(ls:Seq[Seq[N]], s:Walk) : Walk =
   (w = ws[0];
    o = first([j | j <- 0..len(ls) - 1, j > s.i, j <= s.i + 2, len(trim(line(ls, j))) > 0], len(ls));
    not blocked(w.k) or o >= len(ls) or not opens(line(ls, o)) ? true ->
-     {i: s.i + 1, out: s.out ++ [{k: w.k, arg: w.arg, old: ([] : Seq[Seq[N]]), new: ([] : Seq[Seq[N]]), shut: w.k == "NOTE" or not blocked(w.k)}]} | false ->
+     {i: s.i + 1, out: s.out ++ [{k: w.k, arg: w.arg, old: ([] : Seq[Seq[N]]), new: ([] : Seq[Seq[N]]), shut: w.k == "NOTE" or not blocked(w.k), both: false}]} | false ->
    (f = fence(line(ls, o));
     e = first([j | j <- 0..len(ls) - 1, j > o, closes(ls[j], f) or (not f and forgot(ls, j))], len(ls));
-    body = inner([rtrim(ls[j]) | j <- 0..len(ls) - 1, j > o, j < e]);
-    m = w.k == "CHANGE" ? true -> first([j | j <- 0..len(body) - 1, parts(body[j])], len(body)) | false -> 0;
-    v = w.k == "CHANGE" ? true -> {k: w.k, arg: w.arg, old: slice(body, 0, m), new: slice(body, m + 1, len(body)), shut: e < len(ls) and m < len(body)} | false ->
-      {k: w.k, arg: w.arg, old: ([] : Seq[Seq[N]]), new: body, shut: e < len(ls)};
+    body0 = inner([rtrim(ls[j]) | j <- 0..len(ls) - 1, j > o, j < e]);
+    body = w.k == "CHANGE" ? true -> undiff(body0) | false -> body0;
+    m = w.k == "CHANGE" ? true -> first([j | j <- 0..len(body) - 1, parts(body[j])], first([j | j <- 0..len(body) - 1, dashes(body[j])], len(body))) | false -> 0;
+    v = w.k == "CHANGE" ? true -> {k: w.k, arg: w.arg, old: slice(body, 0, m), new: slice(body, m + 1, len(body)), shut: e < len(ls), both: m < len(body)} | false ->
+      {k: w.k, arg: w.arg, old: ([] : Seq[Seq[N]]), new: body, shut: e < len(ls), both: false};
     {i: (closes(line(ls, e), f) ? true -> e + 1 | false -> e), out: s.out ++ [v]}))
 export moves(bs:Seq[N]) : Seq[Move] !Bound =
   ls = lines(bs);
@@ -137,10 +148,44 @@ put(fl:Seq[Seq[N]], p:Piece) : Seq[Seq[N]] =
    (ms = [i | i <- any, name(line(fl, i)) == tb("main")];
     len(ms) < 1 ? true -> lines(text(fl)) ++ p.ls | false ->
     (m = above(fl, first(ms, 0)); slice(fl, 0, m) ++ p.ls ++ slice(fl, m, len(fl)))))
-export define(fl:Seq[Seq[N]], bl:Seq[Seq[N]]) : Edit =
+# A block that is written further to the right than it should: moved to the beginning of the line when
+# definitions show up there.
+# A line that can only start a definition: a step "m = n + 1;" is none.
+sure(l:Seq[N]) : B = (n = name(l); len(n) > 0 and (begins(l, "export ") or begins(trim(after(l, len(n))), "(") or n == tb("main")))
+dedent(bl:Seq[Seq[N]]) : Seq[Seq[N]] =
+  ks = [i | i <- 0..len(bl) - 1, len(trim(bl[i])) > 0];
+  l = line(bl, first(ks, 0));
+  w = first([i | i <- 0..len(l) - 1, not isws(l[i])], 0);
+  out = [(len(x) >= w ? true -> after(x, w) | false -> []) | x <- bl];
+  w == 0 or len([1 | k <- ks, x <- [line(bl, k)], len([1 | i <- 0..w - 1, i < len(x), not isws(x[i])]) > 0]) > 0 or not sure(line(out, first(ks, 0))) ? true -> bl | false -> out
+# Is the whole block definitions, notes and empty lines, with a definition that is in the file already?
+swaps(fl:Seq[Seq[N]], bl:Seq[Seq[N]]) : B =
+  ls = [l | l <- bl, len(trim(l)) > 0, not note(l)];
+  ns = [name(l) | l <- fl, len(name(l)) > 0];
+  len(name(line(ls, 0))) > 0 and len([1 | p <- pieces(bl), n <- ns, n == p.name]) > 0
+export define(fl:Seq[Seq[N]], bl0:Seq[Seq[N]]) : Edit =
+  bl = dedent(bl0);
   ps = pieces(bl);
   len(ps) < 1 ? true -> {ok: false, out: fl, why: tb("the block holds no whole definition that starts at the beginning of a line")} | false ->
-  {ok: true, out: fold([l | l <- lines(text(fl)), true], ps, (f, p) -> put(lines(text(f)), p)), why: []}
+  {ok: true, out: fold([l | l <- lines(text(fl)), true], ps, (f, p) -> put(once(lines(text(f)), p.name), p)), why: []}
+# Only the first definition with this name stays: the new one takes its place.
+once(fl:Seq[Seq[N]], n:Seq[N]) : Seq[Seq[N]] =
+  ds = [i | i <- 0..len(fl) - 1, name(fl[i]) == n];
+  len(ds) < 2 ? true -> fl | false ->
+  (gone = [{a: d, z: stop(fl, d)} | d <- slice(ds, 1, len(ds))];
+   [fl[i] | i <- 0..len(fl) - 1, len([1 | g <- gone, i >= g.a, i < g.z]) == 0])
+# A change as models really write it: the new lines are often whole definitions, given without the old
+# lines, or with old lines that no longer stand there. Those take the place of the definitions with
+# their names, as DEF does, so that no request goes to a slip in form.
+export patch(fl:Seq[Seq[N]], ol:Seq[Seq[N]], nl:Seq[Seq[N]], both:B) : Edit =
+  bare2 = len([1 | l <- nl, len(trim(l)) > 0]) == 0;
+  bl = dedent(both and not bare2 ? true -> nl | false -> ol);
+  swap = swaps(fl, bl);
+  not both ? true -> (sure(line([l | l <- bl, len(trim(l)) > 0, not note(l)], 0)) ? true -> define(fl, bl) | false ->
+    {ok: false, out: fl, why: tb("its block has no line === between the old and the new lines; to give a whole definition, use DEF")}) | false ->
+  (e = change(fl, ol, nl);  # no new lines, and the old ones are not there: they were the new ones
+   twice = e.ok and len([1 | p <- pieces(bl), len([1 | l <- e.out, name(l) == p.name]) > 1]) > 0;
+   (not e.ok or twice) and swap ? true -> define(fl, bl) | false -> e)
 
 # ============================================================== header lines with module hashes
 # The checker prints the header lines a file should have. A model never writes a hash itself.
@@ -181,6 +226,232 @@ export wait(headers:Seq[N]) : N =
   vs = [fold(0, [c - 48 | c <- after(l, 12), c >= 48, c <= 57], (a, d) -> a * 10 + (d as N)) | l <- ls, begins(l, "retry-after:"), len(l) < 24];
   first(vs, 0)
 
+# ============================================================== grammar slips a program can mend
+# Models that know other languages write a choice as "test ? true -> a | b", put a second choice or
+# steps in its last arm without parentheses, and end a definition with a semicolon. In a trial 7 of 12
+# requests went to the first of these alone (2026-12-28). What is meant is certain in each case, so
+# mended() writes it as EXONOMS has it. It is only used on a file the checker refuses.
+# Tok: gap is the white space and the notes before it. top: it starts a line at its beginning.
+Tok = {gap:Seq[N], s:Seq[N], top:B}
+Cut = {i:N, gap:N, out:Seq[Tok]}
+twos() : Seq[Text] = ["->", "<-", "==", "!=", "<=", ">=", "=>", "++", "//", "..", "&&", "||"]
+# The end of the text or character that starts at i with mark q.
+quoted(bs:Seq[N], i:N, q:N) : N =
+  e = fold({z: 0, esc: false}, [i + k | k <- 1..4000, i + k < len(bs)], (s, j) ->
+    (s.z > 0 ? true -> s | false -> (s.esc ? true -> {z: 0, esc: false} | false -> (at(bs, j) == 92 ? true -> {z: 0, esc: true} | false -> {z: (at(bs, j) == q or at(bs, j) == 10 ? true -> j + 1 | false -> 0), esc: false}))));
+  e.z == 0 ? true -> len(bs) | false -> e.z
+linestart(bs:Seq[N], i:N) : B = i < 1 ? true -> true | false -> at(bs, i - 1) == 10
+cut(bs:Seq[N], s:Cut) : Cut =
+  ch = at(bs, s.i);
+  isws(ch) or ch == 10 ? true -> {i: s.i + 1, gap: s.gap, out: s.out} | false ->
+  (ch == 35 ? true -> {i: first([s.i + k | k <- 0..2000, at(bs, s.i + k) == 10], len(bs)), gap: s.gap, out: s.out} | false ->
+   (e = ch == 34 or ch == 39 ? true -> quoted(bs, s.i, ch) | false ->
+      (letter(ch) ? true -> first([s.i + k | k <- 0..200, not letter(at(bs, s.i + k))], len(bs)) | false ->
+       (len([1 | w <- twos(), slice(bs, s.i, s.i + 2) == tb(w)]) > 0 ? true -> s.i + 2 | false -> s.i + 1));
+    # The arrow may also be written as one sign.
+    sign = slice(bs, s.i, s.i + 3) == [226, 134, 146];
+    e2 = sign ? true -> s.i + 3 | false -> e;
+    {i: e2, gap: e2, out: s.out ++ [{gap: slice(bs, s.gap, s.i), s: (sign ? true -> tb("->") | false -> slice(bs, s.i, e)), top: linestart(bs, s.i)}]}))
+tok(ts:Seq[Tok], i:N) : Tok = i < len(ts) ? true -> ts[i] | false -> {gap: [], s: [], top: true}
+is(ts:Seq[Tok], i:N, w:Text) : B = i < len(ts) and ts[i].s == tb(w)
+was(ts:Seq[Tok], i:N, w:Text) : B = i > 0 and is(ts, i - 1, w)
+opening(s:Seq[N]) : B = s == [40] or s == [91] or s == [123]
+closing(s:Seq[N]) : B = s == [41] or s == [93] or s == [125]
+newdef(t:Tok) : B = t.top and not closing(t.s) and t.s != [124]
+# Does the arm that starts at token i begin with a step, "name = ..."?
+steps(ts:Seq[Tok], i:N) : B = i + 1 < len(ts) and letter(at(ts[i].s, 0)) and is(ts, i + 1, "=")
+# Is there a choice in the arm that starts at token i, outside parentheses?
+nested(ts:Seq[Tok], i:N) : B =
+  fold({d: 0, said: 0}, [i + k | k <- 0..len(ts) - 1, i + k < len(ts)], (s, j) ->
+    (s.said > 0 ? true -> s | false ->
+     (t = tok(ts, j);
+      opening(t.s) ? true -> {d: s.d + 1, said: 0} | false ->
+      (closing(t.s) and s.d > 0 ? true -> {d: (s.d > 0 ? true -> s.d - 1 | false -> 0), said: 0} | false ->
+       (s.d > 0 ? true -> s | false ->
+        (t.s == [63] ? true -> {d: 0, said: 1} | false ->
+         (closing(t.s) or t.s == [124] or t.s == [44] or t.s == [59] or (newdef(t) and j > i) ? true -> {d: 0, said: 2} | false -> s))))))).said == 1
+# k: 0 a definition, 40 91 123 a bracket, 1 parentheses put around steps, 2 around a choice.
+# c: the choice open there: 0 none, 1 its true arm, 2 its false arm, 9 one with other patterns.
+Open = {k:N, c:N}
+Mending = {open:Seq[Open], out:Seq[N], n:N}
+top(os:Seq[Open]) : Open = len(os) < 1 ? true -> {k: 0, c: 0} | false -> os[len(os) - 1]
+less1(os:Seq[Open]) : Seq[Open] = [os[i] | i <- 0..len(os) - 1, i + 1 < len(os)]
+setc(os:Seq[Open], c:N) : Seq[Open] = less1(os) ++ [{k: top(os).k, c: c}]
+# How many of our own parentheses at the end of os close before token s.
+shut(os:Seq[Open], s:Seq[N], fresh:B) : N =
+  fold({n: 0, go: true}, [os[len(os) - 1 - i] | i <- 0..len(os) - 1], (a, o) ->
+    (not a.go or not (o.k == 1 or o.k == 2) ? true -> {n: a.n, go: false} | false ->
+     (closing(s) or fresh or s == [44] or (s == [59] and o.k == 2) or ((s == [124] or s == [58]) and o.c != 1 and o.c != 9) ? true -> {n: a.n + 1, go: true} | false -> {n: a.n, go: false}))).n
+# The start of an arm at token i: our own parenthesis when it needs one.
+arm(ts:Seq[Tok], i:N, m:Mending) : Mending =
+  k = steps(ts, i) ? true -> 1 | false -> (top(m.open).c == 2 and nested(ts, i) ? true -> 2 | false -> 0);
+  k == 0 ? true -> m | false -> {open: m.open ++ [{k: k, c: 0}], out: m.out ++ [32, 40], n: m.n + 1}
+# Does the arm that token i stands in end with a bar? Then a ":" in it only names the type of its value.
+barred(ts:Seq[Tok], i:N) : B =
+  fold({d: 0, said: 0}, [i + k | k <- 1..len(ts), i + k < len(ts)], (s, j) ->
+    (s.said > 0 ? true -> s | false ->
+     (t = tok(ts, j);
+      opening(t.s) ? true -> {d: s.d + 1, said: 0} | false ->
+      (s.d > 0 ? true -> {d: (closing(t.s) and s.d > 0 ? true -> s.d - 1 | false -> s.d), said: 0} | false ->
+       (t.s == [124] ? true -> {d: 0, said: 1} | false ->
+        (closing(t.s) or t.s == [59] or t.s == [44] or newdef(t) ? true -> {d: 0, said: 2} | false -> s)))))).said == 1
+mendone(ts:Seq[Tok], m0:Mending, i:N) : Mending =
+  t = i < len(ts) ? true -> ts[i] | false -> {gap: [], s: [], top: true};
+  fresh = i >= len(ts) or newdef(t);
+  n = shut(m0.open, t.s, fresh);
+  os0 = m0.open;
+  os = [os0[j] | j <- 0..len(os0) - 1, j + n < len(os0)];
+  m = {open: (fresh ? true -> [{k: 0, c: 0}] | false -> os), out: m0.out ++ [41 | _ <- 1..n], n: m0.n};
+  next = i + 1 >= len(ts) or newdef(ts[i + 1]);
+  # A semicolon behind the last expression of a definition or of parentheses.
+  t.s == [59] and (next and top(m.open).k < 3 or i + 1 < len(ts) and closing(ts[i + 1].s)) ? true -> {open: m.open, out: m.out ++ t.gap, n: m.n + 1} | false ->
+  (odd = t.s == [58] and top(m.open).c == 1 and top(m.open).k != 91 and not barred(ts, i);
+   w = {open: m.open, out: m.out ++ t.gap ++ (odd ? true -> [124] | false -> t.s), n: m.n + (odd ? true -> 1 | false -> 0)};
+   opening(t.s) ? true -> {open: w.open ++ [{k: at(t.s, 0), c: 0}], out: w.out, n: w.n} | false ->
+   (closing(t.s) ? true -> {open: less1(w.open), out: w.out, n: w.n} | false ->
+    (t.s == [59] or t.s == [44] ? true -> {open: setc(w.open, 0), out: w.out, n: w.n} | false ->
+     (t.s == [63] ? true -> {open: setc(w.open, (is(ts, i + 1, "true") and is(ts, i + 2, "->") ? true -> 1 | false -> 9)), out: w.out, n: w.n} | false ->
+      ((t.s == [124] or odd) and top(w.open).c == 1 and top(w.open).k != 91 ? true ->
+        (v = {open: setc(w.open, 2), out: w.out, n: w.n};
+         is(ts, i + 2, "->") ? true -> v | false -> arm(ts, i + 1, {open: v.open, out: v.out ++ tb(" false ->"), n: v.n + 1})) | false ->
+       (t.s == tb("->") and (top(w.open).c == 1 or top(w.open).c == 2) and (was(ts, i, "true") or was(ts, i, "false")) ? true -> arm(ts, i + 1, w) | false -> w))))))
+# "a == 1 | b == 2": a bar between two comparisons, with no choice open around it, is an "or".
+compares(ts:Seq[Tok], i:N) : B = is(ts, i, "==") or is(ts, i, "!=") or is(ts, i, "<") or is(ts, i, ">") or is(ts, i, "<=") or is(ts, i, ">=")
+orbar(ts:Seq[Tok], i:N) : B =
+  i > 2 and compares(ts, (i > 2 ? true -> i - 2 | false -> 0)) and compares(ts, i + 2) and
+  fold({d: 0, go: true, no: false}, [i - k | k <- 1..400, k <= i], (s, j) ->
+    (not s.go ? true -> s | false ->
+     (t = tok(ts, j);
+      closing(t.s) ? true -> {d: s.d + 1, go: true, no: false} | false ->
+      (s.d > 0 ? true -> {d: (opening(t.s) and s.d > 0 ? true -> s.d - 1 | false -> s.d), go: true, no: false} | false ->
+       (t.s == [63] or t.s == [91] or t.s == tb("->") or t.s == tb("<-") ? true -> {d: 0, go: false, no: true} | false ->
+        (opening(t.s) or t.s == [59] or t.s == [61] or newdef(t) ? true -> {d: 0, go: false, no: false} | false -> s)))))).no == false
+# slice(xs, a) is meant as the rest of xs from a on, and is written as such.
+export sliced(fl:Seq[Seq[N]]) : Seq[Seq[N]] !Bound =
+  bs = text(fl);
+  read = until(s -> s.i >= len(bs), s -> cut(bs, s), {i: 0, gap: 0, out: ([] : Seq[Tok])}, len(bs) + 1);
+  ts = read.out;
+  ends = [{q: i, c: e} | i <- 0..len(ts) - 1, ts[i].s == tb("slice"), is(ts, i + 1, "("), is(ts, i + 3, ","), letter(at(tok(ts, i + 2).s, 0)), e <- [lastarg(ts, i + 4)], e > 0];
+  len(ends) < 1 ? true -> fl | false ->
+  lines([b | i <- 0..len(ts) - 1, b <- [x | p <- ends, p.c == i, x <- tb(", len(") ++ tok(ts, p.q + 2).s ++ [41]] ++ ts[i].gap ++ ts[i].s] ++ slice(bs, read.gap, len(bs)))
+# The token that closes the parentheses token i stands in, or 0 when a comma comes first.
+lastarg(ts:Seq[Tok], i:N) : N =
+  fold({d: 0, e: 0, go: true}, [i + k | k <- 0..400, i + k < len(ts)], (s, j) ->
+    (not s.go ? true -> s | false ->
+     (t = tok(ts, j);
+      opening(t.s) ? true -> {d: s.d + 1, e: 0, go: true} | false ->
+      (closing(t.s) ? true -> (s.d > 0 ? true -> {d: s.d - 1, e: 0, go: true} | false -> {d: 0, e: j, go: false}) | false ->
+       (t.s == [44] and s.d == 0 ? true -> {d: 0, e: 0, go: false} | false -> s))))).e
+# Words and marks of other languages that mean one thing only: "&&", "||", "!x", "let x = ...",
+# "if a then b else c" and "a ? b : c". In a second trial the last one cost four requests in a row.
+mark(gap:Seq[N], s:Text) : Tok = {gap: gap, s: tb(s), top: false}
+lower(ch:N) : B = ch >= 97 and ch <= 122
+times(ts:Seq[Tok], w:Text) : N = len([1 | t <- ts, t.s == tb(w)])
+foreign(ts:Seq[Tok]) : Seq[Tok] =
+  ifs = times(ts, "if");
+  chosen = ifs > 0 and ifs == times(ts, "then") and ifs == times(ts, "else");
+  [x | i <- 0..len(ts) - 1, x <- (t = ts[i]; next = tok(ts, i + 1); sp = [32];
+    t.s == [38] or t.s == tb("&&") ? true -> [mark(sp, "and"), mark(sp, "")] | false ->
+    (t.s == [124] and orbar(ts, i) ? true -> [mark(sp, "or")] | false ->
+    (t.s == tb("||") ? true -> [mark(sp, "or"), mark(sp, "")] | false ->
+     (t.s == [33] and len(next.gap) == 0 and (lower(at(next.s, 0)) or next.s == [40]) ? true -> [mark(t.gap, "not "), mark([], "")] | false ->
+      (t.s == tb("let") and letter(at(next.s, 0)) and is(ts, i + 2, "=") ? true -> [mark(t.gap, "")] | false ->
+       (chosen and t.s == tb("if") ? true -> [mark(t.gap, "")] | false ->
+        (chosen and t.s == tb("then") ? true -> [mark(sp, "?"), mark(sp, "true"), mark(sp, "->")] | false ->
+         (chosen and t.s == tb("else") ? true -> [mark(t.gap, "|"), mark(sp, "false"), mark(sp, "->")] | false -> [t]))))))))]
+# The place of the ":" that belongs to the "?" at token q, or 0 when this is a choice with arms.
+Pair = {q:N, c:N}
+colon(ts:Seq[Tok], q:N) : N =
+  fold({d: 0, open: 0, c: 0, go: true}, [q + k | k <- 1..len(ts), q + k < len(ts)], (s, j) ->
+    (not s.go ? true -> s | false ->
+     (t = tok(ts, j);
+      opening(t.s) ? true -> {d: s.d + 1, open: s.open, c: 0, go: true} | false ->
+      (s.d > 0 ? true -> {d: (closing(t.s) and s.d > 0 ? true -> s.d - 1 | false -> s.d), open: s.open, c: 0, go: true} | false ->
+       (closing(t.s) or t.s == [59] or t.s == [44] or t.s == [124] or t.s == tb("->") or newdef(t) ? true -> {d: 0, open: 0, c: 0, go: false} | false ->
+        (t.s == [63] ? true -> {d: 0, open: s.open + 1, c: 0, go: true} | false ->
+         (t.s == [58] ? true -> (s.open > 0 ? true -> {d: 0, open: s.open - 1, c: 0, go: true} | false -> {d: 0, open: 0, c: j, go: false}) | false -> s))))))).c
+ternary(ts:Seq[Tok]) : Seq[Tok] =
+  ps = [{q: i, c: c} | i <- 0..len(ts) - 1, ts[i].s == [63], c <- [colon(ts, i)], c > 0];
+  len(ps) < 1 ? true -> ts | false ->
+  [x | i <- 0..len(ts) - 1, x <- (t = ts[i];
+    qs = [p | p <- ps, p.q == i]; cs = [p | p <- ps, p.c == i];
+    len(qs) > 0 ? true -> [mark(t.gap, "?"), mark([32], "true"), mark([32], "->")] ++ [mark([32], "(") | p <- qs, holds(ps, p)] | false ->
+    (len(cs) > 0 ? true -> [mark([], ")") | p <- cs, holds(ps, p)] ++ [mark(t.gap, "|"), mark([32], "false"), mark([32], "->")] | false -> [t]))]
+holds(ps:Seq[Pair], p:Pair) : B = len([1 | o <- ps, o.q > p.q, o.q < p.c]) > 0
+# The lines of a file with its slips mended; the same lines when there are none.
+export mended(fl:Seq[Seq[N]]) : Seq[Seq[N]] !Bound =
+  bs = text(fl);
+  read = until(s -> s.i >= len(bs), s -> cut(bs, s), {i: 0, gap: 0, out: ([] : Seq[Tok])}, len(bs) + 1);
+  own = foreign(read.out);
+  ts = ternary(own);
+  was0 = (len(own) != len(read.out) or len(ts) != len(own) or own != read.out ? true -> 1 | false -> 0);
+  m = fold({open: [{k: 0, c: 0}], out: ([] : Seq[N]), n: was0}, 0..len(ts), (m, i) -> mendone(ts, m, i));
+  m.n == 0 ? true -> fl | false -> lines(m.out ++ slice(bs, read.gap, len(bs)))
+
+# A test whose header lines are only notes ("# t => axiom.test >Out", copied from an example that has
+# notes above it): those lines as they are meant.
+export headed(fl:Seq[Seq[N]]) : Seq[Seq[N]] =
+  runs = len([1 | l <- fl, name(l) == tb("main")]) > 0;
+  hs = [name(l) | l <- fl, header(l)];
+  [(p = trim(after(l, 1));
+    runs and note(l) and header(p) and len([1 | b <- p, b == 32]) < 5 and len([1 | h <- hs, h == name(p)]) == 0 ? true -> p | false -> l) | l <- fl]
+# A step may not have the name of a definition. The definition that holds line n (from 1) with another
+# name for the step w; the same lines when that definition calls w too.
+inrecord(ts:Seq[Tok], j:N) : B =
+  os = fold(([] : Seq[N]), [t | k <- 0..j, k < j, k < len(ts), t <- [ts[k]]], (s, t) -> (opening(t.s) ? true -> s ++ t.s | false -> (closing(t.s) ? true -> slice(s, 0, (len(s) > 0 ? true -> len(s) - 1 | false -> 0)) | false -> s)));
+  (len(os) > 0 ? true -> os[len(os) - 1] | false -> 0) == 123
+export unhide(fl:Seq[Seq[N]], n:N, w:Seq[N]) : Seq[Seq[N]] !Bound =
+  ds = [i | i <- 0..len(fl) - 1, i < n, len(name(fl[i])) > 0];
+  len(ds) < 1 or len(w) < 1 ? true -> fl | false ->
+  (d = ds[len(ds) - 1]; e = stop(fl, d);
+   bs = text(slice(fl, d, e));
+   read = until(s -> s.i >= len(bs), s -> cut(bs, s), {i: 0, gap: 0, out: ([] : Seq[Tok])}, len(bs) + 1);
+   ts = read.out;
+   calls = len([1 | i <- 0..len(ts) - 1, ts[i].s == w and is(ts, i + 1, "(") and len(tok(ts, i + 1).gap) == 0]) > 0;
+   calls ? true -> fl | false ->
+   (new = [b | i <- 0..len(ts) - 1, b <- (t = ts[i];
+      t.gap ++ t.s ++ (t.s == w and not was(ts, i, ".") and not (is(ts, i + 1, ":") and inrecord(ts, i)) ? true -> [49] | false -> []))];
+    slice(fl, 0, d) ++ lines(new) ++ slice(fl, e, len(fl))))
+# The step's name in "local name 'w' hides the definition", or [].
+export hidden(says:Seq[N]) : Seq[N] =
+  p = tb("local name '");
+  is2 = [i | i <- 0..len(says) - 1, says[i] == 108, slice(says, i, i + len(p)) == p];
+  len(is2) < 1 or not contains(says, tb("hides the definition")) ? true -> [] | false ->
+  (a = is2[0] + len(p); slice(says, a, first([a + k | k <- 0..80, at(says, a + k) == 39], a)))
+
+# "'trim' is not defined in this file; it is exported by a header module, so write text.trim": the
+# checker says what to write, so it is written: every call of that name gets the module in front.
+export qualified(says:Seq[N], fl:Seq[Seq[N]]) : Seq[Seq[N]] !Bound =
+  p = tb("by a header module, so write ");
+  ks = [i | i <- 0..len(says) - 1, says[i] == 98, slice(says, i, i + len(p)) == p];
+  len(ks) < 1 ? true -> fl | false ->
+  (a = ks[0] + len(p);
+   full = slice(says, a, first([a + k | k <- 0..200, not (letter(at(says, a + k)) or at(says, a + k) == 46)], a));
+   dot = first([i | i <- 0..len(full) - 1, full[i] == 46], 0);
+   w = after(full, dot + 1);
+   dot == 0 or len(w) < 1 ? true -> fl | false ->
+   (bs = text(fl);
+    read = until(s -> s.i >= len(bs), s -> cut(bs, s), {i: 0, gap: 0, out: ([] : Seq[Tok])}, len(bs) + 1);
+    ts = read.out;
+    lines([b | i <- 0..len(ts) - 1, b <- (t = ts[i]; t.gap ++ (t.s == w and is(ts, i + 1, "(") and not was(ts, i, ".") ? true -> full | false -> t.s))] ++ slice(bs, read.gap, len(bs)))))
+
+# ============================================================== how an error is mended
+# What the checker says, and how it is written instead: for errors a model met more than once in one
+# session because the words alone did not tell it what to write.
+Mend = {says:Text, how:Text}
+mends() : Seq[Mend] = [
+  {says: "can fail with", how: "Add the failure to the signature only when the task allows it. Otherwise catch it where it arises, for example (xs[i] ? !_ -> 0 | v -> v) for a list item, or test first so that it cannot happen."},
+  {says: "unreachable arm after a catch-all", how: "The parentheses around the steps of an arm close too late. Write: test ? true -> (a = 1; a + 2) | false -> 0."},
+  {says: "cannot compare Ch with Text", how: "split cuts at one character, not at a text: split(t, ' '). A Text is a list of Ch; a character is written 'a', a text \"a\"."},
+  {says: "expected a pattern", how: "A choice is: test ? true -> A | false -> B. Put a choice inside an arm between parentheses, and close a parenthesis before the | of the choice around it."},
+  {says: "index must be an integer, got Q", how: "a / b gives an exact fraction (Q). For a place in a list use whole division: xs[n // 2]."},
+  {says: "not proven >= 0", how: "A difference can be below 0. Show that it is not with a choice on the same name: m > 0 ? true -> xs[m - 1] | false -> 0."},
+  {says: "does not accept Seq[N]", how: "The Text of bytes is dec(Utf8, [(b as U8) | b <- bs]); the text of one number is enc(Dec, n)."},
+  {says: "must be N, got I", how: "The checker can not see that this difference stays 0 or more. Use a counter: go(t, n:N) = n ? 0 -> t | m -> go(rest, m - 1). Here m is n and at least 1, so m - 1 is fine. The counter is only a limit: start it with len(t) and lower it by 1 at each step, also when a step takes more than one."},
+  {says: "unknown escape", how: "The escapes are \\n, \\t, \\\\, \\\" and \\'. Leave any other one out."},
+  {says: "no strictly decreasing N measure", how: "Give the recursion a counter that is lowered by 1 at each step: go(t, n:N) = n ? 0 -> t | m -> go(rest, m - 1), started with len(t). Or go along a list with fold: fold(start, xs, (s, x) -> next)."}]
+export mend(says:Seq[N]) : Seq[N] = [b | m <- mends(), contains(says, tb(m.says)), b <- tb(m.how ++ "\n")]
+
 # ============================================================== more than one error for each request
 # The line number the checker gives for file f ("f: line 12:3: ..."), or 0.
 export errorline(says:Seq[N], f:Seq[N]) : N =
@@ -203,3 +474,13 @@ last0(ns:Seq[N]) : N = len(ns) < 1 ? true -> 0 | false -> ns[len(ns) - 1]
 # Does this text name w, as a word of its own?
 export mentions(bs:Seq[N], w:Seq[N]) : B =
   len(w) > 0 and len([i | i <- 0..len(bs) - len(w), at(bs, i) == at(w, 0), slice(bs, i, i + len(w)) == w, i == 0 or not letter(at(bs, (i > 0 ? true -> i - 1 | false -> 0))), not letter(at(bs, i + len(w)))]) > 0
+# A header whose hash is only a placeholder, such as t => axiom.test#<pin>: without it, so that the
+# checker says which hash belongs there.
+hex(ch:N) : B = (ch >= 48 and ch <= 57) or (ch >= 97 and ch <= 102)
+export unpinned(fl:Seq[Seq[N]]) : Seq[Seq[N]] =
+  [(not header(l) ? true -> l | false ->
+    (ps = [i | i <- 0..len(l) - 1, l[i] == 35];
+     p = first(ps, len(l));
+     e = first([i | i <- 0..len(l) - 1, i > p, isws(l[i])], len(l));
+     h = slice(l, p + 1, e);
+     p >= len(l) or (len(h) >= 16 and len([1 | x <- h, not hex(x)]) == 0) ? true -> l | false -> slice(l, 0, p) ++ after(l, e))) | l <- fl]
