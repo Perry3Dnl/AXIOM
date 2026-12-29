@@ -1,6 +1,6 @@
 # exonoms.relay: reading a model's answer, putting its change into a file, and the errors of providers.
 t => axiom.test#fffa9012b3381fdb >Out
-r => exonoms.relay#86a7c4195f307d50
+r => exonoms.relay#45f45c392f59c3e5
 
 tb(s:Text) = enc(Utf8, s)
 txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
@@ -80,4 +80,9 @@ main = t.report("exonoms.relay", [
   t.eq_text("a definition left out", (w = r.without(file(), 8); txt(w.name ++ r.text(w.out))), "inc# about\nt => axiom.text#0123456789abcdef\n\n# ===== part\n# adds one\n\n\n\n\nold() = 1\n\n# runs\nmain = >Out \"x\"\n"),
   t.is_true("a word of its own", r.mentions(tb("unknown name inc(x)"), tb("inc")) and not r.mentions(tb("since"), tb("inc"))),
   t.eq_text("a hash that is only a placeholder", txt(r.text(r.unpinned([tb("t => axiom.test#<pin> >Out"), tb("s => axiom.stats#0123456789abcdef")]))), "t => axiom.test >Out\ns => axiom.stats#0123456789abcdef\n"),
-  t.eq_int("no waiting time given", r.wait(tb("HTTP/2 429\n")), 0)])
+  t.eq_int("no waiting time given", r.wait(tb("HTTP/2 429\n")), 0),
+  t.eq_text("a busy provider is asked again, each time later", join([enc(Dec, r.pause("rate_limit", 429, tb("{\"error\":\"free_daily_busy\"}"), [], n)) | n <- 0..5], " "), "15 30 60 120 240 0"),
+  t.eq_int("busy, with a time to wait", r.pause("rate_limit", 429, tb("{\"code\":\"1305\"}"), tb("Retry-After: 100\n"), 0), 101),
+  t.eq_text("a real limit is waited out only when it is short", join([enc(Dec, r.pause("rate_limit", 429, tb("quota"), x.h, x.n)) | x <- [{h: tb("Retry-After: 37\n"), n: 0}, {h: tb("Retry-After: 900\n"), n: 0}, {h: [], n: 0}, {h: [], n: 1}]], " "), "38 0 20 0"),
+  t.eq_int("no credit: no waiting", r.pause("credits", 429, tb("busy"), [], 0), 0),
+  t.eq_text("a lost connection once more", enc(Dec, r.pause("transient", 0, [], [], 0)) ++ " " ++ enc(Dec, r.pause("transient", 0, [], [], 1)), "5 0")])

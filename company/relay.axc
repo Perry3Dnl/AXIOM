@@ -27,7 +27,7 @@
 # It prints "status PHASE" lines and at the end: spent CENTS, tokens N, requests N, looks N, changes N,
 # failed N, issue WORD, detail TEXT, exit N. The result is dir/out/result.txt, as every worker writes it.
 c => exonoms.company#ddc54318ba5b95c0
-r => exonoms.relay#86a7c4195f307d50
+r => exonoms.relay#45f45c392f59c3e5
 
 tb(t:Text) = enc(Utf8, t)
 txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
@@ -310,13 +310,13 @@ post(u:Run, body:Text) : P !Io !Deny !Parse @Proc =
     "--dump-header", u.scratch ++ "/response.json.headers", "-w", "\n%{http_code}", u.url ++ "/chat/completions"], body)
 code(p:P) : N = (ls = rows(tb(p.out)); len(ls) < 1 ? true -> 0 | false -> c.digits(ls[len(ls) - 1]))
 Try = {p:P, n:N, end:B}
-# A server error is tried once more, a full minute's limit is waited out: neither ends the session.
+# A server error and a busy provider are tried again after a while, a full minute's limit is waited
+# out: none of them ends the session.
 again(u:Run, body:Text, started:B, t:Try) : Try !Io !Deny !Parse @Proc @File =
   k = code(t.p);
   what = k == 200 ? true -> "none" | false -> r.issue(k, tb(t.p.out), u.family == "gemini", started);
-  w = what == "rate_limit" ? true -> r.wait([b | b <- @Bytes[u.scratch ++ "/response.json.headers"]]) | false -> 0;
-  t.n < 1 and what == "transient" ? true -> (z = sh(["sleep", "5"], ""); {p: post(u, body), n: t.n + 1, end: false}) | false ->
-  (t.n < 3 and what == "rate_limit" and w <= 120 and (w > 0 or t.n < 1) ? true -> (z = sh(["sleep", enc(Dec, (w > 0 ? true -> w + 1 | false -> 20))], ""); {p: post(u, body), n: t.n + 1, end: false}) | false -> {p: t.p, n: t.n, end: true})
+  w = k == 200 ? true -> 0 | false -> r.pause(what, k, tb(t.p.out), [b | b <- @Bytes[u.scratch ++ "/response.json.headers"]], t.n);
+  w < 1 ? true -> {p: t.p, n: t.n, end: true} | false -> (z = sh(["sleep", enc(Dec, w)], ""); {p: post(u, body), n: t.n + 1, end: false})
 ask(u:Run, prompt:Seq[N], started:B) : Answer !Io !Deny !Parse !Range !Oob !Bound @Proc @File >File =
   x = >File[u.scratch ++ "/request"] txt(prompt);
   body = enc(Json, {model: u.model, messages: [{role: "user", content: txt(prompt)}], max_tokens: 16000, stream: false});

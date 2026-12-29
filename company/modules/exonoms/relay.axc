@@ -226,6 +226,19 @@ export wait(headers:Seq[N]) : N =
   vs = [fold(0, [c - 48 | c <- after(l, 12), c >= 48, c <= 57], (a, d) -> a * 10 + (d as N)) | l <- ls, begins(l, "retry-after:"), len(l) < 24];
   first(vs, 0)
 
+# A provider that is busy now is no limit: its next minute may be free. From 12-29: Z.ai's 1305 and
+# Inferaft's free_daily_busy each ended a whole session at its first request.
+busy(code:N, body:Seq[N]) : B =
+  t = low(body);
+  code >= 500 or (code == 429 and len([1 | w <- ["busy", "overload", "\"1305\"", "high demand"], contains(t, tb(w))]) > 0)
+# The seconds to wait before the same request goes out again; 0: stop. n: how often it went again.
+export pause(what:Text, code:N, body:Seq[N], headers:Seq[N], n:N) : N =
+  w = wait(headers);
+  what != "rate_limit" and what != "transient" ? true -> 0 | false ->
+  (busy(code, body) ? true -> (n > 4 or w > 300 ? true -> 0 | false -> (d = fold(15, 1..n, (a, _) -> a * 2); w >= d ? true -> w + 1 | false -> d)) | false ->
+   (what == "transient" ? true -> (n < 1 ? true -> 5 | false -> 0) | false ->
+    (n < 3 and w <= 120 and (w > 0 or n < 1) ? true -> (w > 0 ? true -> w + 1 | false -> 20) | false -> 0)))
+
 # ============================================================== grammar slips a program can mend
 # Models that know other languages write a choice as "test ? true -> a | b", put a second choice or
 # steps in its last arm without parentheses, and end a definition with a semicolon. In a trial 7 of 12
