@@ -262,6 +262,66 @@ hbop(h:HB, ls:Seq[Loan], lat:Seq[I], mask:Seq[I], o:Op, d:N, ab:I, a:I) : Seq[Op
 # Releases the value in x3 when it is an object, keeping the result x0 above the n arguments.
 hbdrop(n:I) = [wd(hx("36000003") + 5 * 32), wd(str(0, 28, 8 * n)), wd(movr(0, 3)), jbl(500), wd(ldr(0, 28, 8 * n))]
 
+# ============================================================== written before read
+# Frame slots are not cleared (ARM64) where the code shows that nothing can see their old contents.
+# Going through a definition once in order, per instruction two sets of slots (bit masks): MUST, written on
+# every way here, and MAY, written on some way here. A name always gets its value when it is made, so
+# a program never reads a slot outside MUST; only two of our own habits did: STORE gives back the
+# value it replaces, and RET gives back all slots. With the sets, a STORE outside MAY is the first
+# write and has nothing to give back (b = 1), and RET leaves alone what is outside MAY. Only a slot in
+# MAY but not in MUST at such a place is cleared on entry (98), as its contents depend on the way here.
+# A jump back to the start of a loop cannot take a slot out of MUST (writing is never undone); for MAY
+# the loop's stores count from its first instruction on. Where a caught failure lands every slot may
+# have been written. Slots from 60 on, frames of more than 24 slots and definitions with function
+# values of their own inside keep the clearing. 99 is ENTER without clearing.
+# Bit s.
+bt(s:I) : I = pow2(s)
+wfcode(np:N, dc:Seq[Op]) : Seq[Op] =
+  n = len(dc);
+  n < 3 or dc[1].o != 31 or dc[1].b > 24 or dc[1].b < 1 or len([o | o <- dc, o.o == 31 or o.o == 21]) != 2 ? true -> dc | false ->
+  (labs = [i | i <- 0..n - 1, dc[i].o == 19];
+   top = fold(0, dc, (m, o) -> (o.o >= 16 and o.o <= 19 or o.o == 70) and o.a > m ? true -> o.a | false -> m);
+   low = fold(top, dc, (m, o) -> (o.o >= 16 and o.o <= 19 or o.o == 70) and o.a < m ? true -> o.a | false -> m);
+   full = bt(dc[1].b) - 1;
+   # where each label is, and for each label the last jump back to it (0 when there is none)
+   at0 = scatter([0 | x <- low..top], labs, (t, i) -> [(dc[i].a - low) as N], (v, i) -> i);
+   bj = scatter([0 | x <- low..top], [i | i <- 0..n - 1, dc[i].o >= 16, dc[i].o <= 18, at0[(dc[i].a - low) as N] < i], (t, i) -> [(dc[i].a - low) as N], (v, i) -> i);
+   st = scan({s: {must: bt(np) - 1, may: bt(np) - 1, dead: false}, lm: [0 - 1 | x <- low..top], ly: [0 | x <- low..top]}, 0..n - 1, (z, i) -> wfstep(z, dc, i, low, full, bj));
+   # slots whose clearing is still needed
+   nz = fold(0, 0..n - 1, (m, i) -> (o = dc[i]; s = st[i].s;
+          o.o == 3 and not s.dead ? true -> bor(m, band(bt(o.a), band(s.may, xor(full, s.must)))) | false ->
+          (o.o == 21 ? true -> bor(m, band(s.may, xor(full, s.must))) | false -> m)));
+   [x | i <- 0..n - 1, x <- (o = dc[i]; s = st[i].s;
+      o.o == 31 ? true -> [op(99, o.a, o.b)] ++ (nz == 0 ? true -> [] | false -> [op(98, nz, o.b)]) | false ->
+      (o.o == 3 and band(s.may, bt(o.a)) == 0 ? true -> [op(3, o.a, 1)] | false ->
+       (o.o == 21 ? true -> [op(21, bor(o.a, xor(full, s.may)), o.b)] | false -> [o])))])
+# The sets after instruction i: {s, lm, ly}, lm / ly the sets that the jumps so far bring to each label.
+wfstep(z, dc:Seq[Op], i:N, low:I, full:I, bj:Seq[N]) =
+  o = dc[i]; s = z.s; k = o.o;
+  k == 19 ? true ->
+    (l = (o.a - low) as N;
+     m0 = (z.lm[l] < 0 ? true -> (s.dead ? true -> full | false -> s.must) | false -> (s.dead ? true -> z.lm[l] | false -> band(z.lm[l], s.must)));
+     y0 = bor(z.ly[l], (s.dead ? true -> 0 | false -> s.may));
+     y1 = (bj[l] == 0 ? true -> y0 | false -> fold(y0, i..bj[l], (m, j) -> (dc[j].o == 3 or dc[j].o == 34 ? true -> bor(m, bt(dc[j].a)) | false -> m)));
+     {s: {must: m0, may: y1, dead: false}, lm: z.lm, ly: z.ly}) | false ->
+  (k == 16 or k == 17 or k == 18 or k == 70 ?
+    true -> (l = (o.a - low) as N;
+     nm = (z.lm[l] < 0 ? true -> s.must | false -> band(z.lm[l], s.must));
+     ny = (k == 70 ? true -> full | false -> bor(z.ly[l], s.may));
+     {s: {must: s.must, may: s.may, dead: s.dead or k == 16},
+      lm: (s.dead ? true -> z.lm | false -> scatter(z.lm, [0], (t, q) -> [l], (v, q) -> nm)),
+      ly: (s.dead ? true -> z.ly | false -> scatter(z.ly, [0], (t, q) -> [l], (v, q) -> ny))})
+  | false ->
+   (k == 3 ? true -> {s: {must: bor(s.must, bt(o.a)), may: bor(s.may, bt(o.a)), dead: s.dead}, lm: z.lm, ly: z.ly} | false ->
+    (k == 21 or k == 22 or k == 73 ? true -> {s: {must: s.must, may: s.may, dead: true}, lm: z.lm, ly: z.ly} | false -> z)))
+# Every definition starts at the label that is its entry (earlier passes changed the lengths).
+firstwrites(ds, code:Seq[Op]) : Seq[Op] =
+  nlab = fold(0, code, (m, o) -> (o.o == 19 and o.a > m ? true -> o.a | false -> m));
+  isen = scatter([0 | k <- 0..nlab], [df | df <- ds, df.kind == 0], (t, df) -> [df.entry as N], (v, df) -> df.np + 1);
+  sts = [i | i <- 0..len(code) - 1, code[i].o == 19 and isen[code[i].a as N] > 0];
+  [o | q <- 0..len(sts) - 1, o <- wfcode((isen[code[sts[q]].a as N] - 1) as N, slice(code, sts[q], (q + 1 < len(sts) ? true -> sts[q + 1] | false -> len(code))))]
+
+
 
 # ============================================================== parser
 # c = {bs, ts}: the source bytes and tokens. sc: the names in scope, as token indexes; a name's slot is
@@ -2398,7 +2458,7 @@ arm_op(code:Seq[Op], i:N) : Op =
 emit(g, o, i:N) =
   o.o ? 1 -> W(kimm(o.a) ++ [push(0)])
       | 2 -> W([ldr(0, 27, 8 * o.a)] ++ retain(0) ++ [push(0)])
-      | 3 -> [wd(pop(1)), wd(ldr(0, 27, 8 * o.a)), wd(str(1, 27, 8 * o.a)), wd(skipint()), jbl(500)]
+      | 3 -> (o.b == 1 ? true -> W([pop(1), str(1, 27, 8 * o.a)]) | false -> [wd(pop(1)), wd(ldr(0, 27, 8 * o.a)), wd(str(1, 27, 8 * o.a)), wd(skipint()), jbl(500)])
       | 34 -> W([ldr(0, 27, 8 * o.a), str(31, 27, 8 * o.a), push(0)])
       | 4 -> [wd(pop(0)), wd(skipint()), jbl(500)]
       | 50 -> W([pop(0), pop(1), push(0), push(1)])
@@ -2428,7 +2488,7 @@ emit(g, o, i:N) =
       | 18 -> [wd(pop(0)), jcbnz(0, plab(o.a))]
       | 19 -> [lab(plab(o.a))]
       | 20 -> [jbl(plab(o.a)), wd(push(0))]
-      | 21 -> (from = bitlen(o.a as N);
+      | 21 -> (from = fold(0, 0..39, (m, k) -> (band(shr(o.a, k), 1) == 1 ? true -> k + 1 | false -> m));
                outs = [x | k <- 0..(o.b <= 24 ? true -> o.b | false -> from) - 1, band(shr(o.a, k), 1) == 0, x <- [wd(ldr(0, 27, 8 * k)), wd(skipint()), jbl(500)]];
                o.b <= 24 ? true -> [wd(pop(0)), wd(str(0, 28, 0))] ++ outs ++ W([ldr(0, 28, 0), movr(28, 27), hx("A8C17BFB"), ret()])
                  | false -> (from == 0 ? true -> [wd(pop(0))] | false -> [wd(pop(0)), wd(str(0, 28, 0))] ++ outs ++ [wd(ldr(0, 28, 0))]) ++
@@ -2477,6 +2537,9 @@ emit(g, o, i:N) =
       | 95 -> [wd(ldr(3, 28, 8 * o.a))] ++ hbdrop(o.b)
       | 96 -> [wd(push(0))]
       | 97 -> [wd(addi(28, 28, 8))]
+      | 98 -> W([str(31, 27, 8 * k) | k <- 0..o.b - 1, band(shr(o.a, k), 1) == 1])
+      | 99 -> W([hx("A9BF7BFB"), subi(27, 28, 8 * o.a), hx("910003E9"), hx("EB1A013F")]) ++ [jbc(3, 200)] ++
+              W([movz(9, 8 * o.b, 0), addr(28, 27, 9), cmpr(28, 25)]) ++ [jbc(8, 200)]
       | _ -> []
 # A definition as a function value: a one-item value [code address] whose code is a small trampoline
 # at label l. CALLV pushed [value, arguments]; the trampoline moves the np arguments down over the value,
@@ -3609,7 +3672,8 @@ compile(bs:Seq[U8], wasm:B, so:B, mk:B, hk:Seq[N], bud:B) =
   nlab = fold(0, ds, (m, df) -> (df.l > m ? true -> df.l | false -> m));
   len(errs) > 0 ? true -> {ok: false, err: errs[0], out: [], map: enc(Utf8, ""), gl: enc(Utf8, "")} | false ->
   (lent = (wasm ? true -> code | false -> handback(c, ds, code));
-   moved = move_last_uses(lent);
+   moved0 = move_last_uses(lent);
+   moved = (wasm ? true -> moved0 | false -> firstwrites(ds, moved0));
    r = (wasm ? true -> {out: wimage(c, ds, moved, (len(mainlab) == 0 ? true -> 0 - 1 | false -> mainlab[0]), ri), map: enc(Utf8, "")}
                    | false -> image(c, moved, ds, mk, mainlab[0], nlab, recinfo(c, moved)));
    {ok: true, err: op(0, 0, 0), out: r.out, map: r.map, gl: (so and len(glpixel(c, ds)) > 0 ? true -> gpu_src(c, ds, code) | false -> enc(Utf8, ""))})
