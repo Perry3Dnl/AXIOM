@@ -1,0 +1,42 @@
+vt => axiom.test#fffa9012b3381fdb >Out
+#with benchmarks/dddb/solver.axc
+#with benchmarks/dddb/scale.axc
+# One pair in fractions against values worked out by hand; the half-grid formulas against the general one;
+# and the grid search of scale.axc against every solid with every packet, in whole numbers.
+v3(x:Q, y:Q, z:Q) : Vec = {x: x, y: y, z: z}
+one(a:Vec, b:Vec) : Pair = pair(a, b, 1 / 2, 1025, 1)
+Sum = {u:I, rx:I, ry:I, rz:I, visits:I}
+near(a:I, b:I) : B = a - b <= 1 and b - a <= 1
+# Doubled positions: solid i stands at (x, 3, z), packets at (x + 1/2, 1..5, z + 1/2).
+brute(n:N, w:N, i:N) : Sum =
+  need w >= 1 !Range;
+  x = 2 * (i % w + 1); z = 2 * (i // w + 1);
+  fold({u: 0, rx: 0, ry: 0, rz: 0, visits: 0}, [[2 * (k % w + 1) + 1, 2 * y, 2 * (k // w + 1) + 1] | k <- 0..n - 1, y <- 1..5], (a, p) -> (
+    dx = x - p[0]; dy = 6 - p[1]; dz = z - p[2]; d = dx * dx + dy * dy + dz * dz;
+    u = (d < 4 ? true -> 4 - d | false -> 0);
+    {u: a.u + u, rx: a.rx + u * dx, ry: a.ry + u * dy, rz: a.rz + u * dz,
+     visits: a.visits + (near(x // 2, p[0] // 2) and near(3, p[1] // 2) and near(z // 2, p[2] // 2) ? true -> 1 | false -> 0)}))
+# Total forces from the general formula (solver.axc, force) with every solid's own sums, times 80,000,000.
+agrees(n:N, w:N, s:N) : B =
+  got = scale(n, w, s);
+  bs = [brute(n, w, i as N) | i <- 0..n - 1];
+  fs = [force(400, 1 / 2, b.u / 4, 1025 * b.u / 4, v3(b.rx / 8, b.ry / 8, b.rz / 8), v3(1, 0, 0), 1, 1) | b <- bs];
+  got.u == sum([b.u | b <- bs]) and got.rx == sum([b.rx | b <- bs]) and got.ry == sum([b.ry | b <- bs]) and got.rz == sum([b.rz | b <- bs]) and
+  got.visits == sum([b.visits | b <- bs]) and got.fx == 80000000 * sum([f.x | f <- fs]) and got.fy == 80000000 * sum([f.y | f <- fs]) and got.fz == 80000000 * sum([f.z | f <- fs])
+same(d:Vec) : B =
+  a = pair_grid_a(d); b = pair_grid_b(d); p = one(v3(d.x / 2, d.y / 2, d.z / 2), v3(0, 0, 0));
+  a == b and a.units == 4 * p.w and a.rx == 8 * p.rep.x and a.ry == 8 * p.rep.y and a.rz == 8 * p.rep.z
+main =
+  o = v3(0, 0, 0);
+  half = one(o, v3(1 / 2, 0, 0));
+  slant = one(v3(-1 / 2, 0, 1 / 2), o);
+  step = rigid_step(v3(0, 80000000, 0), 1, o, o);
+  vt.report("dddb",
+    [vt.is_true("same place", one(o, o) == {w: 1, displaced: 1025, rep: o}),
+     vt.is_true("touching is not contact", one(o, v3(1, 0, 0)) == {w: 0, displaced: 0, rep: o}),
+     vt.is_true("half apart", half.w == 3 / 4 and half.displaced == 3075 / 4 and half.rep.x == -3 / 8 and half.rep.y == 0),
+     vt.is_true("slanted", slant.w == 1 / 2 and slant.rep.x == -1 / 4 and slant.rep.z == 1 / 4),
+     vt.is_true("half-grid formulas", len([1 | x <- -2..2, y <- -2..2, z <- -2..2, not same(v3(x, y, z))]) == 0),
+     vt.is_true("first step", step.v.y == 1 / 100 and step.p.y == 1 / 10000),
+     vt.is_true("1 solid", agrees(1, 1, 7)), vt.is_true("4 solids", agrees(4, 2, 7)), vt.is_true("9 solids", agrees(9, 3, 7)),
+     vt.is_true("27 solids", agrees(27, 6, 8))])

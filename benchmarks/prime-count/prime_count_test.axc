@@ -1,0 +1,9 @@
+vt => axiom.test#fffa9012b3381fdb >Out
+#with benchmarks/prime-count/solver.axc
+# Both sieves against trial division for every small limit, and the known counts of larger ones.
+trial(n:N) : N = len([1 | p <- 2..n, len([1 | d <- 2..isqrt(p), p % d == 0]) == 0])
+main =
+  vt.report("prime count",
+    [vt.eq_ints("dense, every limit to 400", [dense(n) | n <- 0..400], [trial(n) | n <- 0..400]),
+     vt.eq_ints("odd, every limit to 400", [odd(n) | n <- 0..400], [trial(n) | n <- 0..400]),
+     vt.eq_int("dense to 100,000", dense(100000), 9592), vt.eq_int("odd to 1,000,000", odd(1000000), 78498)])

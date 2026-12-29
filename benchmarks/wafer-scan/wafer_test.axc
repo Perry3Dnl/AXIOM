@@ -1,0 +1,33 @@
+vt => axiom.test#fffa9012b3381fdb >Out
+#with benchmarks/wafer-scan/wafer_scan.axc
+# The wafer scan planner on axs: the example plan, exact times, ties, going home, and the two ways it refuses.
+config() : MotionConfig = {max_vel_mm_s: 800, max_accel_mm_s2: 16000}
+field(id:N, x:Q, y:Q, settle:Q) : Field = {id: id, x: x, y: y, width: 26, height: 33, settle_ms: settle}
+small(id:N, x:Q) : Field = {id: id, x: x, y: 0, width: 1, height: 1, settle_ms: 0}
+ms_of(d:Q) : Text = certified_time([make_leg(d * d, config())], 0, config(), 128, 1024).ms
+main =
+  example = [field(101, -45, 30, 12), field(102, 15, -25, 10), field(103, 55, 35, 14),
+             field(104, -10, 40, 11), field(105, 42, -30, 12), field(106, -50, -35, 15)];
+  plan = plan_wafer_scan(example, config(), {x: 0, y: 0}, false);
+  none = [] : Seq[Field];
+  home = plan_wafer_scan(none, config(), {x: 40, y: 0}, true);
+  stay = plan_wafer_scan(none, config(), {x: 40, y: 0}, false);
+  tie = plan_wafer_scan([small(201, 10), small(202, -10)], config(), {x: 0, y: 0}, false);
+  far = shl(1, 90);
+  large = certified_time([make_leg(far * far, config())], 0, config(), 128, 1024).bounds;
+  exact = 1000 * (far / 800 + 800 / 16000);
+  slow = {max_vel_mm_s: 7, max_accel_mm_s2: 3} : MotionConfig;
+  edge = leg_bounds(make_leg((49 / 3) * (49 / 3), slow), slow, 1, 1);
+  overlap = (plan_wafer_scan([field(102, 15, -25, 10), field(105, 40, -30, 12)], config(), {x: 0, y: 0}, false) ? !Overlap -> "refused" | r -> r.ms);
+  vague = (certified_time([make_leg(2, config())], 0, config(), 1, 1024) ? !Precision -> "refused" | r -> r.ms);
+  vt.report("wafer scan",
+    [vt.eq_text("example time", plan.ms, "733.461"),
+     vt.eq_text("example order", sequence_ids(example, plan.order), "102 -> 105 -> 103 -> 104 -> 101 -> 106"),
+     vt.eq_text("home leg only", home.ms, "100.000"), vt.eq_text("no fields, no home", stay.ms, "0.000"),
+     vt.eq_ints("equal distance keeps the first", tie.order, [0, 1]),
+     vt.is_true("large distance is exact", large.lo == exact and large.hi == exact),
+     vt.is_true("speed limit just reached is exact", edge.lo == 14000 / 3 and edge.hi == 14000 / 3),
+     vt.eq_texts("times around the speed limit", [ms_of(d) | d <- [0, 10, 39999 / 1000, 40, 40001 / 1000, 80, 1 / 1000000000000000000]],
+                 ["0.000", "50.000", "99.999", "100.000", "100.001", "150.000", "0.000"]),
+     vt.eq_ints("half rounds to even", [round_units(12345 / 10000, 1000, 1024), round_units(12355 / 10000, 1000, 1024)], [1234, 1236]),
+     vt.eq_text("overlapping fields", overlap, "refused"), vt.eq_text("too little precision", vague, "refused")])

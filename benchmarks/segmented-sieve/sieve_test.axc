@@ -1,0 +1,13 @@
+vt => axiom.test#fffa9012b3381fdb >Out
+#with benchmarks/segmented-sieve/solver.axc
+# Both windows against trial division, with windows so small that every limit crosses several of them.
+trial(n:N) : N = len([1 | p <- 2..n, len([1 | d <- 2..isqrt(p), p % d == 0]) == 0])
+main =
+  limits = [n | n <- 0..300] ++ [n | n <- 1020..1030] ++ [2809, 2810, 4096, 5000];
+  want = [trial(n) | n <- limits];
+  vt.report("segmented sieve",
+    [vt.eq_ints("bytes, window 1", [segbytes(n, 1) | n <- limits], want), vt.eq_ints("bytes, window 7", [segbytes(n, 7) | n <- limits], want),
+     vt.eq_ints("bytes, window 64", [segbytes(n, 64) | n <- limits], want),
+     vt.eq_int("bits, one word", segbits(5000, 1), 669), vt.eq_int("bits, end inside a word", segbits(2809, 1), trial(2809)),
+     vt.eq_int("bits, three words", segbits(4096, 3), 564), vt.eq_int("bits, two is prime", segbits(2, 1), 1),
+     vt.eq_int("bytes to 1,000,000", segbytes(1000000, 32768), 78498), vt.eq_int("bits to 1,000,000", segbits(1000000, 512), 78498)])

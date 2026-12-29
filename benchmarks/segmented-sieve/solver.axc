@@ -41,12 +41,11 @@ segbytes(n:N, span:N) : N =
        o: [carry(o[q as N] as N, ps[q as N], hi as N) | q <- 0..np-1]}));
     r.c as N)
 
-# Bit window: `words` 64-bit words per segment (span = 64*words odd numbers). A mark at window bit b
-# sets bit b%64 of word b//64; bit 63 is the sign bit of a 64-bit word, so the masks are a table of 64
-# (mask 63 is -2^63, infinite two's complement). The count is span minus the population count, by a
-# 16-bit table.
-popc(pc:Seq[N], w:I) : N =
-  pc[band(w,65535)] + pc[band(shr(w,16),65535)] + pc[band(shr(w,32),65535)] + pc[band(shr(w,48),65535)]
+# Bit window: `words` 64-bit words per segment (span = 64*words odd numbers), kept as 2*words halves of 32
+# bits: a whole number of up to 62 bits is a plain machine number in axs, a full 64-bit word is a big one.
+# The window is the same memory layout for the marks: bit b is bit b%32 of half b//32. The count is span
+# minus the population count, by a 16-bit table.
+popc(pc:Seq[N], w:I) : N = pc[band(w,65535)] + pc[band(shr(w,16),65535)]
 
 segbits(n:N, words:N) : N =
   n < 2 ? true -> 0 | false -> (
@@ -56,15 +55,15 @@ segbits(n:N, words:N) : N =
     ps = baseprimes(isqrt(n));
     np = len(ps);
     nseg = k//span + 1;
-    m = [b == 63 ? true -> 0 - shl(1,63) | false -> shl(1,b) | b <- 0..63];
+    m = [shl(1,b) | b <- 0..31];
     pc = grow(xs -> len(xs) == 65536, xs -> xs[shr(len(xs),1)] + band(len(xs),1), [0], 65536);
     r = fold({c: 1, o: [(p*p-1)//2 | p <- ps]}, 0..nseg-1, (s,g) -> (
       lo = g*span;
       hi = lo+span-1 < k ? true -> lo+span-1 | false -> k;
-      t = scatter([0 | i <- 0..words-1],
+      t = scatter([0 | i <- 0..2*words-1],
         [j - lo | q <- 0..np-1, p <- [ps[q as N]], p >= 1, j <- s.o[q as N]..hi by p],
-        (t,b) -> [shr(b,6)],
-        (v,b) -> bor(v, m[band(b,63)]));
+        (t,b) -> [shr(b,5)],
+        (v,b) -> bor(v, m[band(b,31)]));
       {c: s.c + (hi-lo+1) - sum([popc(pc, w) | w <- t]) - (g == 0 ? true -> 1 | false -> 0),
        o: [carry(s.o[q as N] as N, ps[q as N], hi as N) | q <- 0..np-1]}));
     r.c as N)
