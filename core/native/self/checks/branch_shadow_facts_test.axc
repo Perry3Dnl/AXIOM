@@ -1,0 +1,8 @@
+#> line 7:9: index is I and not proven >= 0 (manual 3: needs a fact or as N)
+#>   needs x >= 0; known: nothing about these names; not ruled out: x = -1
+#exit 1
+# The guard in the true arm describes a new x, not the x from the function scope.
+bad(flag:B, x:I) =
+  (flag ? true -> (x = 1; need x >= 0 !Range; 0) | false -> (need x >= 0 !Range; 0));
+  [1, 2][x]
+main = >Out enc(Dec, bad(true, -1))

@@ -994,6 +994,20 @@ addeq(f:Facts, l:Lin) : Facts = {ge: f.ge ++ [l, lneg(l)], ne: f.ne}
 addne(f:Facts, l:Lin) : Facts =
   ge0(f, l) ? true -> addge(f, lplus(l, 0 - 1)) | false ->
   (ge0(f, lneg(l)) ? true -> addge(f, lplus(lneg(l), 0 - 1)) | false -> {ge: f.ge, ne: f.ne ++ [l]})
+# Transfers append rows; retain the incoming prefix without rechecking it. Bound the
+# extra rows at scope exits and joins, and give up on the extras if the limit is exceeded.
+factdelta(base:Facts, out:Facts) : Facts =
+  ng = len(base.ge); nn = len(base.ne);
+  len(out.ge) + len(out.ne) > ng + nn + 32 ? true -> nofacts() | false ->
+  {ge: slice(out.ge, ng, len(out.ge)), ne: slice(out.ne, nn, len(out.ne))}
+JFacts = {first:B, facts:Facts}
+joinfacts(j:JFacts, base:Facts, out:Facts) : JFacts =
+  not j.first and len(j.facts.ge) + len(j.facts.ne) == 0 ? true -> j | false ->
+  (extra = factdelta(base, out);
+   {first: false, facts: (j.first ? true -> extra | false ->
+    {ge: [l | l <- j.facts.ge, len([1 | r <- extra.ge, lsame(l, r)]) > 0],
+     ne: [l | l <- j.facts.ne, len([1 | r <- extra.ne, lsame(l, r)]) > 0]})})
+
 
 # axc.py's explain_unproven: for each goal (rel 1 '>=' or 3 '!='), what was needed, what was known
 # about the names involved, and values those facts allow that break the goal.
@@ -1156,6 +1170,14 @@ bind(s:Sc, b:Bind) : Sc = {sid: s.sid, env: s.env ++ [b], facts: s.facts, owner:
 withfacts(s:Sc, f:Facts) : Sc = {sid: s.sid, env: s.env, facts: f, owner: s.owner, code: s.code, home: s.home, dims: s.dims}
 withsid(s:Sc, sid:N) : Sc = {sid: sid, env: s.env, facts: s.facts, owner: s.owner, code: s.code, home: s.home, dims: s.dims}
 withdims(s:Sc, ds:Seq[Dm]) : Sc = {sid: s.sid, env: s.env, facts: s.facts, owner: s.owner, code: s.code, home: s.home, dims: ds}
+# Only simple atoms of incoming immutable bindings (and sequence lengths) may escape.
+# No substitution through local bindings, derived atoms, or new observations.
+outerrow(l:Lin, keys:Seq[Seq[N]]) = len(l.c) > 0 and len([1 | t <- l.c, not inlist(keys, t.a)]) < 1
+keepfacts(s:Sc, extra:Facts) : Sc =
+  len(extra.ge) + len(extra.ne) == 0 ? true -> s | false ->
+  (keys = [b.atom | b <- s.env, isint(b.t)] ++ [lenatom(b.atom) | b <- s.env, isseq(b.t)];
+   withfacts(s, {ge: s.facts.ge ++ [l | l <- extra.ge, outerrow(l, keys)],
+                 ne: s.facts.ne ++ [l | l <- extra.ne, outerrow(l, keys)]}))
 Rx = {t:Ty, F:Seq[Seq[N]], E:Seq[Seq[N]], fn:Fv, nr:B}
 rx(t:Ty, F:Seq[Seq[N]], E:Seq[Seq[N]]) : Rx = {t: t, F: F, E: E, fn: nofv(), nr: false}
 nofail() : Seq[Seq[N]] = ([] : Seq[Seq[N]])
@@ -1414,7 +1436,7 @@ exk(d:N, pc:Pc, g:G, s:Sc, i:N) : X =
        | 26 -> xobsdim(pc, g, s, i)
        | 27 -> xobserve(d - 1, pc, g, s, i)
        | 28 -> xwrite(d - 1, pc, g, s, i)
-       | 29 -> (c = child(g, s); b = abody(d - 1, pc, c.g, c.s, kidsof(pc, i), 0); {g: b.g, s: s, r: b.r})
+       | 29 -> (c = child(g, s); b = abody(d - 1, pc, c.g, c.s, kidsof(pc, i), 0); xr(b.g, keepfacts(s, factdelta(s.facts, b.s.facts)), b.r))
        | 30 -> xr(golive(g, s), s, {t: tb("F"), F: nofail(), E: nofail(), fn: {k: 1, node: i, sid: s.sid, name: ([] : Seq[N])}, nr: true})
        | 31 -> xmatch(d - 1, pc, g, s, i)
        | _ -> xskip(xr(g, s, rx(tb("Unit"), ([] : Seq[Seq[N]]), ([] : Seq[Seq[N]]))), "expression kind"))
@@ -1695,30 +1717,33 @@ litof(pc:Pc, a:N) : Lit =
       | 6 -> {t: tb("B"), show: tb("False"), key: tb("b0")}
       | 7 -> (u = unesc(slice(w, 1, len(w) - 1)); {t: textty(), show: repr(u), key: tb("t") ++ u})
       | _ -> (u = unesc(slice(w, 1, len(w) - 1)); {t: tb("Ch"), show: repr(u), key: tb("c") ++ u})
-MS = {g:G, F:Seq[Seq[N]], E:Seq[Seq[N]], rt:Ty, seen:Seq[Seq[N]], cover:B}
+MS = {g:G, F:Seq[Seq[N]], E:Seq[Seq[N]], rt:Ty, seen:Seq[Seq[N]], cover:B, j:JFacts}
+marmresult(st:MS, s:Sc, r:X, seen:Seq[Seq[N]], cover:B) : MS =
+  {g: r.g, F: setu(st.F, r.r.F), E: setu(st.E, r.r.E), rt: jn(st.rt, r.r.t), seen: seen,
+   cover: cover, j: joinfacts(st.j, s.facts, r.s.facts)}
 xmatch(d:N, pc:Pc, g:G, s:Sc, i:N) : X =
   need d >= 1 !Bound;
   n = nd(pc, i); ks = kidsof(pc, i); subj = ks[0]; arl = slice(ks, 1, len(ks));
   fas = [a | a <- arl, nd(pc, a).v == 1 or nd(pc, a).v == 2];
   x = (len(fas) > 0 ? true -> thunk(d - 1, pc, g, s, subj) | false -> ex(d - 1, pc, g, s, subj));
   fx(x) ? true -> x | false ->
-  (fs = fold({g: x.g, F: x.r.F, E: x.r.E, rt: ([] : Seq[N]), h: nofail(), all: false}, fas, (st, a) -> farm(d - 1, pc, st, x.s, x.r.F, a));
-   (st = fold({g: fs.g, F: setminus(fs.F, fs.h), E: fs.E, rt: fs.rt, seen: nofail(), cover: false}, [a | a <- arl, nd(pc, a).v >= 3], (st, a) -> marm(d - 1, pc, st, x.s, subj, x.r.t, a));
+  (fs = fold({g: x.g, F: x.r.F, E: x.r.E, rt: ([] : Seq[N]), h: nofail(), all: false, j: {first: true, facts: nofacts()}}, fas, (st, a) -> farm(d - 1, pc, st, x.s, x.r.F, a));
+   (st = fold({g: fs.g, F: setminus(fs.F, fs.h), E: fs.E, rt: fs.rt, seen: nofail(), cover: false, j: fs.j}, [a | a <- arl, nd(pc, a).v >= 3], (st, a) -> marm(d - 1, pc, st, x.s, subj, x.r.t, a));
     g2 = (st.cover or halted(st.g) ? true -> st.g | false -> gerr(pc, st.g, n.p, tb("match does not cover all values of ") ++ sh(x.r.t) ++ tb(": add a variable or '_' arm")));
-    xr(g2, x.s, rx(st.rt, st.F, st.E))))
+    xr(g2, keepfacts(x.s, st.j.facts), rx(st.rt, st.F, st.E))))
 # Failure arms (axc.py's x_match, first loop): !F handles the subject's failure F, !_ every failure;
 # arms after !_ are not looked at.
-FS = {g:G, F:Seq[Seq[N]], E:Seq[Seq[N]], rt:Ty, h:Seq[Seq[N]], all:B}
+FS = {g:G, F:Seq[Seq[N]], E:Seq[Seq[N]], rt:Ty, h:Seq[Seq[N]], all:B, j:JFacts}
 farm(d:N, pc:Pc, st:FS, s:Sc, subjF:Seq[Seq[N]], a:N) : FS =
   need d >= 1 !Bound;
   an = nd(pc, a); bd = kidat(pc, a, 0); w = tword(pc, an.t);
   halted(st.g) or st.all ? true -> st | false ->
   (an.v == 1 and not inlist(subjF, w) ?
      true -> {g: gerr(pc, st.g, an.p, tb("unreachable arm: the subject cannot fail !") ++ w ++ tb(" (its failures: ") ++ pylist([[33] ++ f | f <- sorts(subjF)]) ++ tb(")")),
-              F: st.F, E: st.E, rt: st.rt, h: st.h, all: st.all}
+              F: st.F, E: st.E, rt: st.rt, h: st.h, all: st.all, j: st.j}
    | false ->
      (ch = child(st.g, s); r = ex(d - 1, pc, ch.g, ch.s, bd);
-      {g: r.g, F: setu(st.F, r.r.F), E: setu(st.E, r.r.E), rt: jn(st.rt, r.r.t), h: setu(st.h, (an.v == 2 ? true -> subjF | false -> [w])), all: an.v == 2}))
+      {g: r.g, F: setu(st.F, r.r.F), E: setu(st.E, r.r.E), rt: jn(st.rt, r.r.t), h: setu(st.h, (an.v == 2 ? true -> subjF | false -> [w])), all: an.v == 2, j: joinfacts(st.j, s.facts, r.s.facts)}))
 # Python's repr of a sorted list of names, 'none' when empty.
 pylist(xs:Seq[Seq[N]]) : Seq[N] =
   len(xs) < 1 ? true -> tb("none") | false -> [91] ++ [b | j <- 0..len(xs) - 1, b <- (j == 0 ? true -> ([] : Seq[N]) | false -> tb(", ")) ++ [39] ++ xs[j] ++ [39]] ++ [93]
@@ -1737,21 +1762,20 @@ marm(d:N, pc:Pc, st:MS, s:Sc, subj:N, t:Ty, a:N) : MS =
   need d >= 1 !Bound;
   an = nd(pc, a); bd = kidat(pc, a, 0);
   halted(st.g) ? true -> st | false ->
-  (st.cover ? true -> {g: gerr(pc, st.g, an.p, tb("unreachable arm after a catch-all pattern")), F: st.F, E: st.E, rt: st.rt, seen: st.seen, cover: st.cover} | false ->
+  (st.cover ? true -> {g: gerr(pc, st.g, an.p, tb("unreachable arm after a catch-all pattern")), F: st.F, E: st.E, rt: st.rt, seen: st.seen, cover: st.cover, j: st.j} | false ->
    (ch = child(st.g, s);
     an.v >= 3 and an.v <= 8 ?
       true -> (l = litof(pc, a);
                bad = not (sb(l.t, t) or (isnum(l.t) and isnum(t))) or (isint(t) and l.t == tb("I") and (t == tb("N") or t == tb("U8")));
-               bad ? true -> {g: gerr(pc, ch.g, an.p, tb("pattern ") ++ l.show ++ tb(" is outside the subject's domain ") ++ sh(t)), F: st.F, E: st.E, rt: st.rt, seen: st.seen, cover: st.cover} | false ->
-               (inlist(st.seen, l.key) ? true -> {g: gerr(pc, ch.g, an.p, tb("duplicate pattern ") ++ l.show), F: st.F, E: st.E, rt: st.rt, seen: st.seen, cover: st.cover} | false ->
+               bad ? true -> {g: gerr(pc, ch.g, an.p, tb("pattern ") ++ l.show ++ tb(" is outside the subject's domain ") ++ sh(t)), F: st.F, E: st.E, rt: st.rt, seen: st.seen, cover: st.cover, j: st.j} | false ->
+               (inlist(st.seen, l.key) ? true -> {g: gerr(pc, ch.g, an.p, tb("duplicate pattern ") ++ l.show), F: st.F, E: st.E, rt: st.rt, seen: st.seen, cover: st.cover, j: st.j} | false ->
                 (sk = nd(pc, subj).k;
                  inner = (l.t == tb("B") and (sk == 9 or sk == 10 or sk == 11 or sk == 7) ? true -> withfacts(ch.s, addgn(s.facts, condfacts(64, pc, s, subj, an.v == 5))) | false -> ch.s);
                  r = ex(d - 1, pc, ch.g, inner, bd);
                  seen = st.seen ++ [l.key];
-                 {g: r.g, F: setu(st.F, r.r.F), E: setu(st.E, r.r.E), rt: jn(st.rt, r.r.t), seen: seen,
-                  cover: t == tb("B") and inlist(seen, tb("b1")) and inlist(seen, tb("b0"))})))
+                 marmresult(st, s, r, seen, t == tb("B") and inlist(seen, tb("b1")) and inlist(seen, tb("b0"))))))
     | false ->
-      (an.v == 9 ? true -> (r = ex(d - 1, pc, ch.g, ch.s, bd); {g: r.g, F: setu(st.F, r.r.F), E: setu(st.E, r.r.E), rt: jn(st.rt, r.r.t), seen: st.seen, cover: true})
+      (an.v == 9 ? true -> (r = ex(d - 1, pc, ch.g, ch.s, bd); marmresult(st, s, r, st.seen, true))
        | false ->
        (g1 = fresh(ch.g); atm = vnew(g1); av = latom(atm);
         sl = lin(64, pc, s, subj);
@@ -1760,7 +1784,7 @@ marm(d:N, pc:Pc, st:MS, s:Sc, subj:N, t:Ty, a:N) : MS =
                fold(fb, st.seen, (f, k) -> (k[0] == 105 ? true -> addne(f, lsub(av, lconst(litnum(k)))) | false -> f))));
         inner = bind(withfacts(ch.s, f1), {n: tword(pc, an.t), t: t, atom: atm, fn: nofv(), nr: false});
         r = ex(d - 1, pc, g1, inner, bd);
-        {g: r.g, F: setu(st.F, r.r.F), E: setu(st.E, r.r.E), rt: jn(st.rt, r.r.t), seen: st.seen, cover: true}))))
+        marmresult(st, s, r, st.seen, true)))))
 # The integer of a literal key "i..." (patterns are small numbers; a longer one is not a fact).
 litnum(k:Seq[N]) : I =
   neg = len(k) > 1 and k[1] == 45; ds = slice(k, (neg ? true -> 2 | false -> 1), len(k));
