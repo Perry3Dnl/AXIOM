@@ -1,0 +1,99 @@
+# join: join two changes of one file without a model (owner 12-30: "we need to make the merging better").
+# Most changes that waited clashed on lists (a test added to a workflow, a line in a README) or on
+# other definitions of the same .axc file, not on the same lines of code.
+#
+#   join defs BASE OURS THEIRS OUT   an EXONOMS file, joined by whole top-level definitions: a
+#        definition changed on one side only takes that side; added on one side is added; removed on
+#        one side and unchanged on the other is removed. Both sides changed it differently: a clash.
+#   join lines MERGED OUT            the output of git merge-file --diff3: each clash block where both
+#        sides only added lines keeps ours then theirs' new lines; where both only removed lines, the
+#        lines both kept stay. Anything else (a line changed or removed on one side, changed on the
+#        other) stays a clash, so a removed line never comes back.
+# Standard output: "joined" (OUT written) or "clash: " and the definitions or blocks (OUT not written).
+tb(t:Text) = enc(Utf8, t)
+txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
+startsw(bs:Seq[N], p:Seq[N]) : B = len(p) <= len(bs) and slice(bs, 0, len(p)) == p
+lines(bs:Seq[N]) : Seq[Seq[N]] =
+  ps = [i | i <- 0..len(bs) - 1, bs[i] == 10]; ends = ps ++ [len(bs)]; starts = [0] ++ [p + 1 | p <- ps];
+  ls = [slice(bs, starts[k], ends[k]) | k <- 0..len(ends) - 1, starts[k] <= ends[k]];
+  len(bs) > 0 and bs[len(bs) - 1] == 10 ? true -> slice(ls, 0, len(ls) - 1) | false -> ls
+unlines(ls:Seq[Seq[N]]) : Seq[N] = [b | l <- ls, b <- l ++ [10]]
+file(f:Text) : Seq[N] !Io !Deny @File = [b | b <- @Bytes[f]]
+member(l:Seq[N], ls:Seq[Seq[N]]) : B = len([x | x <- ls, x == l]) > 0
+# --- defs: a definition starts at a line that begins with a letter or _; the comment and blank lines
+# just before it belong to it. What stands before the first definition is the head (key "").
+Chunk = {key:Seq[N], body:Seq[Seq[N]]}
+head(l:Seq[N]) : B = len(l) > 0 and ((l[0] >= 97 and l[0] <= 122) or (l[0] >= 65 and l[0] <= 90) or l[0] == 95)
+# An export line is its own whole line (a file has many; their names follow the word).
+keyof(l:Seq[N]) : Seq[N] = startsw(l, tb("export ")) ? true -> l | false -> namepart(l)
+namepart(l:Seq[N]) : Seq[N] = [b | b <- slice(l, 0, until(j -> j >= len(l) or l[j] == 40 or l[j] == 32 or l[j] == 58 or l[j] == 61 or l[j] == 91, j -> j + 1, 0, len(l) + 1) + 0)]
+Split = {done:Seq[Chunk], cur:Chunk, pend:Seq[Seq[N]]}
+splitstep(s:Split, l:Seq[N]) : Split =
+  head(l) ? true -> {done: s.done ++ [s.cur], cur: {key: keyof(l), body: s.pend ++ [l]}, pend: ([] : Seq[Seq[N]])} |
+  false -> (len(l) == 0 or l[0] == 35 ? true -> {done: s.done, cur: s.cur, pend: s.pend ++ [l]} |
+            false -> {done: s.done, cur: {key: s.cur.key, body: s.cur.body ++ s.pend ++ [l]}, pend: ([] : Seq[Seq[N]])})
+# A name that comes again (several definitions of one name) gets its number: name, name#2, ...
+numbered(cs:Seq[Chunk]) : Seq[Chunk] =
+  [{key: (n == 0 ? true -> cs[i].key | false -> cs[i].key ++ tb("#" ++ enc(Dec, n + 1))), body: cs[i].body} |
+   i <- 0..len(cs) - 1, n <- [len([j | j <- 0..i - 1, cs[j].key == cs[i].key])]]
+chunks(bs:Seq[N]) : Seq[Chunk] =
+  s = fold({done: ([] : Seq[Chunk]), cur: {key: ([] : Seq[N]), body: ([] : Seq[Seq[N]])}, pend: ([] : Seq[Seq[N]])}, lines(bs), splitstep);
+  last = {key: s.cur.key, body: s.cur.body ++ s.pend};
+  numbered([c | c <- s.done ++ [last], len(c.body) > 0 or len(c.key) > 0])
+Found = {ok:B, body:Seq[Seq[N]]}
+look(cs:Seq[Chunk], k:Seq[N]) : Found =
+  m = [c | c <- cs, c.key == k];
+  len(m) > 0 ? true -> {ok: true, body: m[0].body} | false -> {ok: false, body: ([] : Seq[Seq[N]])}
+# One definition: what goes out (keep), or a clash.
+Pick = {keep:Seq[Seq[N]], clash:B}
+pick(b:Found, o:Found, t:Found) : Pick =
+  o.ok and t.ok ? true ->
+    (o.body == t.body or t.body == b.body ? true -> {keep: o.body, clash: false} |
+     false -> (b.ok and o.body == b.body ? true -> {keep: t.body, clash: false} | false -> {keep: o.body, clash: true})) |
+  false -> (o.ok ? true -> (not b.ok ? true -> {keep: o.body, clash: false} | false -> {keep: ([] : Seq[Seq[N]]), clash: o.body != b.body}) |
+            false -> (t.ok ? true -> (not b.ok ? true -> {keep: t.body, clash: false} | false -> {keep: ([] : Seq[Seq[N]]), clash: t.body != b.body}) |
+                      false -> {keep: ([] : Seq[Seq[N]]), clash: false}))
+# Where a definition only theirs has goes: after the nearest one before it that ours has too.
+anchor(os:Seq[Chunk], ts:Seq[Chunk], j:N) : Seq[N] =
+  before = [ts[i].key | i <- 0..j - 1, look(os, ts[i].key).ok];
+  len(before) > 0 ? true -> before[len(before) - 1] | false -> [1]
+Joined = {out:Seq[Seq[N]], clashes:Seq[Seq[N]]}
+extra(os:Seq[Chunk], ts:Seq[Chunk], a:Seq[N]) : Seq[Chunk] = [ts[j] | j <- 0..len(ts) - 1, not look(os, ts[j].key).ok, anchor(os, ts, j) == a]
+Got = {p:Pick, key:Seq[N]}
+one(bs:Seq[Chunk], os:Seq[Chunk], ts:Seq[Chunk], c:Chunk) : Got = {p: pick(look(bs, c.key), look(os, c.key), look(ts, c.key)), key: c.key}
+defs(b:Seq[N], o:Seq[N], t:Seq[N]) : Joined =
+  bs = chunks(b); os = chunks(o); ts = chunks(t);
+  order = extra(os, ts, [1]) ++ [c | oc <- os, c <- [oc] ++ extra(os, ts, oc.key)];
+  ps = [one(bs, os, ts, c) | c <- order];
+  {out: [l | x <- ps, l <- x.p.keep], clashes: [x.key | x <- ps, x.p.clash]}
+# --- lines: the clash blocks of git merge-file --diff3.
+Block = {ours:Seq[Seq[N]], base:Seq[Seq[N]], theirs:Seq[Seq[N]]}
+Walk = {out:Seq[Seq[N]], mode:N, b:Block, clashes:Seq[Seq[N]], n:N}
+inorder(xs:Seq[Seq[N]], ys:Seq[Seq[N]]) : B =
+  fold(0, ys, (i, y) -> (i < len(xs) and xs[i] == y ? true -> i + 1 | false -> i)) == len(xs)
+blockpick(b:Block) : Pick =
+  len(b.base) == 0 ? true -> {keep: b.ours ++ [l | l <- b.theirs, not member(l, b.ours)], clash: false} |
+  false -> (inorder(b.ours, b.base) and inorder(b.theirs, b.base) ? true -> {keep: [l | l <- b.base, member(l, b.ours) and member(l, b.theirs)], clash: false} |
+            false -> {keep: b.ours, clash: true})
+empty() : Block = {ours: ([] : Seq[Seq[N]]), base: ([] : Seq[Seq[N]]), theirs: ([] : Seq[Seq[N]])}
+walkstep(w:Walk, l:Seq[N]) : Walk =
+  w.mode == 0 and startsw(l, tb("<<<<<<< ")) ? true -> {out: w.out, mode: 1, b: empty(), clashes: w.clashes, n: w.n + 1} | false ->
+  (w.mode == 1 and startsw(l, tb("||||||| ")) ? true -> {out: w.out, mode: 2, b: w.b, clashes: w.clashes, n: w.n} | false ->
+  (w.mode == 2 and l == tb("=======") ? true -> {out: w.out, mode: 3, b: w.b, clashes: w.clashes, n: w.n} | false ->
+  (w.mode == 3 and startsw(l, tb(">>>>>>> ")) ? true ->
+     (p = blockpick(w.b); {out: w.out ++ p.keep, mode: 0, b: empty(), clashes: w.clashes ++ (p.clash ? true -> [tb("block " ++ enc(Dec, w.n))] | false -> []), n: w.n}) | false ->
+  (w.mode == 1 ? true -> {out: w.out, mode: 1, b: {ours: w.b.ours ++ [l], base: w.b.base, theirs: w.b.theirs}, clashes: w.clashes, n: w.n} | false ->
+  (w.mode == 2 ? true -> {out: w.out, mode: 2, b: {ours: w.b.ours, base: w.b.base ++ [l], theirs: w.b.theirs}, clashes: w.clashes, n: w.n} | false ->
+  (w.mode == 3 ? true -> {out: w.out, mode: 3, b: {ours: w.b.ours, base: w.b.base, theirs: w.b.theirs ++ [l]}, clashes: w.clashes, n: w.n} | false ->
+   {out: w.out ++ [l], mode: 0, b: w.b, clashes: w.clashes, n: w.n}))))))
+joinlines(m:Seq[N]) : Joined =
+  w = fold({out: ([] : Seq[Seq[N]]), mode: 0, b: empty(), clashes: ([] : Seq[Seq[N]]), n: 0}, lines(m), walkstep);
+  {out: w.out, clashes: w.clashes ++ (w.mode != 0 ? true -> [tb("unfinished block")] | false -> [])}
+finish(j:Joined, out:Text) =
+  len(j.clashes) > 0 ? true -> >Out "clash: " ++ txt([b | k <- j.clashes, b <- k ++ [32]]) ++ "\n" |
+  false -> (w = >File[out] txt(unlines(j.out)); >Out "joined\n")
+main =
+  a = program_args();
+  need len(a) >= 3 !Usage;
+  a[0] == "defs" ? true -> (need len(a) == 5 !Usage; finish(defs(file(a[1]), file(a[2]), file(a[3])), a[4])) |
+  false -> (need a[0] == "lines" and len(a) == 3 !Usage; finish(joinlines(file(a[1])), a[2]))
