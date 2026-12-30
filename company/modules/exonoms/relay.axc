@@ -529,6 +529,16 @@ export righted(says:Seq[N], fl:Seq[Seq[N]], n:N) : Seq[Seq[N]] !Bound =
     (contains(says, tb("slice takes 3 argument")) ? true -> sliced(fl) | false ->
      (contains(says, tb("unknown capability '")) ? true -> supplied(says, fl) | false -> qualified(says, fl)))))
 
+# ============================================================== work that an earlier session broke
+# The definitions of a file (now) that are nowhere in the new files, when most of them are gone: then a
+# whole program was written over, not changed (12-29: company/exam.axc, 175 lines, was lost that way and
+# four later sessions tried to repair what was left). [] when most are still there.
+export gutted(before:Seq[Seq[N]], news:Seq[Seq[Seq[N]]]) : Seq[Seq[N]] =
+  ds = [name(l) | l <- before, len(name(l)) > 0, not header(l)];
+  has = [name(l) | f <- news, l <- f, len(name(l)) > 0];
+  gone = [d | d <- ds, len([1 | h <- has, h == d]) == 0];
+  len(ds) > 3 and 2 * len(gone) > len(ds) ? true -> gone | false -> []
+
 # ============================================================== how an error is mended
 # What the checker says, and how it is written instead: for errors a model met more than once in one
 # session because the words alone did not tell it what to write.

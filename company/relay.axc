@@ -27,8 +27,8 @@
 # It prints "status PHASE" lines and at the end: spent CENTS, tokens N, requests N, looks N, changes N,
 # failed N, issue WORD, detail TEXT, exit N. The result is dir/out/result.txt, as every worker writes it.
 c => exonoms.company#ddc54318ba5b95c0
-r => exonoms.relay#13168bfba17e95f1
-pr => exonoms.practice#84c60652ca2628a1
+r => exonoms.relay#28571b88b886b329
+pr => exonoms.practice#8ce4d1c2074f73b8
 
 tb(t:Text) = enc(Utf8, t)
 txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
@@ -184,9 +184,11 @@ edit(u:Run, m:Made, v:r.Move, home:Seq[N]) : Made !Io !Deny !Parse !Range @Proc 
    (len([1 | e <- other(), finishes(f, e)]) > 0 and v.k != "CHANGE" ? true -> oops(m, v, tb("code is written only in EXONOMS (.axc)")) | false ->
     (old = r.lines(text(u, f));
      none = len(old) < 2;
-     e = v.k == "NEW" ? true -> {ok: true, out: r.headed(v.new), why: ([] : Seq[N])} | false ->
+     lost = v.k == "NEW" and finishes(f, ".axc") ? true -> r.gutted(r.lines(atbase(u, f)), [v.new] ++ others(u, f)) | false -> [];
+     e = len(lost) > 0 ? true -> {ok: false, out: old, why: tb("this file is a program that is in use, and NEW would throw away " ++ enc(Dec, len(lost)) ++ " of its definitions (" ++ join([txt(x) | x <- slice(lost, 0, 5)], ", ") ++ "). Change it with DEF or CHANGE, or put new code in a new file")} | false ->
+       (v.k == "NEW" ? true -> {ok: true, out: r.headed(v.new), why: ([] : Seq[N])} | false ->
        (v.k == "DEF" ? true -> r.define(old, v.new) | false ->
-        (none ? true -> {ok: false, out: old, why: tb("there is no such file")} | false -> r.patch(old, v.old, v.new, v.both)));
+        (none ? true -> {ok: false, out: old, why: tb("there is no such file")} | false -> r.patch(old, v.old, v.new, v.both))));
      not e.ok ? true -> oops(m, v, e.why) | false ->
      (w = write(u, f, r.text(finishes(f, ".axc") ? true -> r.unpinned(e.out) | false -> e.out));
       w ? true -> {files: [x | x <- m.files, x != f] ++ [f], bad: m.bad} | false -> oops(m, v, tb("the file could not be written"))))))))
@@ -229,6 +231,11 @@ tidy(u:Run, f:Seq[N]) : B !Io !Deny !Parse !Range !Bound @Proc =
     n = r.errorline(b.says, f);
     # A strange character is found before anything else is read, so any later error is further on.
     b.ok or n == 0 or (r.contains(a.says, tb("unexpected character")) and not r.contains(b.says, tb("unexpected character"))) or n > r.errorline(a.says, f) or not r.contains(b.says, tb(": expected ")) ? true -> true | false -> (back = write(u, f, old); false)))
+# A file as it was before the task, [] when it was not there; and the other EXONOMS files of the change.
+atbase(u:Run, f:Seq[N]) : Seq[N] !Io !Deny !Parse !Range @Proc =
+  p = tool(u, 30, ["git", "show", "HEAD:" ++ txt(f)], "");
+  p.exit == 0 ? true -> tb(p.out) | false -> []
+others(u:Run, f:Seq[N]) : Seq[Seq[Seq[N]]] !Io !Deny !Parse !Range @Proc = [r.lines(text(u, g)) | g <- changed(u), g != f, finishes(g, ".axc")]
 # A step with the name of a definition gets another name, and a call gets its module. A module by itself passes with it, so the
 # error can also come up in a test, about a module the change holds too.
 Spot = {f:Seq[N], n:N}
@@ -442,9 +449,12 @@ held(u:Run) : B !Io !Deny !Parse @File =
   stop or (len([1 | n <- ns, n == "hold.txt"]) > 0 ? true -> (ls = r.lines([b | b <- @Bytes[u.base ++ "/hold.txt"]]); len([1 | l <- ls, l == u.item or l == u.obj]) == 0) | false -> false)
 ledger(u:Run, nanos:N, tokens:N) = (a = >File[u.scratch ++ "/spent-nanos"] enc(Dec, nanos) ++ "\n"; >File[u.scratch ++ "/tokens"] enc(Dec, tokens) ++ "\n")
 count(n:N, one:Text, more:Text) : Seq[N] = n == 0 ? true -> [] | false -> tb(", " ++ enc(Dec, n) ++ " " ++ (n == 1 ? true -> one | false -> more))
+# The files that an earlier session left refused ("broken"), or that two of them did ("again").
+brokens(u:Run, k:Text) : Seq[Seq[N]] !Io !Deny !Parse !Range @Proc = c.getall(c.parse(load(u, "in/relay.txt")), k)
 # How the next session goes on: the notes, what went wrong last, and what was looked at.
 leave(u:Run, s:State) : B !Io !Deny !Parse !Range @Proc =
   save(u, "out/relay.txt", [b | n <- s.notes, b <- tb("note: ") ++ n ++ [10]] ++ [b | p <- s.past, b <- tb("past: ") ++ p ++ [10]] ++
+    [b | w <- s.refused, x <- ["broken: "] ++ (len([1 | o <- (s.n > 0 ? true -> brokens(u, "broken") | false -> []) ++ brokens(u, "again"), o == w.file]) > 0 ? true -> ["again: "] | false -> []), b <- tb(x) ++ w.file ++ [10]] ++
     [b | v <- slice(s.views, less(len(s.views), 12), len(s.views)), b <- tb("view: ") ++ v.ask ++ [10]])
 # What was refused and is right now, for worker.sh to put with the lessons of the family.
 learn(u:Run, xs:Seq[Seq[N]]) : B !Io !Deny !Parse !Range @Proc =
@@ -511,6 +521,19 @@ over(u:Run, s:State) : B !Io !Deny !Parse @Proc @File =
   s.end != "" or s.n >= u.most or s.idle >= 2 or s.stuck >= 3 or less(now(), u.began) > u.seconds or (s.n > 0 and s.nanos * s.n + 2 * s.nanos > u.cents * 10000000 * s.n) or held(u)
 
 # ============================================================== the session
+# Broken work is not handed on (owner 12-30). A program of the company that the checker refuses, or that lost most
+# of its definitions, goes back to how it was before the task. A new file gets one more session, and is
+# then taken away. What the notes say stays. A change that is brought onto a newer main is left as it is.
+Dropped = {file:Seq[N], why:Text}
+drops(u:Run, j:Judged) : Seq[Dropped] !Io !Deny !Parse !Range @Proc =
+  fs = [f | f <- changed(u), finishes(f, ".axc")];
+  ag = brokens(u, "again");
+  len(load(u, "in/original.patch")) > 0 ? true -> [] | false ->
+  [{file: f, why: w} | f <- fs, was <- [atbase(u, f)], bad <- [len([1 | x <- j.wrong, x.file == f]) > 0],
+    w <- [(len(was) > 0 and len(r.gutted(r.lines(was), [r.lines(text(u, f))] ++ others(u, f))) > 0 ? true -> "most of its definitions were thrown away" | false ->
+      (bad and len(was) > 0 ? true -> "the checker refused it" | false -> (bad and len([1 | x <- ag, x == f]) > 0 ? true -> "two sessions could not get it right" | false -> "")))], w != ""]
+dropped(u:Run, d:Dropped) : B !Io !Deny !Parse !Range @Proc =
+  tool(u, 30, ["bash", "-c", "if git cat-file -e \"HEAD:$1\" 2>/dev/null; then git reset -q -- \"$1\"; git checkout -q HEAD -- \"$1\"; else git rm -q -f --cached -- \"$1\" 2>/dev/null; rm -f -- \"$1\"; fi", "drop", txt(d.file)], "").exit == 0
 start(u:Run, brief:Seq[N]) : State !Io !Deny !Parse !Range !Oob !Bound @Proc =
   old = c.parse(load(u, "in/relay.txt"));
   seen = [view(u, txt(upto(v, 32)), slice(v, len(upto(v, 32)) + 1, len(v))) | v <- c.getall(old, "view"), reads(v)];
@@ -520,9 +543,13 @@ start(u:Run, brief:Seq[N]) : State !Io !Deny !Parse !Range !Oob !Bound @Proc =
   log = len(load(u, "in/check-log.txt")) > 0 ? true -> [{ask: tb("the end of the log of the checks that failed"), file: ([] : Seq[N]), out: ends(load(u, "in/check-log.txt"), 6000)}] | false -> [];
   parts = carry ? true -> [{ask: tb("the change put onto main; these parts did not fit and are yours to bring over"), file: ([] : Seq[N]), out: cutend(p, 12000)}] | false -> [];
   has = len(changed(u)) > 0;
-  j = has ? true -> judge(u) | false -> {ok: true, n: 0, tests: 0, says: ([] : Seq[N]), first: ([] : Seq[N]), wrong: ([] : Seq[Refused])};
+  none = {ok: true, n: 0, tests: 0, says: ([] : Seq[N]), first: ([] : Seq[N]), wrong: ([] : Seq[Refused])};
+  j0 = has ? true -> judge(u) | false -> none;
+  ds = [d | d <- drops(u, j0), dropped(u, d)];
+  j = len(ds) < 1 ? true -> j0 | false -> (len(changed(u)) > 0 ? true -> judge(u) | false -> none);
+  put = [b | d <- ds, b <- d.file ++ tb(": the earlier change of this file is not kept, because " ++ d.why ++ ". The file is " ++ (len(atbase(u, d.file)) > 0 ? true -> "as it was before the task" | false -> "gone") ++ ". Do it anew, smaller.\n")];
   {n: 0, refused: j.wrong, views: fold(firstlooks(u, brief) ++ log ++ parts, seen, (vs, v) -> keep(vs, v)), notes: c.getall(old, "note"), past: [(begins(x, "an earlier session, ") ? true -> x | false -> tb("an earlier session, ") ++ x) | x <- c.getall(old, "past")],
-   last: (has and j.ok ? true -> tb("Nothing: the change of the earlier session passes its checks. Finish what the task still asks, or give DONE.\n") | false -> j.says),
+   last: put ++ (has and j.ok and len(ds) < 1 ? true -> tb("Nothing: the change of the earlier session passes its checks. Finish what the task still asks, or give DONE.\n") | false -> j.says),
    tokens: 0, nanos: 0, looks: 0, changes: 0, failed: 0, idle: 0, stuck: 0, first: j.first, ok: j.ok, checked: j.n, tests: j.tests, issue: "none", detail: "", end: "", result: ([] : Seq[Seq[N]]), reason: []}
 instructions(u:Run) : Seq[N] !Io !Deny !Parse !Range @Proc =
   t = load(u, "in/instructions.md");
