@@ -303,9 +303,15 @@ views(st:St) : Seq[c.View] =
   [{id: c.get(i, "id"), state: istate(st, i), cost: costof(i), active: len(activeon(st, c.get(i, "id")))} | i <- byprio(st)]
 workerlimit(st:St) : N = c.digits(c.get(st.ctl, "max_workers"))
 workerlabel(st:St) : Seq[N] = workerlimit(st) == 0 ? true -> tb("auto (host resources)") | false -> c.num(workerlimit(st))
+# Stop-and-check items (scope stop-check:) hold all other work while their session is active: the
+# item says nothing else runs while the check does. A session is active while its contribution is.
+checkactive(st:St) : Seq[Seq[N]] =
+  [c.get(i, "id") | i <- st.items, len([x | x <- c.getall(i, "scope"), startsw(x, tb("stop-check:"))]) > 0, len(activeon(st, c.get(i, "id"))) > 0]
 # The gate over explicit views, so the bundle preflight (W-0473) can hold missing-input items out.
 gateview(st:St, vs:Seq[c.View]) : c.Gate =
-  c.gate(paused(st), c.get(st.ctl, "pause_reason"), vs, len(active(st)), (workerlimit(st) == 0 ? true -> len(active(st)) + len(st.items) + 1 | false -> workerlimit(st)), available(st))
+  ck = checkactive(st);
+  g = c.gate(paused(st), c.get(st.ctl, "pause_reason"), vs, len(active(st)), (workerlimit(st) == 0 ? true -> len(active(st)) + len(st.items) + 1 | false -> workerlimit(st)), available(st));
+  len(ck) > 0 ? true -> {launch: false, why: tb("stop and check in progress: ") ++ joinw(ck) ++ tb("; nothing else runs while the check does"), eligible: [], host: g.host} | false -> g
 gate(st:St) : c.Gate = gateview(st, views(st))
 # Spending is reconciled against the budget when a contribution ends.
 spend(cfg:Cfg, st:St, spent:N) =
