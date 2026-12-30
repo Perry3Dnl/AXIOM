@@ -152,13 +152,16 @@ places(fl:Seq[Seq[N]], ol:Seq[Seq[N]], loose:B) : Seq[N] =
   f = [(loose ? true -> trim(l) | false -> rtrim(l)) | l <- fl];
   o = [(loose ? true -> trim(l) | false -> rtrim(l)) | l <- ol];
   [i | i <- 0..len(f) - len(o), line(f, i) == line(o, 0), slice(f, i, i + len(o)) == o]
+# Old lines that were found with another margin: the new ones get the margin of the file. Often only the first old line lacks it, so the last one speaks for the rest.
+margin(l:Seq[N]) : N = first([i | i <- 0..len(l) - 1, not isws(l[i])], 0)
+moved(ls:Seq[Seq[N]], to:N, from:N) : Seq[Seq[N]] = [(len(trim(l)) < 1 ? true -> l | false -> (to >= from ? true -> [32 | _ <- 1..to - from] ++ l | false -> after(l, (margin(l) < from - to ? true -> margin(l) | false -> from - to)))) | l <- ls]
 export change(fl:Seq[Seq[N]], ol0:Seq[Seq[N]], nl:Seq[Seq[N]]) : Edit =
   ks = [i | i <- 0..len(ol0) - 1, len(trim(ol0[i])) > 0];
   len(ks) < 1 ? true -> {ok: false, out: fl, why: tb("the old lines are empty; use DEF to add a definition")} | false ->
   (ol = slice(ol0, ks[0], ks[len(ks) - 1] + 1);
    a = places(fl, ol, false);
    ps = len(a) > 0 ? true -> a | false -> places(fl, ol, true);
-   len(ps) == 1 ? true -> {ok: true, out: slice(fl, 0, first(ps, 0)) ++ nl ++ slice(fl, first(ps, 0) + len(ol), len(fl)), why: []} | false ->
+   len(ps) == 1 ? true -> {ok: true, out: slice(fl, 0, first(ps, 0)) ++ (len(a) > 0 ? true -> nl | false -> (z = len(slice(ol, 1, len(ol))); f = first(ps, 0); moved(slice(nl, 0, 1), margin(line(fl, f)), margin(line(ol, 0))) ++ moved(slice(nl, 1, len(nl)), margin(line(fl, f + z)), margin(line(ol, z))))) ++ slice(fl, first(ps, 0) + len(ol), len(fl)), why: []} | false ->
    (len(ps) > 1 ? true -> {ok: false, out: fl, why: tb("the old lines stand there " ++ enc(Dec, len(ps)) ++ " times; give more lines around them")} | false ->
     (near = [i | i <- 0..len(fl) - 1, trim(fl[i]) == trim(line(ol, 0))];
      {ok: false, out: fl, why: tb("the old lines are not in the file") ++
@@ -171,7 +174,13 @@ export name(l:Seq[N]) : Seq[N] =
   n = first([i | i <- 0..len(s) - 1, not letter(s[i])], len(s));
   n == 0 or (at(s, 0) >= 48 and at(s, 0) <= 57) ? true -> [] | false ->
   (r = trim(after(s, n));
-   begins(r, "(") or begins(r, "=") or begins(r, ":") ? true -> slice(s, 0, n) | false -> [])
+   (begins(r, "(") and defines(r)) or (begins(r, "=") and not begins(r, "==")) or begins(r, ":") ? true -> slice(s, 0, n) | false -> [])
+# After the inputs of a definition comes its type or its =; a line such as g(x) ++ y only uses g.
+defines(r:Seq[N]) : B =
+  ds = scan(0, r, (d, c) -> (c == 40 ? true -> d + 1 | false -> (c == 41 and d > 0 ? true -> d - 1 | false -> d)));
+  e = first([i | i <- 1..len(ds) - 1, ds[i] == 0], 0);
+  t = trim(after(r, e));
+  e == 0 or len(t) < 1 or begins(t, ":") or begins(t, "#") or (begins(t, "=") and not begins(t, "=="))
 header(l:Seq[N]) : B = (n = name(l); len(n) > 0 and begins(trim(after(l, len(n))), "=>"))
 note(l:Seq[N]) : B = at(l, 0) == 35
 bar(l:Seq[N]) : B = begins(l, "# ===")
@@ -226,6 +235,14 @@ once(fl:Seq[Seq[N]], n:Seq[N]) : Seq[Seq[N]] =
   len(ds) < 2 ? true -> fl | false ->
   (gone = [{a: d, z: stop(fl, d)} | d <- slice(ds, 1, len(ds))];
    [fl[i] | i <- 0..len(fl) - 1, len([1 | g <- gone, i >= g.a, i < g.z]) == 0])
+# The lines as one text, without white space around it.
+unspaced(ls:Seq[Seq[N]]) : Seq[N] = (b = text(ls); is2 = [i | i <- 0..len(b) - 1, b[i] > 32]; len(is2) < 1 ? true -> [] | false -> slice(b, is2[0], is2[len(is2) - 1] + 1))
+# A part of a line (a definition can be one long line): the old text stands there once, and the new text takes its place.
+fragment(fl:Seq[Seq[N]], ol:Seq[Seq[N]], nl:Seq[Seq[N]], e:Edit) : Edit =
+  all = text(fl); p = unspaced(ol); q = unspaced(nl);
+  is2 = len(p) < 1 ? true -> [] | false -> [i | i <- 0..len(all) - len(p), all[i] == p[0], slice(all, i, i + len(p)) == p];
+  len(is2) == 1 ? true -> {ok: true, out: lines(slice(all, 0, first(is2, 0)) ++ q ++ after(all, first(is2, 0) + len(p))), why: []} | false ->
+  (len(is2) > 1 ? true -> {ok: false, out: fl, why: tb("the old text stands there " ++ enc(Dec, len(is2)) ++ " times; give more of the lines around it")} | false -> e)
 # A change as models really write it: the new lines are often whole definitions, given without the old
 # lines, or with old lines that no longer stand there. Those take the place of the definitions with
 # their names, as DEF does, so that no request goes to a slip in form.
@@ -237,7 +254,7 @@ export patch(fl:Seq[Seq[N]], ol:Seq[Seq[N]], nl:Seq[Seq[N]], both:B) : Edit =
     {ok: false, out: fl, why: tb("its block has no line === between the old and the new lines; to give a whole definition, use DEF")}) | false ->
   (e = change(fl, ol, nl);  # no new lines, and the old ones are not there: they were the new ones
    twice = e.ok and len([1 | p <- pieces(bl), len([1 | l <- e.out, name(l) == p.name]) > 1]) > 0;
-   (not e.ok or twice) and swap ? true -> define(fl, bl) | false -> e)
+   (not e.ok or twice) and swap ? true -> define(fl, bl) | false -> (e.ok ? true -> e | false -> fragment(fl, ol, nl, e)))
 
 # ============================================================== header lines with module hashes
 # The checker prints the header lines a file should have. A model never writes a hash itself.

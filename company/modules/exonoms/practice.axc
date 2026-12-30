@@ -3,7 +3,7 @@
 # request: the line that was refused, what the checker said, and the definition that is right.
 #   lesson    from a refused file and the file that was accepted later (or the solution of a task)
 #   learned   the lessons a model family keeps: the newest first, of one kind of mistake only one
-r => exonoms.relay#012eb4c471ce50d0
+r => exonoms.relay#994a67cfd8437f9c
 
 tb(t:Text) = enc(Utf8, t)
 # The first place of p in bs, or len(bs).

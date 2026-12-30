@@ -24,8 +24,8 @@
 # #answer is a right solution, #check gives got() and want(). A task with #module asks for a test: that
 # test must pass on the module and fail on the wrong one behind #bad.
 co => exonoms.company#ddc54318ba5b95c0
-p => exonoms.practice#2e95b9d0abc5d927
-r => exonoms.relay#012eb4c471ce50d0
+p => exonoms.practice#dc564e01728068c7
+r => exonoms.relay#994a67cfd8437f9c
 
 tb(t:Text) = enc(Utf8, t)
 txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])

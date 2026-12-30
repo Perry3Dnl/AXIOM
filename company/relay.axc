@@ -27,8 +27,8 @@
 # It prints "status PHASE" lines and at the end: spent CENTS, tokens N, requests N, looks N, changes N,
 # failed N, issue WORD, detail TEXT, exit N. The result is dir/out/result.txt, as every worker writes it.
 c => exonoms.company#ddc54318ba5b95c0
-r => exonoms.relay#012eb4c471ce50d0
-pr => exonoms.practice#2e95b9d0abc5d927
+r => exonoms.relay#994a67cfd8437f9c
+pr => exonoms.practice#dc564e01728068c7
 
 tb(t:Text) = enc(Utf8, t)
 txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
@@ -203,6 +203,9 @@ changed(u:Run) : Seq[Seq[N]] !Io !Deny !Parse !Range @Proc =
 
 # ============================================================== checking the change
 ismain(bs:Seq[N]) : B = len([1 | l <- r.lines(bs), r.name(l) == tb("main")]) > 0
+# A case of the checker: a program axcheck must refuse, or accept, with these words. It is run with --checker and never checked by itself.
+cases() : Seq[N] = tb("core/native/self/checks")
+iscase(f:Seq[N]) : B = begins(f, "core/native/self/checks")
 istest(f:Seq[N]) : B = finishes(f, "_test.axc") or (finishes(f, ".axc") and r.contains(f, tb("/tests/")) and not finishes(f, "/workloop.axc"))
 roots(f:Seq[N]) : Seq[Text] !Parse !Range = ["--path=compiler/modules", "--path=" ++ txt(upto(f, 47)), "--path=company/modules"]
 # A check of one file or test: ok, or what it says.
@@ -226,16 +229,17 @@ pinned(u:Run, f:Seq[N], k:N) : Check !Io !Deny !Parse !Range @Proc =
 # not bring the checker further.
 tidy(u:Run, f:Seq[N]) : B !Io !Deny !Parse !Range !Bound @Proc =
   old = text(u, f);
-  a = look(u, f);
+  len(old) > 60000 ? true -> false | false ->
+  (a = look(u, f);
   unread = r.contains(a.says, tb(": expected ")) or r.contains(a.says, tb("unexpected character '&'")) or r.contains(a.says, tb("unknown name 'let'")) or r.contains(a.says, tb("unknown name 'if'")) or r.contains(a.says, tb("a body must end"));
-  a.ok or not unread or len(old) > 60000 ? true -> false | false ->
+  a.ok or not unread ? true -> false | false ->
   (new = r.text(r.mended(r.lines(old)));
    new == old ? true -> false | false ->
    (w = write(u, f, new);
     b = look(u, f);
     n = r.errorline(b.says, f);
     # A strange character is found before anything else is read, so any later error is further on.
-    b.ok or n == 0 or (r.contains(a.says, tb("unexpected character")) and not r.contains(b.says, tb("unexpected character"))) or n > r.errorline(a.says, f) or not r.contains(b.says, tb(": expected ")) ? true -> true | false -> (back = write(u, f, old); false)))
+    b.ok or n == 0 or (r.contains(a.says, tb("unexpected character")) and not r.contains(b.says, tb("unexpected character"))) or n > r.errorline(a.says, f) or not r.contains(b.says, tb(": expected ")) ? true -> true | false -> (back = write(u, f, old); false))))
 # A file as it was before the task, [] when it was not there; and the other EXONOMS files of the change.
 atbase(u:Run, f:Seq[N]) : Seq[N] !Io !Deny !Parse !Range @Proc =
   p = tool(u, 30, ["git", "show", "HEAD:" ++ txt(f)], "");
@@ -281,21 +285,52 @@ testsof(u:Run, fs:Seq[Seq[N]]) : Seq[Seq[N]] !Io !Deny !Parse !Range !Oob @Proc 
   own = [f | f <- fs, istest(f)];
   ids = [i | f <- slice([x | x <- fs, not istest(x), finishes(x, ".axc")], 0, 4), i <- identity(u, f)];
   us = [t | i <- ids, t <- rows(tb(tool(u, 60, ["git", "grep", "-l", "-F", "-e", "=> " ++ txt(i.name) ++ "#", "--", "*_test.axc"], "").out))];
-  al = own ++ us;
-  slice([al[i] | i <- 0..len(al) - 1, len([1 | j <- 0..i - 1, j < len(al), al[j] == al[i]]) == 0], 0, (len(own) > 5 ? true -> len(own) | false -> 5))
+  more = len([1 | f <- fs, f == tb("core/native/self/axcheck.axc")]) > 0 ? true -> [cases()] | false -> (len([1 | f <- fs, f == tb("core/native/self/axs.axc")]) > 0 ? true -> [tb("compiler/tests/axs")] | false -> []);
+  al = [f | f <- own, not (iscase(f) and len(more) > 0 and more[0] == cases())] ++ more ++ us;
+  slice([al[i] | i <- 0..len(al) - 1, len([1 | j <- 0..i - 1, j < len(al), al[j] == al[i]]) == 0], 0, (len(own) > 5 ? true -> len(own) | false -> 5) + len(more))
 test(u:Run, f:Seq[N]) : Check !Io !Deny !Parse !Range @Proc =
-  p = tool(u, 420, [bin("axiom-test"), "--timeout=180"] ++ roots(f) ++ [txt(f)], "");
-  {file: f, ok: p.exit == 0, says: p.exit == 0 ? true -> [] | false -> reason(p, unlines([l | l <- rows(said(p)), not begins(l, "    PASS")]))}
+  p = tool(u, (f == cases() ? true -> 900 | false -> 420), [bin("axiom-test"), "--timeout=180"] ++ (iscase(f) ? true -> ["--checker"] | false -> []) ++ roots(f) ++ [txt(f)], "");
+  {file: f, ok: p.exit == 0, says: p.exit == 0 ? true -> [] | false -> reason(p, unlines([l | l <- rows(said(p)), not begins(l, "    PASS"), not begins(l, "PASS ")]))}
 # The same check on the untouched base: a fault that was there before is not this change's.
+# It runs with the tools of the base (12-30: the base had none, so every test that failed there "failed before the change too").
 before(u:Run, k:Check, tests:B) : Check !Io !Deny !Parse !Range @Proc =
   k.ok ? true -> k | false ->
   (a = tool(u, 120, ["bash", "-c", "[ -d /work/base ] || git worktree add -f --detach /work/base HEAD"], "");
    there = tool(u, 20, ["test", "-f", "/work/base/" ++ txt(k.file)], "").exit == 0;
    not there ? true -> k | false ->
-   (cmd = tests ? true -> [bin("axiom-test"), "--timeout=180"] | false -> [bin("axcheck")];
+   (cmd = tests ? true -> ["qemu-aarch64", basetool("axiom-test"), "--timeout=180", "--axs=" ++ basetool("axs1"), "--axcheck=" ++ basetool("axcheck")] ++ (iscase(k.file) ? true -> ["--checker"] | false -> []) | false -> ["qemu-aarch64", basetool("axcheck")];
     p = tool(u, 420, ["env", "-C", "/work/base"] ++ cmd ++ roots(k.file) ++ [txt(k.file)], "");
     same = p.exit != 0 and not finishes([b | b <- said(p), b != 10], ": no 'main' definition");
     same ? true -> {file: k.file, ok: true, says: tb("(this one failed before the change too)")} | false -> k))
+# A change of the checker, the compiler or the test runner is tested with the tools it gives (12-30: they were always
+# the old ones, so no test could show such a change right, and W-0945 lost five sessions). First the changed
+# source passes the old checker, then the tools are built from it, and everything else is judged with those.
+basetool(t:Text) = "/work/tools/base/" ++ t
+Toolsrc = {src:Text, name:Text}
+toolsrcs() : Seq[Toolsrc] = [{src: "core/native/self/axs.axc", name: "axs1"}, {src: "core/native/self/axcheck.axc", name: "axcheck"}, {src: "tools/test/axiom_test.axc", name: "axiom-test"}]
+istool(f:Seq[N]) : B = len([1 | t <- toolsrcs(), f == tb(t.src)]) > 0
+stamp(u:Run) : Text !Io !Deny !Parse !Range @Proc = tool(u, 30, ["git", "hash-object"] ++ [t.src | t <- toolsrcs()], "").out
+# The tools of the base are kept at the start of a session, and put in use.
+basetools(u:Run) : B !Io !Deny !Parse !Range @Proc = tool(u, 60, ["bash", "-c", "[ -d /work/tools/base ] || cp -r /work/tools/build /work/tools/base; cp -f /work/tools/base/* /work/tools/build/; mkdir -p tools/test/build; cp -f /work/tools/base/* tools/test/build/; rm -f /work/tools/build/stamp"], "").exit == 0
+toolstamp(u:Run) : Text !Io !Deny !Parse !Range @Proc = tool(u, 30, ["cat", "/work/tools/build/stamp"], "").out
+buildtool(u:Run, t:Toolsrc) : Check !Io !Deny !Parse !Range @Proc =
+  new = "/work/tools/new-" ++ t.name;
+  p = tool(u, 900, [bin("axs1")], "--path=compiler/modules\n" ++ t.src ++ "\n" ++ new ++ "\n");
+  q = p.exit == 0 ? true -> tool(u, 60, ["bash", "-c", "chmod +x \"$1\" && cp -f \"$1\" \"tools/test/build/$2\" && mv -f \"$1\" \"/work/tools/build/$2\"", "put", new, t.name], "") | false -> p;
+  {file: tb(t.src), ok: q.exit == 0, says: q.exit == 0 ? true -> [] | false -> tb("the tool built from this change could not be made:\n") ++ reason(q, said(q))}
+# The changed sources of the tools, checked and built; the same sources are not built twice.
+owntools(u:Run, fs:Seq[Seq[N]]) : Seq[Check] !Io !Deny !Parse !Range @Proc =
+  ts = [t | t <- toolsrcs(), len([1 | f <- fs, f == tb(t.src)]) > 0];
+  now2 = stamp(u);
+  had = toolstamp(u);
+  len(ts) < 1 ? true -> (len(had) > 0 ? true -> (b = basetools(u); []) | false -> []) | false ->
+  (had == now2 ? true -> [{file: tb(t.src), ok: true, says: []} | t <- ts] | false ->
+  (b = basetools(u);
+   cs = [pinned(u, tb(t.src), 3) | t <- ts];
+   len([1 | k <- cs, not k.ok]) > 0 ? true -> cs | false ->
+   (bs = [buildtool(u, t) | t <- ts];
+    s = len([1 | k <- bs, not k.ok]) > 0 ? true -> basetools(u) | false -> tool(u, 30, ["tee", "/work/tools/build/stamp"], stamp(u)).exit == 0;
+    bs)))
 # The checker stops at its first error, and an answer for each error is a waste of answers. So the line
 # itself is shown, and the rest of the file is checked too, with the refused definition left out, up to
 # 7 errors in all. What then only says that a left-out definition is missing is not shown.
@@ -324,11 +359,12 @@ Refused = {file:Seq[N], was:Seq[N], says:Seq[N]}
 Judged = {ok:B, n:N, tests:N, says:Seq[N], first:Seq[N], wrong:Seq[Refused]}
 judge(u:Run) : Judged !Io !Deny !Parse !Range !Oob !Bound @Proc =
   fs = [f | f <- changed(u), finishes(f, ".axc")];
-  mended = [[tidy(u, f), unhid(u, f, fs, 10)] | f <- fs, len(text(u, f)) > 0];
+  tools = owntools(u, fs);
+  mended = [[tidy(u, f), unhid(u, f, fs, 10)] | f <- fs, not istool(f), not iscase(f), len(text(u, f)) > 0];
   sp = until(s -> len(s.todo) < 1 or len(s.seen) > 60, s -> spread(u, s), {todo: [f | f <- fs, not istest(f)], seen: ([] : Seq[Seq[N]])}, 80);
   now2 = [f | f <- changed(u), finishes(f, ".axc")];
   there = [f | f <- now2, len(text(u, f)) > 0];
-  cs = [before(u, pinned(u, f, 3), false) | f <- there];
+  cs = tools ++ [before(u, pinned(u, f, 3), false) | f <- there, not istool(f), not iscase(f)];
   good = len([1 | k <- cs, not k.ok]) == 0;
   ts = good ? true -> [before(u, test(u, f), true) | f <- testsof(u, there)] | false -> [];
   bad0 = [k | k <- cs ++ ts, not k.ok];
@@ -405,6 +441,10 @@ example2(brief:Seq[N]) : Seq[N] = not onfiles(brief) ? true -> [] | false -> tb(
   "  dir = fold(\"\", sh([\"mktemp\", \"-d\"]).out, (s, c) -> (c == '\\n' ? true -> s | false -> s ++ [c]));\n  made = make_dir(dir ++ \"/items\");\n  >File[dir ++ \"/items/W-1.txt\"] enc(Utf8, \"state: open\\n\");\n" ++
   "  names = @Dir[dir ++ \"/items\"];\n  p = sh([\"cat\", dir ++ \"/items/W-1.txt\"]);\n  gone = sh([\"rm\", \"-rf\", dir]);\n  t.report(\"folder\", [t.eq_texts(\"names\", names, [\"W-1.txt\"]), t.eq_text(\"prints\", p.out, \"state: open\\n\"), t.is_true(\"ends well\", p.exit == 0)])\n```\n" ++
   "A test can not call the definitions of a program. So put the work in a module, such as company/modules/exonoms/NAME.axc, with functions that get the texts of the files and give back the lines; test those. The program itself only reads the files, calls the module and prints.\n")
+# Shown when the task is about the checker or the compiler (12-30).
+example3(brief:Seq[N]) : Seq[N] = len([1 | w <- ["axcheck", "axs ", "checker", "compiler"], r.contains(brief, tb(w))]) < 1 ? true -> [] | false -> tb("\n# How the checker and the compiler are changed and tested\n" ++
+  "The checker is core/native/self/axcheck.axc, the compiler core/native/self/axs.axc: large files, so ask for one definition (LOOK core/native/self/axcheck.axc:name) and FIND the words of a message in them. After each answer the program builds the tools from your change and runs all tests with those; you never build them yourself. " ++
+  "A program that must pass the checker and run is an ordinary test in compiler/tests/native/NAME_test.axc. A program the checker must refuse is a case, core/native/self/checks/NAME_test.axc:\n```\n# checker case: what it shows\n#> line 4:31: cannot compare Text with N\n#exit 1\nmain = >Out enc(BoolText, \"a\" < 3)\n```\n")
 # Said again at the end of every request, because what stands last is followed best.
 shape(home:Seq[N]) : Text =
   file = len(home) < 1 ? true -> "path/file.axc" | false -> txt(home);
@@ -540,6 +580,7 @@ drops(u:Run, j:Judged) : Seq[Dropped] !Io !Deny !Parse !Range @Proc =
 dropped(u:Run, d:Dropped) : B !Io !Deny !Parse !Range @Proc =
   tool(u, 30, ["bash", "-c", "if git cat-file -e \"HEAD:$1\" 2>/dev/null; then git reset -q -- \"$1\"; git checkout -q HEAD -- \"$1\"; else git rm -q -f --cached -- \"$1\" 2>/dev/null; rm -f -- \"$1\"; fi", "drop", txt(d.file)], "").exit == 0
 start(u:Run, brief:Seq[N]) : State !Io !Deny !Parse !Range !Oob !Bound @Proc =
+  kept = basetools(u);
   old = c.parse(load(u, "in/relay.txt"));
   seen = [view(u, txt(upto(v, 32)), slice(v, len(upto(v, 32)) + 1, len(v))) | v <- c.getall(old, "view"), reads(v)];
   # A finished change that no longer fits main: what still fits is put in first.
@@ -570,7 +611,7 @@ session(u:Run) =
   brief = load(u, "in/brief.md");
   need len(brief) > 0 !Setup;
   sheet = tb(tool(u, 30, ["git", "show", "HEAD:docs/ai/SHEET.md"], "").out);
-  fixed = tb(how(u)) ++ [10] ++ sheet ++ example() ++ example2(brief) ++ instructions(u) ++ head("The task") ++ cutend(brief, 24000);
+  fixed = tb(how(u)) ++ [10] ++ sheet ++ example() ++ example2(brief) ++ example3(brief) ++ instructions(u) ++ head("The task") ++ cutend(brief, 24000);
   say = >Out "status looking up what the task names\n";
   z = ledger(u, 0, 0);
   s = until(s -> over(u, s), s -> (t = turn(u, fixed, s); l = leave(u, t); t), start(u, brief), u.most + 2);
