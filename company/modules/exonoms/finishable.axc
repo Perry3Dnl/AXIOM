@@ -1,0 +1,60 @@
+# exonoms.finishable: which open tasks cannot be finished as they stand, found by code and not by an AI
+# (owner 12-30: finish real work; tasks went from model to model that no model could finish).
+# It looks at tasks that replace files by EXONOMS programs ("Port x.py ...", "Remove y.py ..."):
+#   nothing left to do      main no longer has any file the title names          -> defer, with the reason
+#   another task first      a file of another open task still uses the file      -> depend on that task
+#   nobody replaces a user  a file that no task replaces still uses it           -> defer; reopened when it is gone
+
+tb(t:Text) = enc(Utf8, t)
+begins(bs:Seq[N], p:Text) : B = (q = tb(p); len(q) <= len(bs) and slice(bs, 0, len(q)) == q)
+word(b:N) : B = (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95 or (b >= 48 and b <= 57)
+# The words of a line; in a path the marks . / and - belong to the word.
+splitby(bs:Seq[N], path:B) : Seq[Seq[N]] =
+  ps = [i | i <- 0..len(bs) - 1, not (word(bs[i]) or (path and (bs[i] == 45 or bs[i] == 46 or bs[i] == 47)))];
+  at = [0] ++ [p + 1 | p <- ps];
+  to = ps ++ [len(bs)];
+  [slice(bs, at[i], to[i]) | i <- 0..len(at) - 1, i < len(to), at[i] < to[i]]
+member(xs:Seq[Seq[N]], x:Seq[N]) : B = len([1 | y <- xs, y == x]) > 0
+once(xs:Seq[Seq[N]]) : Seq[Seq[N]] = [xs[i] | i <- 0..len(xs) - 1, len([1 | j <- 0..i, j < i, xs[j] == xs[i]]) == 0]
+lastslash(p:Seq[N]) : N = (s = [i + 1 | i <- 0..len(p) - 1, p[i] == 47]; len(s) < 1 ? true -> 0 | false -> s[len(s) - 1])
+base(p:Seq[N]) : Seq[N] = slice(p, lastslash(p), len(p))
+folder(p:Seq[N]) : Seq[N] = slice(p, 0, lastslash(p))
+ispy(p:Seq[N]) : B = len(p) > 3 and slice(p, (len(p) >= 3 ? true -> len(p) - 3 | false -> 0), len(p)) == tb(".py")
+stem(p:Seq[N]) : Seq[N] = (b = base(p); slice(b, 0, (len(b) >= 3 ? true -> len(b) - 3 | false -> 0)))
+
+export Item = {id:Seq[N], title:Seq[N], state:Seq[N], reason:Seq[N], depends:Seq[Seq[N]], scope:Seq[N]}
+# One line of a file that names other files: an import, or a path in quotes.
+export Use = {file:Seq[N], line:Seq[N]}
+export Act = {what:Text, id:Seq[N], on:Seq[N], why:Seq[N]}
+isopen(i:Item) : B = len(i.state) < 1 or i.state == tb("open") or i.state == tb("ready")
+isport(i:Item) : B = (begins(i.title, "Port ") or begins(i.title, "Remove ")) and (len(i.scope) < 1 or begins(i.scope, "handover:"))
+# The files the title names, as paths on main; a bare name counts when it is the only one, or stands next to another file named.
+export targets(title:Seq[N], files:Seq[Seq[N]]) : Seq[Seq[N]] =
+  named = [w | w <- splitby(title, true), ispy(w)];
+  once([p | w <- named, p <- (lastslash(w) > 0 ? true -> [w] | false ->
+    (near = [folder(o) ++ w | o <- named, lastslash(o) > 0, member(files, folder(o) ++ w)];
+     same = [f | f <- files, base(f) == w];
+     len(near) > 0 ? true -> near | false -> (len(same) == 1 ? true -> same | false -> [w])))])
+# The files that still use file p.
+users(p:Seq[N], files:Seq[Seq[N]], uses:Seq[Use]) : Seq[Seq[N]] =
+  s = stem(p);
+  alone = len([1 | f <- files, ispy(f), stem(f) == s]) < 2;
+  once([u.file | u <- uses, u.file != p, alone or folder(u.file) == folder(p), member(splitby(u.line, false), s)])
+export acts(items:Seq[Item], files:Seq[Seq[N]], uses:Seq[Use]) : Seq[Act] =
+  ports = [{i: i, ts: targets(i.title, files)} | i <- items, isport(i), isopen(i) or i.state == tb("deferred")];
+  live = [p | p <- ports, isopen(p.i), len(p.ts) > 0];
+  [a | p <- ports, len(p.ts) > 0, a <-
+    (left = [t | t <- p.ts, member(files, t)];
+     us = [{user: x, of: t} | t <- left, x <- users(t, files, uses), not member(p.ts, x)];
+     free = [u | u <- us, len([1 | q <- live, member(q.ts, u.user)]) < 1];
+     waits = begins(p.i.reason, "waits: ");
+     not isopen(p.i) ? true -> (waits and len(free) < 1 ? true -> [{what: "reopen", id: p.i.id, on: ([] : Seq[N]), why: tb("nothing outside the open tasks uses its files any more")}] | false -> []) | false ->
+     (len(left) < 1 ? true -> [{what: "defer", id: p.i.id, on: ([] : Seq[N]), why: tb("already done: AXIOM main no longer has ") ++ listed(p.ts)}] | false ->
+     (len(free) > 0 ? true -> [{what: "defer", id: p.i.id, on: ([] : Seq[N]), why: tb("waits: ") ++ free[0].of ++ tb(" cannot be deleted while ") ++ free[0].user ++ tb(" uses it, and no open task replaces that file")}] | false ->
+      [{what: "depend", id: p.i.id, on: o, why: tb("a file of that task still uses ") ++ listed(left)} |
+        o <- once([q.i.id | u <- us, q <- live, member(q.ts, u.user)]), o != p.i.id, not member(p.i.depends, o),
+        # Two files that use each other: only the first of the two waits.
+        len([1 | q <- live, q.i.id == o, member(q.i.depends, p.i.id) or (later(p.i.id, o) and len([1 | t <- q.ts, x <- users(t, files, uses), member(p.ts, x)]) > 0)]) < 1])))]
+listed(xs:Seq[Seq[N]]) : Seq[N] = [b | i <- 0..len(xs) - 1, b <- (i > 0 ? true -> tb(", ") | false -> []) ++ xs[i]]
+later(a:Seq[N], b:Seq[N]) : B = numof(a) > numof(b)
+numof(a:Seq[N]) : N = fold(0, a, (s, b) -> (b >= 48 and b <= 57 ? true -> s * 10 + (b - 48) | false -> s))

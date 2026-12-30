@@ -1,0 +1,21 @@
+# exonoms.finishable: tasks that cannot be finished as they stand.
+t => axiom.test#fffa9012b3381fdb >Out
+f => exonoms.finishable#7d3f7c94ff051463
+
+tb(s:Text) = enc(Utf8, s)
+txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
+files() = [tb(x) | x <- ["a/sync.py", "a/box.py", "b/prog.py", "tools/flow.py", "compiler/facts.py", "x/verify.py", "y/verify.py", "y/bench.py"]]
+uses() = [{file: tb("a/box.py"), line: tb("SYNC = here / \"sync.py\"")}, {file: tb("b/prog.py"), line: tb("SYNC = ROOT / \"a/sync.py\"")}, {file: tb("compiler/facts.py"), line: tb("import flow")},
+          {file: tb("y/bench.py"), line: tb("from verify import exact")}]
+item(id:Text, title:Text) = {id: tb(id), title: tb(title), state: ([] : Seq[N]), reason: ([] : Seq[N]), depends: ([] : Seq[Seq[N]]), scope: tb("handover:k")}
+shown(xs:Seq[f.Item]) = join([a.what ++ " " ++ txt(a.id) ++ (len(a.on) > 0 ? true -> " " | false -> "") ++ txt(a.on) | a <- f.acts(xs, files(), uses())], "; ")
+main = t.report("exonoms.finishable", [
+  t.eq_text("a file still used by the files of two other tasks", shown([item("W-0001", "Port a/box.py to EXONOMS"), item("W-0002", "Port a/sync.py to EXONOMS and delete it"), item("W-0003", "Port b/prog.py to EXONOMS")]), "depend W-0002 W-0001; depend W-0002 W-0003"),
+  t.eq_text("said once", shown([item("W-0001", "Port a/box.py"), item("W-0003", "Port b/prog.py"), {id: tb("W-0002"), title: tb("Port a/sync.py"), state: [], reason: [], depends: [tb("W-0001"), tb("W-0003")], scope: []}]), ""),
+  t.eq_text("a user that no task replaces", shown([item("W-0004", "Port or remove tools/flow.py")]), "defer W-0004"),
+  t.eq_text("its files are gone", shown([item("W-0005", "Port old/gone.py and test_gone.py to EXONOMS")]), "defer W-0005"),
+  t.eq_text("the same name in another folder is another file", shown([item("W-0006", "Port x/verify.py to EXONOMS")]), ""),
+  t.eq_text("a deferred task comes back when its last user is gone", shown([{id: tb("W-0007"), title: tb("Port b/prog.py"), state: tb("deferred"), reason: tb("waits: b/prog.py cannot be deleted while c.py uses it"), depends: [], scope: []}]), "reopen W-0007"),
+  t.eq_text("deferred for another reason stays", shown([{id: tb("W-0007"), title: tb("Port b/prog.py"), state: tb("deferred"), reason: tb("the owner said later"), depends: [], scope: []}]), ""),
+  t.eq_text("other work is left alone", shown([item("W-0008", "Write about old/gone.py"), {id: tb("W-0009"), title: tb("Port old/gone.py"), state: [], reason: [], depends: [], scope: tb("verification-for:W-0001")}]), ""),
+  t.eq_text("a bare name next to its neighbour", join([txt(x) | x <- f.targets(tb("Port x/verify.py and bench.py, facts.py"), files())], " "), "x/verify.py y/bench.py compiler/facts.py")])

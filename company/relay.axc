@@ -27,8 +27,8 @@
 # It prints "status PHASE" lines and at the end: spent CENTS, tokens N, requests N, looks N, changes N,
 # failed N, issue WORD, detail TEXT, exit N. The result is dir/out/result.txt, as every worker writes it.
 c => exonoms.company#ddc54318ba5b95c0
-r => exonoms.relay#e3bc196fdce0b19f
-pr => exonoms.practice#f0e1c7eab84f1de0
+r => exonoms.relay#310afa9ca8344fdf
+pr => exonoms.practice#9243c09e64ce2087
 
 tb(t:Text) = enc(Utf8, t)
 txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
@@ -144,7 +144,9 @@ fits(vs:Seq[View], n:N) : Seq[View] =
   sizes = scan(0, [vs[len(vs) - 1 - i] | i <- 0..len(vs) - 1], (s, v) -> s + len(v.out) + 60);
   k = len([1 | i <- 0..len(sizes) - 1, i > 0, sizes[i] <= n]);
   slice(vs, (len(vs) >= k ? true -> len(vs) - k | false -> 0), len(vs))
-# The files, definitions and modules the task itself names, looked up before the first request.
+Asked = {k:Text, a:Seq[N]}
+# The files, definitions and modules the task itself names, and the definitions that hold its own words, looked
+# up before the first request (12-30: a task that named no file took four answers of searching).
 firstlooks(u:Run, brief:Seq[N]) : Seq[View] !Io !Deny !Parse !Range @Proc =
   fs = rows(tb(tool(u, 60, ["git", "ls-files"], "").out));
   known = p -> len([1 | f <- fs, f == p]) > 0;
@@ -152,7 +154,33 @@ firstlooks(u:Run, brief:Seq[N]) : Seq[View] !Io !Deny !Parse !Range @Proc =
     (known(p) and finishes(p, ".axc") ? true -> [{k: "LOOK", a: p ++ slice(w, len(upto(w, 58)), len(w))}] | false ->
      (known(p) and finishes(p, ".md") ? true -> [{k: "READ", a: p ++ tb(" 1 80")}] | false ->
       (known(modfile(p)) ? true -> [{k: "LOOK", a: modfile(p)}] | false -> [])))];
-  [view(u, q.k, q.a) | q <- slice(asks, 0, 8)]
+  # What a port replaces, and every place that uses it: the first question of each such session was for these.
+  port = len([1 | w <- ["Port ", "Remove ", "delete "], r.contains(headline(brief), tb(w))]) > 0;
+  old = slice([p | w <- r.named(brief), port, p <- [clean(w)], known(p), p != tb("compiler/axc.py"), finishes(p, ".py")], 0, 3);
+  ports = [q | p <- old, q <- [{k: "READ", a: p ++ tb(" 1 260")}, {k: "FIND", a: lastpart(p)}]];
+  # Every port task names the same three; how a test looks stands in the question already.
+  same = len(old) > 0 ? true -> [tb("AGENTS.md 1 80"), tb("tools/lang/langcheck.axc"), testing()] | false -> [];
+  named2 = ports ++ slice([q | q <- asks, len([1 | s <- same, s == q.a]) < 1], 0, 8);
+  own = unique([upto(q.a, 58) | q <- named2, q.k == "LOOK"]);
+  carried = len(load(u, "in/original.patch")) > 0;
+  defs = [{k: "LOOK", a: f ++ [58] ++ d} | f <- own, not istest(f), d <- slice(r.meant(brief, r.lines(text(u, f))), 0, 4)];
+  (len(old) < 1 ? true -> [] | false -> [{ask: tb("how a file is replaced"), file: ([] : Seq[N]), out: tb("Write the .axc file and its test with NEW, take the lines that use the old file out with CHANGE (nothing between === and >>>), and delete the old file with RUN git rm -q FILE in the same answer; the checks look at all of it together. Lines about a file in documents are changed the same way.\n")}]) ++
+  [view(u, q.k, q.a) | q <- named2 ++ slice([d | d <- defs, len([1 | q <- named2, q.a == d.a]) == 0], 0, 6) ++ (u.work and len(old) < 1 and not carried ? true -> bywords(u, brief, own) | false -> [])]
+headline(brief:Seq[N]) : Seq[N] = unlines(slice([l | l <- r.lines(brief), begins(l, "title: ")], 0, 1))
+lastpart(p:Seq[N]) : Seq[N] = (ps = [i | i <- 0..len(p) - 1, p[i] == 47]; len(ps) < 1 ? true -> p | false -> slice(p, ps[len(ps) - 1] + 1, len(p)))
+# The definitions that hold the rarest words of the task: in the files it names, or in the checker and the compiler when it is about them.
+bywords(u:Run, brief:Seq[N], own:Seq[Seq[N]]) : Seq[Asked] !Io !Deny !Parse !Range @Proc =
+  says = r.sayings(brief);
+  srcs = [f | f <- own, not istest(f)];
+  about = len([1 | w <- ["axcheck", "axs ", "checker", "compiler"], r.contains(brief, tb(w))]) > 0;
+  where = len(srcs) > 0 ? true -> [txt(f) | f <- srcs] | false -> (about ? true -> ["core/native/self/*.axc"] | false -> ["*.axc", ":!*_test.axc", ":!compiler/tests"]);
+  p = len(says) < 1 ? true -> {exit: 1, out: "", err: ""} | false -> tool(u, 60, ["git", "grep", "-n", "-o", "-I", "-F", "-f", "-", "--"] ++ where, txt(unlines(says)));
+  hs = r.rarest(rows(tb(p.out)), 3);
+  ds = [h.file ++ [58] ++ d | h <- hs, d <- [r.owner(r.lines(text(u, h.file)), h.line)], len(d) > 0];
+  found = [{k: "LOOK", a: d} | d <- unique(ds)];
+  # Nothing found in a task about the checker or the compiler: then its list of definitions.
+  list = [{k: "LOOK", a: tb("core/native/self/" ++ (r.contains(brief, tb("axcheck")) or r.contains(brief, tb("checker")) ? true -> "axcheck.axc" | false -> "axs.axc"))}];
+  len(found) < 1 and len(srcs) < 1 and about ? true -> list | false -> found
 
 # ============================================================== making the change
 # files: what this answer changed; bad: what could not be done, for the next request.
@@ -469,8 +497,9 @@ looking(past:Seq[Seq[N]]) : N =
 # gave 19 answers with only lookups, and not one change).
 # Once a change was tried, two such answers are enough: what it still lacks stands in the errors (12-29:
 # sessions of 14 answers with one to three changes).
-patience(past:Seq[Seq[N]]) : N = looking(past) < len(past) ? true -> 2 | false -> 4
-due(u:Run, past:Seq[Seq[N]]) : B = u.work and looking(past) >= patience(past)
+# The same when a definition of the task is shown already.
+patience(past:Seq[Seq[N]], vs:Seq[View]) : N = looking(past) < len(past) or len([1 | v <- vs, begins(v.ask, "LOOK "), r.contains(v.ask, tb(".axc:"))]) > 0 ? true -> 2 | false -> 4
+due(u:Run, past:Seq[Seq[N]], vs:Seq[View]) : B = u.work and looking(past) >= patience(past, vs)
 # The commands of an earlier session that only read are done again, so nobody asks for them twice.
 reads(v:Seq[N]) : B =
   not begins(v, "RUN ") or
@@ -490,7 +519,7 @@ prompt(u:Run, fixed:Seq[N], s:State) : Seq[N] !Io !Deny !Parse !Range @Proc =
   (len(s.last) < 1 ? true -> [] | false -> head("What is wrong now") ++ s.last) ++
   tb("\nAnswers left, this one included: " ++ enc(Dec, left) ++ ". " ++
     (left <= 1 ? true -> "This is the last one: finish with DONE if the change is right, or leave it as good as you can, with a NOTE of what is left." | false ->
-     (due(u, s.past) ? true -> enc(Dec, looking(s.past)) ++ " answers in a row only looked things up. This answer must hold a change (DEF, CHANGE or NEW; a test that shows the fault counts too), also when you are not sure: the checks tell you what is wrong with it. Lookups are done only next to a change." | false ->
+     (due(u, s.past, s.views) ? true -> enc(Dec, looking(s.past)) ++ " answers in a row only looked things up. This answer must hold a change (DEF, CHANGE or NEW; a test that shows the fault counts too), also when you are not sure: the checks tell you what is wrong with it. Lookups are done only next to a change." | false ->
       (looking(s.past) >= 2 and len(d) < 2 and u.work ? true -> "Nothing is changed yet: make a first change in this answer, the checks tell you what is wrong with it." | false -> (looking(s.past) > 0 ? true -> "Answer now, with a NOTE that says what you found and which definition you think has to change." | false -> "Answer now."))))  ++ "\n" ++ shape(homeof(s.views)))
 
 # ============================================================== one step: ask, do, check
@@ -503,7 +532,8 @@ count(n:N, one:Text, more:Text) : Seq[N] = n == 0 ? true -> [] | false -> tb(", 
 # The files that an earlier session left refused ("broken"), or that two of them did ("again").
 brokens(u:Run, k:Text) : Seq[Seq[N]] !Io !Deny !Parse !Range @Proc = c.getall(c.parse(load(u, "in/relay.txt")), k)
 # A command of more lines does not fit a line of relay.txt.
-keptviews(vs:Seq[View]) : Seq[View] = [v | v <- vs, len([1 | b <- v.ask, b == 10]) < 1]
+asked(v:Seq[N]) : B = len([1 | w <- ["LOOK ", "READ ", "FIND ", "RUN "], begins(v, w)]) > 0
+keptviews(vs:Seq[View]) : Seq[View] = [v | v <- vs, asked(v.ask), len([1 | b <- v.ask, b == 10]) < 1]
 # How the next session goes on: the notes, what went wrong last, and what was looked at.
 leave(u:Run, s:State) : B !Io !Deny !Parse !Range @Proc =
   save(u, "out/relay.txt", [b | n <- s.notes, b <- tb("note: ") ++ n ++ [10]] ++ [b | p <- s.past, b <- tb("past: ") ++ p ++ [10]] ++
@@ -528,7 +558,7 @@ turn(u:Run, fixed:Seq[N], s:State) : State !Io !Deny !Parse !Range !Oob !Bound @
    asked2 = [m | m <- es, len(outname(c.trim(m.arg))) < 1 and m.arg != tb("/work/out/result.txt")];
    made = fold({files: ([] : Seq[Seq[N]]), bad: ([] : Seq[N])}, es, (m, v) -> edit(u, m, v, homeof(s.views)));
    # The first answer of a session may look: another model may have asked the earlier ones.
-   late = s.n > 0 and due(u, s.past) and len([1 | m <- ms, m.k != "LOOK" and m.k != "READ" and m.k != "FIND" and m.k != "RUN" and m.k != "NOTE"]) < 1 and len(ms) > 0;
+   late = s.n > 0 and due(u, s.past, s.views) and len([1 | m <- ms, m.k != "LOOK" and m.k != "READ" and m.k != "FIND" and m.k != "RUN" and m.k != "NOTE"]) < 1 and len(ms) > 0;
    looks = [m | m <- ms, m.k == "LOOK" or m.k == "READ" or m.k == "FIND" or m.k == "RUN"];
    # The same thing asked twice in one answer takes one of the 16 places.
    qs = late ? true -> [] | false -> slice([looks[i] | i <- 0..len(looks) - 1, len([1 | j <- 0..i, j < i, looks[j].k == looks[i].k, looks[j].arg == looks[i].arg]) == 0], 0, 16);
@@ -592,7 +622,7 @@ dropped(u:Run, d:Dropped) : B !Io !Deny !Parse !Range @Proc =
 start(u:Run, brief:Seq[N]) : State !Io !Deny !Parse !Range !Oob !Bound @Proc =
   kept = basetools(u);
   old = c.parse(load(u, "in/relay.txt"));
-  seen = [view(u, txt(upto(v, 32)), slice(v, len(upto(v, 32)) + 1, len(v))) | v <- c.getall(old, "view"), reads(v)];
+  seen = [view(u, txt(upto(v, 32)), slice(v, len(upto(v, 32)) + 1, len(v))) | v <- c.getall(old, "view"), asked(v), reads(v)];
   # A finished change that no longer fits main: what still fits is put in first.
   carry = len(load(u, "in/original.patch")) > 0 and len(load(u, "in/previous.patch")) < 1;
   p = carry ? true -> said(tool(u, 120, ["bash", "-c", "git apply --3way /work/in/original.patch 2>/dev/null || { git reset -q --hard HEAD; git apply --reject --whitespace=nowarn /work/in/original.patch; }; git reset -q; find . -name '*.rej' -not -path './.git/*' -exec tail -n +1 {} +"], "")) | false -> [];
@@ -647,8 +677,11 @@ yield(records:Text, file:Text) =
     over <- [unique([u.item | u <- mine, u.ending == tb("completed")])],
     sure <- [len([1 | i <- over, len([1 | g <- good, g == i]) > 0])]];
   >Out "model\tway\tsessions\trequests\tthousand tokens\tfinished\tverified\tverified per 100 requests\n" ++ join(lines, "")
+# relay looks SETTINGS: shows what is looked up before the first request, and asks nobody.
+looked(u:Run) = >Out txt([b | v <- firstlooks(u, load(u, "in/brief.md")), b <- tb("## ") ++ v.ask ++ [10] ++ v.out])
 main =
   a = program_args();
   len(a) == 3 and a[0] == "yield" ? true -> yield(a[1], a[2]) | false ->
-  (need len(a) == 2 and a[0] == "run" !Usage;
+  (need len(a) == 2 and (a[0] == "run" or a[0] == "looks") !Usage;
+   a[0] == "looks" ? true -> looked(settings(a[1])) | false ->
    session(settings(a[1])))

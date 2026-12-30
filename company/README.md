@@ -18,7 +18,7 @@ works under, and `exco`, the company tool, written in AXIOM.
 | `codex.axc`, `modules/exonoms/codex.axc` | runs one session of OpenAI's Codex CLI as a worker: its container, the gateway that holds the key, the cost after every request, wrap-up and stop |
 | `relay.axc`, `modules/exonoms/relay.axc` | a work session that needs few requests: the program looks up what the task names, makes the change the model answers with, checks it, and asks again only with what is still wrong. `relay yield RECORDS REQUESTS.TSV` counts finished work for each 100 requests, per model and way of working |
 | `practice.axc`, `modules/exonoms/practice.axc`, `practice/` | what a model family does before its first code task (owner 12-29): rounds of one request with four short tasks, made around mistakes models really made. Code judges the answers and turns every refused line into a lesson, and the family reads its lessons with every later task |
-| `tests/` | `records_test.axc`, `codex_test.axc`, `relay_test.axc`, `practice_test.axc` (axiom-test) and `workloop.axc` (the whole loop end to end) |
+| `tests/` | `records_test.axc`, `codex_test.axc`, `relay_test.axc`, `practice_test.axc`, `finishable_test.axc` (axiom-test) and `workloop.axc` (the whole loop end to end) |
 
 Records are plain text, one `key: value` per line, so any model can read them with no tool, and the
 format still works printed on paper. Every change writes one record atomically and appends one

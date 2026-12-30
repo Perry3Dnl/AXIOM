@@ -645,3 +645,36 @@ export unpinned(fl:Seq[Seq[N]]) : Seq[Seq[N]] =
      e = first([i | i <- 0..len(l) - 1, i > p, isws(l[i])], len(l));
      h = slice(l, p + 1, e);
      p >= len(l) or (len(h) >= 16 and len([1 | x <- h, not hex(x)]) == 0) ? true -> l | false -> slice(l, 0, p) ++ after(l, e))) | l <- fl]
+
+# ============================================================== what code looks up before the first request
+# What a task says: its title, intent and accept lines.
+told(brief:Seq[N]) : Seq[Seq[N]] =
+  ls = lines(brief);
+  z = first([i | i <- 1..len(ls) - 1, begins(line(ls, i), "## ")], len(ls));
+  [after(l, first([i | i <- 0..len(l) - 1, l[i] == 32], 0) + 1) | l <- slice(ls, 0, z), len([1 | w <- ["title: ", "intent: ", "accept: "], begins(l, w)]) > 0]
+# The sayings of a task that may stand in the code too, such as the words of an error (12-30: four of the first
+# five answers for one task only searched): two to five words in a row, at least 12 letters.
+small() : Seq[Text] = ["the", "a", "an", "of", "to", "and", "is", "in", "for", "with", "by", "on", "or", "it", "that", "must", "be", "as", "are", "from", "when", "each", "one", "same", "such", "this", "its", "so", "how", "what", "which", "has", "have"]
+export sayings(brief:Seq[N]) : Seq[Seq[N]] =
+  runs = [[w | w <- split32(p), len(w) > 0] | l <- told(brief), p <- lines([(letter(b) or b == 32 ? true -> b | false -> 10) | b <- l])];
+  minor = w -> len([1 | s <- small(), w == tb(s)]) > 0;
+  xs = [after([b | w <- slice(ws, i, i + k), b <- [32] ++ w], 1) | ws <- runs, k <- 2..5, i <- 0..len(ws) - 1, i + k <= len(ws), not minor(ws[i]), not minor(ws[i + k - 1])];
+  ls = [x | x <- xs, len(x) > 11];
+  slice([ls[i] | i <- 0..len(ls) - 1, len([1 | j <- 0..i, j < i, ls[j] == ls[i]]) == 0], 0, 300)
+# The places of sayings that stand in one to three places only, the longest first: rows "file:line:words" of a search.
+Hit = {file:Seq[N], line:N, says:Seq[N]}
+export rarest(rows:Seq[Seq[N]], most:N) : Seq[Hit] =
+  hs = [{file: slice(r, 0, ks[0]), line: digitsof(slice(r, ks[0] + 1, ks[1])), says: after(r, ks[1] + 1)} | r <- rows, ks <- [[i | i <- 0..len(r) - 1, r[i] == 58]], len(ks) > 1];
+  few = [h | h <- hs, len([1 | g <- hs, g.says == h.says]) < 4];
+  slice([h | z <- 0..60, h <- few, len(h.says) == 60 - z], 0, most)
+digitsof(bs:Seq[N]) : N = fold(0, bs, (s, b) -> (b >= 48 and b <= 57 ? true -> s * 10 + (b - 48) | false -> s))
+# The definition that line n of a file belongs to, or [].
+export owner(fl:Seq[Seq[N]], n:N) : Seq[N] = fold(([] : Seq[N]), [name(l) | l <- slice(fl, 0, (n < len(fl) ? true -> n | false -> len(fl)))], (s, w) -> (len(w) > 0 ? true -> w | false -> s))
+# The definitions of a file that a task names as code: with a ( behind or a ` around it, or a _ in it.
+export meant(brief:Seq[N], fl:Seq[Seq[N]]) : Seq[Seq[N]] =
+  ls = told(brief);
+  ds = [w | w <- [name(l) | l <- fl], len(w) > 2];
+  [d | d <- ds, len([1 | l <- ls, i <- placesof(l, d), (i < 1 or not letter(at(l, i - 1))),
+    (i + len(d) >= len(l) ? true -> usc(d) | false -> not letter(at(l, i + len(d))) and (usc(d) or at(l, i + len(d)) == 40 or at(l, i + len(d)) == 96))]) > 0]
+usc(d:Seq[N]) : B = len([1 | b <- d, b == 95]) > 0
+placesof(l:Seq[N], d:Seq[N]) : Seq[N] = [i | i <- 0..len(l) - 1, i + len(d) <= len(l), slice(l, i, i + len(d)) == d]
