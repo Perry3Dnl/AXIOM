@@ -688,6 +688,24 @@ filescenario(fcfg:Cfg) : Seq[t.Check] =
      contains(db.out, "<span class=\"s expired\">expired</span>") and contains(db.out, "<span class=\"s missing\">missing</span>") and
      contains(db.out, "<span class=\"s changed\">changed</span>") and contains(db.out, "<span class=\"s oversized\">oversized</span>"))]
 
+# Too much management (owner 12-28): a review of blocked work waits, the check that a finished change
+# needs before it goes on main is always made, or nothing finished would ever be published.
+mgmtscenario(cfg:Cfg) : Seq[t.Check] =
+  bu = x(cfg, ["budget", "--by=owner", "--left=500"]);
+  o = x(cfg, ["objective", "--by=owner", "--title=Build", "--outcome=work gets finished"]);
+  o2 = x(cfg, ["objective", "--by=owner", "--title=Language", "--outcome=the language grows"]);
+  >File[cfg.root ++ "/control.txt"] file(cfg, "control.txt") ++ "management_floor: 1\nmanagement_percent: 5\n";
+  item = ["item", "--by=manager", "--objective=O-0002", "--intent=result", "--accept=works", "--cost=10"];
+  w1 = x(cfg, item ++ ["--title=Port the reader"]);
+  w2 = x(cfg, ["item", "--by=owner", "--objective=O-0002", "--intent=result", "--accept=works", "--cost=10", "--title=Review blocked work W-0001", "--scope=recovery-for:W-0001"]);
+  w3 = x(cfg, item ++ ["--title=Review blocked work W-0001 again", "--scope=recovery-for:W-0001"]);
+  w4 = x(cfg, item ++ ["--title=Independently verify W-0001 (C-0001)", "--scope=verification-for:W-0001:C-0001"]);
+  w5 = x(cfg, ["item", "--by=manager", "--objective=O-0001", "--intent=result", "--accept=works", "--cost=10", "--title=Carry W-0001 over", "--scope=conflict-of:C-0001"]);
+  [ok("real work is made", w1, "W-0001\n"),
+   refused("a review waits while too much of the open work is management", w3, "no new management item while more than 5 per cent of the open work is management (owner 12-28): 1 of 2 open items are management now; finish or close some first"),
+   ok("the check of a finished change is made all the same", w4, "W-0003\n"),
+   ok("and so is the task that carries it over a clash", w5, "W-0004\n")]
+
 # Advice on blocked items (owner 12-24 11:01): it is saved and shown, adds at most one unfinished
 # small task inside the original's estimate, and never splits a part, a check or a review.
 advisescenario(cfg:Cfg) : Seq[t.Check] =
@@ -981,6 +999,6 @@ main =
   ccopy = sh(["cp", "-r", "--", ccfg.src, ccfg.root]);
   cwipe = sh(["sh", "-c", "rm -f \"$0\"/records/*/[OWCS]-*.txt && : > \"$0\"/records/history.txt", ccfg.root]);
   need cclean.exit == 0 and ccopy.exit == 0 and cwipe.exit == 0 !Io;
-  t.report("company work loop", checks ++ fresh ++ recurscenario(rcfg) ++ partscenario(pcfg) ++ judgescenario(jcfg) ++ objscenario(ocfg) ++ scorescenario(scfg) ++ inputsscenario(icfg) ++ depscenario(depcfg) ++ hostscenario(hcfg) ++ coolingscenario(ccfg) ++ wastescenario(freshroot({src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-waste"})) ++ publicscenario(freshroot({src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-public"})) ++ filescenario(freshroot({src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-files"})) ++ advisescenario(freshroot({src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-advise"})))
+  t.report("company work loop", checks ++ fresh ++ recurscenario(rcfg) ++ partscenario(pcfg) ++ judgescenario(jcfg) ++ objscenario(ocfg) ++ scorescenario(scfg) ++ inputsscenario(icfg) ++ depscenario(depcfg) ++ hostscenario(hcfg) ++ coolingscenario(ccfg) ++ wastescenario(freshroot({src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-waste"})) ++ publicscenario(freshroot({src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-public"})) ++ filescenario(freshroot({src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-files"})) ++ advisescenario(freshroot({src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-advise"})) ++ mgmtscenario(freshroot({src: cfg.src, exe: cfg.exe, root: cfg.root ++ "-mgmt"})))
 
 
