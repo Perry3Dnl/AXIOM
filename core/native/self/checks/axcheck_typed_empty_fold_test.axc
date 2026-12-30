@@ -1,0 +1,5 @@
+# W-0945: a typed empty list inside a fold memory can be compared.
+main =
+  xs = [1, 2, 3];
+  r = fold(([] : Seq[N]), xs, (s, x) -> s ++ [len([1 | y <- s, y == x])]);
+  len(r)

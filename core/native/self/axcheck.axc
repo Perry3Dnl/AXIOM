@@ -1658,7 +1658,9 @@ xassert(d:N, pc:Pc, g:G, s:Sc, i:N) : X =
   tr = ta(pc, kidat(pc, i, 1));
   fx(a) ? true -> a | false ->
   (not tr.ok ? true -> xfail(pc, a, n.p, tr.e) | false ->
-   (sb(a.r.t, tr.t) ? true -> a | false ->
+   ((sb(a.r.t, tr.t) or (a.r.t == seqof(tb("Any")) and isseq(tr.t))) ? true ->
+      xr(a.g, a.s, rx(((sb(tr.t, a.r.t) or (a.r.t == seqof(tb("Any")) and isseq(tr.t))) ? true -> tr.t | false -> a.r.t), a.r.F, a.r.E))
+    | false ->
     xfail(pc, a, n.p, tb("assertion failed: ") ++ sh(a.r.t) ++ tb(" is not provably ") ++ sh(tr.t) ++
           ((tr.t == tb("N") or tr.t == tb("U8")) and a.r.t == tb("I") ? true -> whynot(a.s, lin(64, pc, a.s, ka), 1) | false -> ([] : Seq[N])))))
 

@@ -1,0 +1,9 @@
+# W-0945: a typed empty list inside a fold memory can be compared.
+# axs builds and runs it; axcheck must accept it too.
+t => axiom.test#fffa9012b3381fdb >Out
+
+main =
+  xs = [1, 2, 3];
+  r = fold(([] : Seq[N]), xs, (s, x) -> s ++ [len([1 | y <- s, y == x])]);
+  t.report("axcheck typed empty fold", [
+    t.eq_ints("a typed empty list in fold memory can be compared", r, [0, 0, 0])])
