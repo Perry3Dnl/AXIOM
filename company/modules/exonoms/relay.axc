@@ -59,7 +59,11 @@ exchange(bs:Seq[N], p:Seq[N], w:Seq[N]) : Seq[N] =
 # What some models put around a command: a <br> behind it, and more commands on one line, "RUN a; RUN b".
 neat(w:Text, bs:Seq[N]) : Seq[N] =
   a = fold(bs, ["</br>", "<br>", "<br/>"], (a, e) -> (t = trim(a); p = tb(e); len(t) >= len(p) and slice(t, len(t) - len(p), len(t)) == p ? true -> slice(t, 0, len(t) - len(p)) | false -> a));
-  w == "RUN" ? true -> exchange(a, tb("; RUN "), tb("; ")) | false -> a
+  # A closing mark or a path that sticks to the end of the line: "head -5</parameter>" (12-30).
+  ks = [i | i <- 1..len(a), at(a, i) == 60, at(a, i + 1) == 47, i > 0, not isws(at(a, below(i))), len([1 | c <- after(a, i), isws(c)]) == 0];
+  e = len(ks) < 1 ? true -> a | false -> slice(a, 0, ks[0]);
+  w == "RUN" ? true -> exchange(e, tb("; RUN "), tb("; ")) | false -> e
+below(n:N) : N = n ? 0 -> 0 | m -> m - 1
 word(l:Seq[N]) : Seq[Word] =
   b = bare(l);
   [{k: w, arg: trim(neat(w, (begins(s, "**") ? true -> after(s, 2) | false -> (begins(s, ":") ? true -> after(s, 1) | false -> s))))} |
