@@ -1,6 +1,6 @@
 # exonoms.relay: reading a model's answer, putting its change into a file, and the errors of providers.
 t => axiom.test#fffa9012b3381fdb >Out
-r => exonoms.relay#994a67cfd8437f9c
+r => exonoms.relay#e3bc196fdce0b19f
 
 tb(s:Text) = enc(Utf8, s)
 txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
@@ -58,6 +58,10 @@ main = t.report("exonoms.relay", [
   t.is_false("a part that stands there more than once", r.patch(file(), [tb("e")], [tb("k")], true).ok),
   t.eq_text("a use is no definition", txt(r.name(tb("f(g(x)) ++ y")) ++ r.name(tb("x == 1"))), ""),
   t.eq_text("definitions", txt(r.name(tb("f(g:(N) -> N, x:N) : N =")) ++ r.name(tb("h(x) = 1")) ++ r.name(tb("k(a:N,"))), "fhk"),
+  t.eq_text("a command with the lines of a file", (ms = r.moves(tb("RUN cat > /tmp/x <<'EOF'\nmain = 1\n\nEOF\ncat /tmp/x\nNOTE a")); txt(ms[0].arg) ++ "|" ++ ms[1].k), "cat > /tmp/x <<'EOF'\nmain = 1\n\nEOF\ncat /tmp/x|NOTE"),
+  t.eq_text("a command without its closing word", txt(one("RUN cat <<EOF\nNOTE a").arg), "cat <<EOF"),
+  t.is_true("a test of plain values", r.hollow(r.lines(tb("t => axiom.test >Out\nmain = t.report(\"a b\", [\n  t.is_true(\"c(d)\", true), t.eq_int(\"e\", 0, 0)])\n")))),
+  t.is_false("a test that calls something", r.hollow(r.lines(tb("t => axiom.test >Out\nmain = t.report(\"a\", [t.eq_int(\"e\", len([1]) as I, 1)])\n")))),
   t.is_false("loose lines without old lines", r.patch(file(), r.lines(tb("m = 1;")), [], false).ok),
   t.eq_text("definitions that stand there twice become one", txt(r.text(r.define(r.lines(tb("f() = 1\ng() = 2\nf() = 3\n")), r.lines(tb("f() = 4"))).out)), "f() = 4\ng() = 2\n"),
   t.is_false("a change without a block", one("CHANGE x.axc\nLOOK a").shut),

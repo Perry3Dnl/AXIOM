@@ -27,8 +27,8 @@
 # It prints "status PHASE" lines and at the end: spent CENTS, tokens N, requests N, looks N, changes N,
 # failed N, issue WORD, detail TEXT, exit N. The result is dir/out/result.txt, as every worker writes it.
 c => exonoms.company#ddc54318ba5b95c0
-r => exonoms.relay#994a67cfd8437f9c
-pr => exonoms.practice#dc564e01728068c7
+r => exonoms.relay#e3bc196fdce0b19f
+pr => exonoms.practice#f0e1c7eab84f1de0
 
 tb(t:Text) = enc(Utf8, t)
 txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
@@ -418,7 +418,7 @@ how(u:Run) : Text =
   "LOOK axiom.text               a module: its functions\n" ++
   "READ path/file 1 120          lines of a file (use LOOK for .axc files, they are long)\n" ++
   "FIND some text                where a text stands in the files\n" ++
-  "RUN command                   a shell command in the working copy, without network\n" ++
+  "RUN command                   a shell command in the working copy, without network; try a program out with cat > /tmp/x.axc <<'EOF', its lines, EOF, and the command that uses it on the next line\n" ++
   "NOTE what you must still know in the next request\n" ++
   "DEF path/file.axc\n<<<\nwhole definitions, each from the beginning of a line\n>>>\n" ++
   "   Each takes the place of the definition with that name in the file; a new one is added. This is the way to change EXONOMS code: never give a whole file again.\n" ++
@@ -485,7 +485,7 @@ prompt(u:Run, fixed:Seq[N], s:State) : Seq[N] !Io !Deny !Parse !Range @Proc =
   tb("\nAnswers left, this one included: " ++ enc(Dec, left) ++ ". " ++
     (left <= 1 ? true -> "This is the last one: finish with DONE if the change is right, or leave it as good as you can, with a NOTE of what is left." | false ->
      (due(u, s.past) ? true -> enc(Dec, looking(s.past)) ++ " answers in a row only looked things up. This answer must hold a change (DEF, CHANGE or NEW; a test that shows the fault counts too), also when you are not sure: the checks tell you what is wrong with it. Lookups are done only next to a change." | false ->
-      (looking(s.past) >= 2 and len(d) < 2 and u.work ? true -> "Nothing is changed yet: make a first change in this answer, the checks tell you what is wrong with it." | false -> "Answer now."))) ++ "\n" ++ shape(homeof(s.views)))
+      (looking(s.past) >= 2 and len(d) < 2 and u.work ? true -> "Nothing is changed yet: make a first change in this answer, the checks tell you what is wrong with it." | false -> (looking(s.past) > 0 ? true -> "Answer now, with a NOTE that says what you found and which definition you think has to change." | false -> "Answer now."))))  ++ "\n" ++ shape(homeof(s.views)))
 
 # ============================================================== one step: ask, do, check
 held(u:Run) : B !Io !Deny !Parse @File =
@@ -496,11 +496,13 @@ ledger(u:Run, nanos:N, tokens:N) = (a = >File[u.scratch ++ "/spent-nanos"] enc(D
 count(n:N, one:Text, more:Text) : Seq[N] = n == 0 ? true -> [] | false -> tb(", " ++ enc(Dec, n) ++ " " ++ (n == 1 ? true -> one | false -> more))
 # The files that an earlier session left refused ("broken"), or that two of them did ("again").
 brokens(u:Run, k:Text) : Seq[Seq[N]] !Io !Deny !Parse !Range @Proc = c.getall(c.parse(load(u, "in/relay.txt")), k)
+# A command of more lines does not fit a line of relay.txt.
+keptviews(vs:Seq[View]) : Seq[View] = [v | v <- vs, len([1 | b <- v.ask, b == 10]) < 1]
 # How the next session goes on: the notes, what went wrong last, and what was looked at.
 leave(u:Run, s:State) : B !Io !Deny !Parse !Range @Proc =
   save(u, "out/relay.txt", [b | n <- s.notes, b <- tb("note: ") ++ n ++ [10]] ++ [b | p <- s.past, b <- tb("past: ") ++ p ++ [10]] ++
     [b | w <- s.refused, x <- ["broken: "] ++ (len([1 | o <- (s.n > 0 ? true -> brokens(u, "broken") | false -> []) ++ brokens(u, "again"), o == w.file]) > 0 ? true -> ["again: "] | false -> []), b <- tb(x) ++ w.file ++ [10]] ++
-    [b | v <- slice(s.views, less(len(s.views), 12), len(s.views)), b <- tb("view: ") ++ v.ask ++ [10]])
+    [b | v <- slice(keptviews(s.views), less(len(keptviews(s.views)), 12), len(keptviews(s.views))), b <- tb("view: ") ++ v.ask ++ [10]])
 # What was refused and is right now, for worker.sh to put with the lessons of the family.
 learn(u:Run, xs:Seq[Seq[N]]) : B !Io !Deny !Parse !Range @Proc =
   new = [b | x <- xs, b <- x];
@@ -537,10 +539,12 @@ turn(u:Run, fixed:Seq[N], s:State) : State !Io !Deny !Parse !Range !Oob !Bound @
    lines = [x | m <- ds, l <- m.new, len(l) > 0, x <- r.evidences(l)];
    gaps = len(ds) < 1 ? true -> [] | false -> c.missing(r.conditions(load(u, "in/brief.md")), [slice(l, 10, len(l)) | l <- lines, begins(l, "evidence: ")]);
    code2 = len([f | f <- changed(u), finishes(f, ".axc")]) > 0;
+   empty2 = len(ds) < 1 ? true -> [] | false -> [f | f <- changed(u), istest(f), len(atbase(u, f)) < 1, r.hollow(r.lines(text(u, f)))];
    refusal = len(ds) < 1 ? true -> [] | false ->
      (not j.ok or len(made.bad) > 0 ? true -> tb("DONE does not count yet: the change is not right.\n") | false ->
       (u.work and not code2 ? true -> tb("DONE does not count: there is no EXONOMS code or test in the change.\n") | false ->
-       (evidence(lines) < 1 or len(gaps) > 0 ? true -> tb("DONE does not count: it needs an evidence line of its own for each acceptance condition (accept: in the task)" ++ (evidence(lines) < 1 ? true -> "" | false -> "; missing: " ++ join([enc(Dec, g) | g <- gaps], ", ")) ++ ". Give the whole DONE block again, with evidence: 1: ... and evidence: 2: ... on lines of their own. Do first what a missing condition still asks.\n") | false -> [])));
+       (len(empty2) > 0 ? true -> tb("DONE does not count: the test ") ++ empty2[0] ++ tb(" checks nothing, only plain values that are always right. Write in it what the task is about, so that it fails without your change.\n") | false ->
+       (evidence(lines) < 1 or len(gaps) > 0 ? true -> tb("DONE does not count: it needs an evidence line of its own for each acceptance condition (accept: in the task)" ++ (evidence(lines) < 1 ? true -> "" | false -> "; missing: " ++ join([enc(Dec, g) | g <- gaps], ", ")) ++ ". Give the whole DONE block again, with evidence: 1: ... and evidence: 2: ... on lines of their own. Do first what a missing condition still asks.\n") | false -> []))));
    done = len(ds) > 0 and len(refusal) < 1;
    nothing = len(ms) < 1;
    last = made.bad ++ j.says ++ refusal ++ (late ? true -> tb("Your last answer only asked to look things up again; that was not done. Give a change now.\n") | false -> []) ++ (a.cut ? true -> tb(nothing ? true -> "Your last answer was cut off before any line of it could be used: you thought too long. Give one definition now, also when you are not sure; the checker tells you what is wrong.\n" | false -> "Your last answer was too long and was cut off: give smaller blocks.\n") | false -> []) ++
