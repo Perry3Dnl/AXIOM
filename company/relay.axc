@@ -27,8 +27,8 @@
 # It prints "status PHASE" lines and at the end: spent CENTS, tokens N, requests N, looks N, changes N,
 # failed N, issue WORD, detail TEXT, exit N. The result is dir/out/result.txt, as every worker writes it.
 c => exonoms.company#ddc54318ba5b95c0
-r => exonoms.relay#28571b88b886b329
-pr => exonoms.practice#8ce4d1c2074f73b8
+r => exonoms.relay#012eb4c471ce50d0
+pr => exonoms.practice#2e95b9d0abc5d927
 
 tb(t:Text) = enc(Utf8, t)
 txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
@@ -76,6 +76,11 @@ tool(u:Run, seconds:N, args:Seq[Text], input:Text) : P !Io !Deny !Parse !Range @
     "--memory=6g", "--memory-swap=6g", "--pids-limit=1024", "-v", u.dir ++ ":/work:rw", "-w", "/work/axiom", "-e", "HOME=/tmp", "--entrypoint", "/usr/bin/timeout", u.image,
     "-k", "5", enc(Dec, seconds)] ++ args, input)
 said(p:P) : Seq[N] = tb(p.out) ++ tb(p.err)
+# What a refused check says, also when it ended without a word (12-30: W-0805 was right for its model, and refused
+# six times with an empty reason).
+reason(p:P, says:Seq[N]) : Seq[N] =
+  len([1 | b <- says, b > 32]) > 0 ? true -> says | false ->
+  tb("it ended with exit " ++ enc(Dec, p.exit) ++ " and no message" ++ (p.exit == 124 ? true -> ": it took too long and was stopped; make it do less work" | false -> (p.exit == 137 ? true -> ": it used too much memory or time and was stopped; make it do less work" | false -> "")) ++ "\n")
 bin(t:Text) = "/work/tools/bin/" ++ t
 # A file of the worker folder outside the working copy ([] when it is not there), and writing one.
 load(u:Run, name:Text) : Seq[N] !Io !Deny !Parse !Range @Proc = (p = asuser(u, ["head", "-c", "400000", u.dir ++ "/" ++ name], ""); p.exit == 0 ? true -> tb(p.out) | false -> [])
@@ -208,7 +213,7 @@ look(u:Run, f:Seq[N]) : Check !Io !Deny !Parse !Range @Proc =
   s = p.exit == 0 ? true -> [] | false -> said(p);
   # A file that is no module and no program (a part read by "use") is checked as it is.
   q = p.exit != 0 and not prog and r.contains(s, tb("export")) ? true -> tool(u, 300, [bin("axcheck")] ++ roots(f) ++ [txt(f)], "") | false -> p;
-  z = q.exit == 0 ? true -> [] | false -> said(q);
+  z = q.exit == 0 ? true -> [] | false -> reason(q, said(q));
   {file: f, ok: q.exit == 0 or finishes([b | b <- z, b != 10], ": no 'main' definition"), says: z}
 # Header lines with a missing or an old hash are filled in as the checker gives them, up to 3 times.
 pinned(u:Run, f:Seq[N], k:N) : Check !Io !Deny !Parse !Range @Proc =
@@ -280,7 +285,7 @@ testsof(u:Run, fs:Seq[Seq[N]]) : Seq[Seq[N]] !Io !Deny !Parse !Range !Oob @Proc 
   slice([al[i] | i <- 0..len(al) - 1, len([1 | j <- 0..i - 1, j < len(al), al[j] == al[i]]) == 0], 0, (len(own) > 5 ? true -> len(own) | false -> 5))
 test(u:Run, f:Seq[N]) : Check !Io !Deny !Parse !Range @Proc =
   p = tool(u, 420, [bin("axiom-test"), "--timeout=180"] ++ roots(f) ++ [txt(f)], "");
-  {file: f, ok: p.exit == 0, says: p.exit == 0 ? true -> [] | false -> unlines([l | l <- rows(said(p)), not begins(l, "    PASS")])}
+  {file: f, ok: p.exit == 0, says: p.exit == 0 ? true -> [] | false -> reason(p, unlines([l | l <- rows(said(p)), not begins(l, "    PASS")]))}
 # The same check on the untouched base: a fault that was there before is not this change's.
 before(u:Run, k:Check, tests:B) : Check !Io !Deny !Parse !Range @Proc =
   k.ok ? true -> k | false ->

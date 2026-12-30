@@ -1,6 +1,6 @@
 # exonoms.practice: a lesson of a refused line, and which lessons a model family keeps.
 t => axiom.test#fffa9012b3381fdb >Out
-p => exonoms.practice#8ce4d1c2074f73b8
+p => exonoms.practice#2e95b9d0abc5d927
 
 tb(s:Text) = enc(Utf8, s)
 txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
