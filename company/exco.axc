@@ -1546,6 +1546,8 @@ mgmtown(st:St, i:Seq[c.Field]) : B =
 # management. Management is what the top row leaves out of "Real work (of open)": checks, reviews of
 # blocked work, recurring and report items, and items of the company and maintenance objectives.
 # The owner's own items, recurring tasks, the hourly update, STOP AND CHECK and diagnoses are always made.
+# So are the independent check of a finished change and the task that carries it over a clash: without
+# them nothing finished gets on main (12-30: 4 finished changes waited, their checks were refused).
 openwork(st:St) : Seq[Seq[c.Field]] =
   [i | i <- st.items, istate(st, i) != tb("verified") and istate(st, i) != tb("awaiting_verification") and istate(st, i) != tb("deferred") and istate(st, i) != tb("withdrawn")]
 mgmtwork(st:St, i:Seq[c.Field]) : B = not (realitem(i) and not mgmtown(st, i))
@@ -1557,7 +1559,7 @@ mgmtfull(st:St) : B =
   len(os) >= ctlnum(st, "management_floor", 20) and len([i | i <- os, mgmtwork(st, i)]) * 100 > len(os) * ctlnum(st, "management_percent", 25)
 mgmtexempt(cfg:Cfg, fs:Seq[c.Field]) : B =
   cfg.who == tb("owner") or c.get(fs, "report") == tb("yes") or len(c.get(fs, "recurs")) > 0 or
-    len([x | x <- c.getall(fs, "scope"), startsw(x, tb("stop-check:")) or startsw(x, tb("diagnose-")) or startsw(x, tb("vote-for:")) or startsw(x, tb("tune-for:")) or startsw(x, tb("partner-for:"))]) > 0
+    len([x | x <- c.getall(fs, "scope"), startsw(x, tb("verification-for:")) or startsw(x, tb("conflict-of:")) or startsw(x, tb("stop-check:")) or startsw(x, tb("diagnose-")) or startsw(x, tb("vote-for:")) or startsw(x, tb("tune-for:")) or startsw(x, tb("partner-for:"))]) > 0
 mgmtwhy(st:St) : Seq[N] =
   os = openwork(st);
   tb("no new management item while more than ") ++ c.num(ctlnum(st, "management_percent", 25)) ++ tb(" per cent of the open work is management (owner 12-28): ") ++
