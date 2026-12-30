@@ -381,6 +381,12 @@ less(a:N, b:N) : N = a > b ? true -> a - b | false -> 0
 post(u:Run, body:Text) : P !Io !Deny !Parse @Proc =
   sh(["curl", "-sS", "-m", "900", "--max-filesize", "4194304", "-H", "Content-Type: application/json", "-H", "@" ++ u.auth, "--data-binary", "@-",
     "--dump-header", u.scratch ++ "/response.json.headers", "-w", "\n%{http_code}", u.url ++ "/chat/completions"], body)
+# What the provider said, for the note of the session (12-30: "credits" could be a day's limit or a minute's): plain words, no
+# address, key or account number.
+excerpt(bs:Seq[N]) : Seq[N] =
+  ws = c.words([(b >= 48 and b <= 57 or b >= 65 and b <= 90 or b >= 97 and b <= 122 or b == 95 or b == 45 ? true -> b | false -> 32) | b <- slice(bs, 0, 1500)]);
+  ok = [w | w <- ws, len(w) < 25, len([1 | b <- w, b < 58]) == 0 or (len([1 | b <- w, b > 57]) == 0 and len(w) < 11)];
+  len(ok) < 1 ? true -> [] | false -> tb(": ") ++ slice([b | w <- ok, b <- w ++ [32]], 0, 220)
 code(p:P) : N = (ls = rows(tb(p.out)); len(ls) < 1 ? true -> 0 | false -> c.digits(ls[len(ls) - 1]))
 Try = {p:P, n:N, end:B}
 # A server error and a busy provider are tried again after a while, a full minute's limit is waited
@@ -398,7 +404,7 @@ ask(u:Run, prompt:Seq[N], started:B, quiet:B) : Answer !Io !Deny !Parse !Range !
   body = quiet and r.contains(tb(u.url), tb("api.z.ai")) and len(tb(plain)) > 1 ? true -> txt(slice(tb(plain), 0, less(len(tb(plain)), 1))) ++ ",\"thinking\":{\"type\":\"disabled\"}}" | false -> plain;
   t = until(t -> t.end, t -> again(u, body, started, t), {p: post(u, body), n: 0, end: false}, 9);
   k = code(t.p); out = t.p.out;
-  k != 200 ? true -> {text: [], cut: false, tokens: 0, nanos: 0, issue: r.issue(k, tb(out), u.family == "gemini", started), detail: "HTTP " ++ enc(Dec, k)} | false ->
+  k != 200 ? true -> {text: [], cut: false, tokens: 0, nanos: 0, issue: r.issue(k, tb(out), u.family == "gemini", started), detail: "HTTP " ++ enc(Dec, k) ++ txt(excerpt(tb(out)))} | false ->
   (ps = split(out, '\n');
    js = join(slice(ps, 0, (len(ps) > 0 ? true -> len(ps) - 1 | false -> 0)), "\n");
    use = dec(Json[{usage:{prompt_tokens:N, completion_tokens:N}}], js) ? !_ -> {usage: {prompt_tokens: len(prompt) // 3, completion_tokens: 1000}} | v -> v;
