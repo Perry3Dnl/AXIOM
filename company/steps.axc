@@ -7,7 +7,7 @@
 #
 #   steps 1                         first line: the protocol version (required)
 #   exco<TAB>COMMAND<TAB>ARG...     one exco command, run as the manager. Allowed commands: item,
-#                                   decide, suggest, require, unblock. Arguments are --key=value
+#                                   decide, suggest, require, unblock, depend, defer, reopen. Arguments are --key=value
 #                                   or record ids. At most 30 a pass; a refused one is logged.
 #   replaces<TAB>NAME               the server skips its own bash step NAME this pass, because this
 #                                   program does that step now. Names: tests_scan, vote_scan.
@@ -18,11 +18,29 @@
 # tested and rolled back. A main whose steps do not build, crash, or print no "steps 1" line is not
 # used: the server keeps the last steps that worked and makes a task to repair them.
 #
-# Usage: steps RECORDS-DIR NOW       (NOW as YYYY-MM-DDTHH:MMZ)
+# Usage: steps RECORDS-DIR NOW [MAIN-DIR]       (NOW as YYYY-MM-DDTHH:MMZ)
+# MAIN-DIR holds what a pass may know of AXIOM main: files.txt, the path of every file, and uses.txt, the lines
+# of Python files that import a module or name a .py file in quotes, each as PATH:LINE.
 # The server's bash steps it can replace are in company/server/ (for reading).
+c => exonoms.company#ddc54318ba5b95c0
+f => exonoms.finishable#7d3f7c94ff051463
+
+tb(t:Text) = enc(Utf8, t)
+txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
+item(folder:Text, n:Text) : f.Item !Io !Deny @File =
+  r = c.parse([b | b <- @Bytes[folder ++ "/" ++ n]]);
+  {id: c.get(r, "id"), title: c.get(r, "title"), state: c.get(r, "state"), reason: c.get(r, "state_reason"), depends: [w | d <- c.getall(r, "depends"), w <- c.words(d)], scope: c.get(r, "scope")}
+use(l:Seq[N]) : f.Use = (ps = [i | i <- 0..len(l) - 1, l[i] == 58]; len(ps) < 1 ? true -> {file: l, line: ([] : Seq[N])} | false -> {file: slice(l, 0, ps[0]), line: slice(l, ps[0] + 1, len(l))})
+# A task leaves the list for a while or waits for another one, with the reason, before a model spends requests on it.
+checked(records:Text, seen:Text) : Text !Io !Deny !Parse !Range @File =
+  items = [item(records ++ "/items", n) | n <- @Dir[records ++ "/items"], len(n) > 6];
+  files = [l | l <- c.cut([b | b <- @Bytes[seen ++ "/files.txt"]], 10), len(l) > 0];
+  uses = [use(l) | l <- c.cut([b | b <- @Bytes[seen ++ "/uses.txt"]], 10), len(l) > 0];
+  # Without a whole list of main nothing is decided.
+  todo = len([1 | l <- files, l == tb("company/steps.axc") or l == tb("compiler/modules/axiom/test.axc")]) < 2 ? true -> [] | false -> f.acts(items, files, uses);
+  join(["exco\t" ++ a.what ++ "\t" ++ txt(a.id) ++ (a.what == "depend" ? true -> "\t--on=" ++ txt(a.on) ++ "\t--note=" | false -> (a.what == "defer" ? true -> "\t--reason=" | false -> "\t--note=")) ++ txt(a.why) ++ "\n" | a <- slice(todo, 0, 20)], "")
 
 main =
   args = program_args();
   need len(args) >= 2 !Usage;
-  >Out "steps 1\n";
-  >Out "note\tsteps: nothing of its own yet (records at " ++ args[0] ++ ")\n"
+  >Out "steps 1\n" ++ (len(args) < 3 ? true -> "note\tsteps: no look at main this pass\n" | false -> checked(args[0], args[2]))

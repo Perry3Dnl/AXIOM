@@ -1,6 +1,6 @@
 # exonoms.relay: reading a model's answer, putting its change into a file, and the errors of providers.
 t => axiom.test#fffa9012b3381fdb >Out
-r => exonoms.relay#e3bc196fdce0b19f
+r => exonoms.relay#310afa9ca8344fdf
 
 tb(s:Text) = enc(Utf8, s)
 txt(bs:Seq[N]) = dec(Utf8, [(v as U8) | v <- bs])
@@ -116,4 +116,8 @@ main = t.report("exonoms.relay", [
   t.eq_text("moved definitions are not lost", txt(r.text(r.gutted(r.lines(tb("a() = 1\nb() = 2\nc() = 3\nd() = 4\n")), [r.lines(tb("a() = 1\n")), r.lines(tb("d() = 4\n"))]))), ""),
   t.eq_text("most of a program thrown away", txt(r.text(r.gutted(r.lines(tb("a() = 1\nb() = 2\nc() = 3\nd() = 4\n")), [r.lines(tb("a() = 1\n"))]))), "b\nc\nd\n"),
   t.eq_text("a closing mark stuck to a command", txt(one("RUN grep x a.axc | head -5</parameter>").arg), "grep x a.axc | head -5"),
-  t.eq_text("a file read by a command stays", txt(one("RUN sed 's/a</b/' x; wc -l </work/a").arg), "sed 's/a</b/' x; wc -l </work/a")])
+  t.eq_text("a file read by a command stays", txt(one("RUN sed 's/a</b/' x; wc -l </work/a").arg), "sed 's/a</b/' x; wc -l </work/a"),
+  t.eq_text("the sayings of a task", join([txt(x) | x <- r.sayings(tb("title: refused with cannot compare Any with N\nintent: a (b) of it\n"))], "|"), "cannot compare|refused with cannot|cannot compare Any|refused with cannot compare|compare Any with N|refused with cannot compare Any|cannot compare Any with N"),
+  t.eq_text("the rarest words come first", join([txt(h.file) ++ enc(Dec, h.line) ++ txt(h.says) | h <- r.rarest([tb(x) | x <- ["a.axc:3:cannot compare", "b.axc:4:runs often in", "b.axc:5:runs often in", "b.axc:6:runs often in", "b.axc:7:runs often in", "c.axc:12:cannot compare Any"]], 5)], "|"), "c.axc12cannot compare Any|a.axc3cannot compare"),
+  t.eq_text("the definition of a line", txt(r.owner(r.lines(tb("a() = 1\nb() =\n  2\nc() = 3\n")), 3)), "b"),
+  t.eq_text("definitions the task names", join([txt(x) | x <- r.meant(tb("intent: In x.axc, cmd_item and pixel() and other `mark` differ\n"), r.lines(tb("cmd_item() = 1\npixel() = 1\nother() = 2\nmark() = 3\ngone_x() = 1\n")))], " "), "cmd_item pixel mark")])
